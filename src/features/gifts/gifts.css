@@ -11,18 +11,18 @@
   overflow: visible;
 }
 
-.gift-boxes__outline { fill: #2c222c; }
-.gift-boxes__ribbon { fill: #ffd592; }
-.gift-boxes__fill { fill: #c95f6f; }
-.gift-boxes__shade { fill: #93404f; }
-.gift-boxes__box[data-color="teal"] .gift-boxes__fill { fill: #5f9ea0; }
-.gift-boxes__box[data-color="teal"] .gift-boxes__shade { fill: #3f6f73; }
-.gift-boxes__box[data-color="gold"] .gift-boxes__fill { fill: #d79b55; }
-.gift-boxes__box[data-color="gold"] .gift-boxes__shade { fill: #a4703b; }
-.gift-boxes__box[data-color="plum"] .gift-boxes__fill { fill: #9a6fa8; }
-.gift-boxes__box[data-color="plum"] .gift-boxes__shade { fill: #6c4a7a; }
-.gift-boxes__box[data-color="green"] .gift-boxes__fill { fill: #5e9c5a; }
-.gift-boxes__box[data-color="green"] .gift-boxes__shade { fill: #3f6e3d; }
+.gift-box__outline { fill: #2c222c; }
+.gift-box__ribbon { fill: #ffd592; }
+.gift-box__fill { fill: #c95f6f; }
+.gift-box__shade { fill: #93404f; }
+.gift-box[data-color="teal"] .gift-box__fill { fill: #5f9ea0; }
+.gift-box[data-color="teal"] .gift-box__shade { fill: #3f6f73; }
+.gift-box[data-color="gold"] .gift-box__fill { fill: #d79b55; }
+.gift-box[data-color="gold"] .gift-box__shade { fill: #a4703b; }
+.gift-box[data-color="plum"] .gift-box__fill { fill: #9a6fa8; }
+.gift-box[data-color="plum"] .gift-box__shade { fill: #6c4a7a; }
+.gift-box[data-color="green"] .gift-box__fill { fill: #5e9c5a; }
+.gift-box[data-color="green"] .gift-box__shade { fill: #3f6e3d; }
 
 @media (prefers-reduced-motion: no-preference) {
   .gift-boxes__box[data-fresh] {
@@ -34,4 +34,24 @@
   from { transform: translateY(-150%); opacity: 0; }
   60% { transform: translateY(10%); opacity: 1; }
   to { transform: none; }
+}
+
+/* 선물함 안에서도 트리 아래와 같은 상자를 보여 준다. */
+.gift-shelf__box {
+  display: block;
+  justify-self: center;
+  inline-size: 5rem;
+  block-size: 5rem;
+}
+
+.gift-shelf.card-composer {
+  scroll-padding-block-end: 7.5rem;
+}
+
+.gift-shelf__actions {
+  position: sticky;
+  inset-block-end: calc(-1 * var(--composer-pad));
+  margin: 0 calc(-1 * var(--composer-pad)) calc(-1 * var(--composer-pad));
+  padding: 0.5rem var(--composer-pad) var(--composer-pad);
+  background: var(--composer-surface);
 }

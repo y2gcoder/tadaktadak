@@ -250,25 +250,25 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
 function giftObject(gifts: GiftsResponse | null, run: { leave: () => void; open: () => void }) {
   const leave = { label: "선물 남기기", onSelect: run.leave };
   const count = gifts?.gifts.length ?? 0;
-  if (!gifts || count === 0) {
+  if (!gifts?.open && count === 0) {
     return {
       label: "선물",
-      description: gifts?.open
-        ? "트리 아래에 리본으로 묶인 선물이 놓여 있다. 짧은 글을 담아 방의 모두에게 선물을 남길 수 있다."
-        : "트리 아래에 리본으로 묶인 선물이 놓여 있다. 짧은 글을 담아 남긴 선물은 12월 25일 0시(한국 시간)에 방의 모두가 함께 연다.",
+      description: "트리 아래에 리본으로 묶인 선물이 놓여 있다. 짧은 글을 담아 남긴 선물은 12월 25일 0시(한국 시간)에 방의 모두가 함께 연다.",
       actions: [leave],
     };
   }
-  if (!gifts.open) {
+  if (!gifts?.open) {
     return {
       label: `선물 ${count}개`,
       description: `트리 아래에 모두가 남긴 선물 상자가 ${count}개 놓여 있다. 누가 무엇을 담았는지는 12월 25일 0시(한국 시간)에 함께 열어 볼 수 있다.`,
-      actions: [leave],
+      actions: [leave, { label: "선물함 보기", onSelect: run.open }],
     };
   }
   return {
-    label: `선물 ${count}개`,
-    description: `선물 상자 ${count}개가 열렸다. 누가 어떤 글을 남겼는지 볼 수 있다.`,
+    label: count ? `선물 ${count}개` : "선물",
+    description: count
+      ? `트리 아래에 모두가 남긴 선물 상자가 ${count}개 놓여 있다. 이제 하나씩 열어 볼 수 있다.`
+      : "아직 트리 아래에 남긴 선물이 없다. 짧은 글을 담아 방의 모두에게 선물을 남길 수 있다.",
     actions: [{ label: "선물 열어 보기", onSelect: run.open }, leave],
   };
 }

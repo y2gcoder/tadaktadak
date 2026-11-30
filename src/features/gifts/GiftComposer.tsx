@@ -115,7 +115,7 @@ export function GiftComposer({
             <ComposerFooter>
               <p id={summaryId} className="card-composer__summary">
                 {opened
-                  ? <><strong>이 방의 모두</strong>가 바로 글과 내 이름을 봐요.</>
+                  ? <><strong>이 방의 모두</strong>가 상자를 열어 글과 내 이름을 볼 수 있어요.</>
                   : <><strong>이 방의 모두</strong>가 12월 25일 0시(한국 시간)부터 글과 내 이름을 봐요.</>}
               </p>
               {failure && <p role="alert">{failure}</p>}
