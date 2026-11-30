@@ -6,7 +6,7 @@
 # 붙이고, 끝나면 지운다. 개발 DB(.wrangler/state)는 건드리지 않으며, 실행 전후 내용이 같은지도 확인한다.
 # 판정: / 와 SPA 경로(/rooms/smoke)가 index.html을 200으로 주고, /api/health가 ok=true(D1에서 select 1 성공)를,
 #       /api/없는-경로가 404를 돌려주고, scripts/room-flow.mjs(방 만들기·입장·재방문·잘못된 코드·시도 제한·다른 방 접근)가
-#       모두 통과하고, 테스트 데이터가 임시 D1에만 남았으면 통과(종료 코드 0). 하나라도 어긋나면 서버 로그를 보여 주고 1.
+#       모두 통과하며 Galmuri 폰트·OFL 고지 응답이 공식 패키지의 원본과 일치하고, 테스트 데이터가 임시 D1에만 남았으면 통과.
 # 이 스크립트가 직접 띄운 서버만 검사한다. 포트(SMOKE_PORT, 기본 5199)를 이미 누가 쓰고 있으면 검사하지 않고 실패한다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -87,6 +87,12 @@ for path in / /rooms/smoke; do
   [[ $body == *'<div id="root"></div>'* ]] || fail "$path 가 앱 셸(index.html)이 아닙니다"
   echo "ok    $path → 앱 셸"
 done
+
+curl -fsS "$base/fonts/galmuri/Galmuri11.woff2" | cmp -s node_modules/galmuri/dist/Galmuri11.woff2 - \
+  || fail "Galmuri11 폰트 응답이 공식 패키지의 원본과 다릅니다"
+curl -fsS "$base/fonts/galmuri/ofl.md" | cmp -s node_modules/galmuri/ofl.md - \
+  || fail "Galmuri 저작권·OFL 고지 응답이 공식 패키지의 원본과 다릅니다"
+echo "ok    Galmuri11 폰트·저작권·OFL 고지 응답이 원본과 일치"
 
 health=$(curl -s "$base/api/health") || fail "/api/health 요청 실패"
 printf '%s' "$health" | node -e '

@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
 import { navigate } from "../../lib/router";
+import { LivingRoom } from "../living-room/LivingRoom";
 import { CopyCodeButton } from "./CopyCodeButton";
 
 type Load = { state: "loading" } | { state: "ready"; room: RoomState } | { state: "denied" } | { state: "error" };
 
 // 방 화면. 서버가 이 브라우저의 세션이 방 참여자인지 확인한 뒤에만 방 상태(RoomState)를 받는다.
-// 픽셀 거실(#7, src/features/living-room/)은 아래 거실 자리에 RoomState를 받아 그린다.
 export function RoomScreen({ roomId }: { roomId: string }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
 
@@ -54,41 +54,40 @@ export function RoomScreen({ roomId }: { roomId: string }) {
 function RoomView({ state }: { state: RoomState }) {
   const { room, me, participants } = state;
   return (
-    <main className="shell room" data-room-id={room.id}>
-      <header className="room-header">
-        <h1>타닥타닥 거실</h1>
-        <p>
-          <strong>{me.name}</strong> 이름으로 들어왔어요.
-        </p>
-      </header>
+    <main data-room-id={room.id}>
+      <LivingRoom name="겨울 거실" participants={participants} currentParticipantId={me.id} />
 
-      <section className="card" aria-labelledby="room-code-title">
-        <h2 id="room-code-title">입장 코드</h2>
-        <p className="hint">이 코드를 아는 사람만 들어올 수 있어요.</p>
-        <div className="code-row">
-          <p className="room-code">{formatCode(room.code)}</p>
-          <CopyCodeButton code={room.code} />
-        </div>
-      </section>
+      <div className="shell">
+        <header className="room-header">
+          <p>
+            <strong>{me.name}</strong> 이름으로 들어왔어요.
+          </p>
+        </header>
 
-      <section className="living-room-slot" aria-label="거실">
-        <p>거실을 꾸미는 중이에요.</p>
-      </section>
+        <section className="card" aria-labelledby="room-code-title">
+          <h2 id="room-code-title">입장 코드</h2>
+          <p className="hint">이 코드를 아는 사람만 들어올 수 있어요.</p>
+          <div className="code-row">
+            <p className="room-code">{formatCode(room.code)}</p>
+            <CopyCodeButton code={room.code} />
+          </div>
+        </section>
 
-      <section className="card" aria-labelledby="participants-title">
-        <h2 id="participants-title">함께 있는 사람 {participants.length}명</h2>
-        <ul className="participants">
-          {participants.map((p) => (
-            <li key={p.id}>
-              {p.name}
-              {p.role === "owner" ? <span className="badge">방장</span> : null}
-              {p.id === me.id ? <span className="badge">나</span> : null}
-            </li>
-          ))}
-        </ul>
-      </section>
+        <section className="card" aria-labelledby="participants-title">
+          <h2 id="participants-title">함께 있는 사람 {participants.length}명</h2>
+          <ul className="participants">
+            {participants.map((p) => (
+              <li key={p.id}>
+                {p.name}
+                {p.role === "owner" ? <span className="badge">방장</span> : null}
+                {p.id === me.id ? <span className="badge">나</span> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
 
-      <HomeLink />
+        <HomeLink />
+      </div>
     </main>
   );
 }

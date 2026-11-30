@@ -1,7 +1,6 @@
-/* Galmuri11 v2.40.4 · SIL OFL 1.1 · https://github.com/quiple/galmuri/releases/tag/v2.40.4 */
 @font-face {
   font-family: Galmuri11;
-  src: url("./assets/Galmuri11.woff2") format("woff2");
+  src: url("/fonts/galmuri/Galmuri11.woff2") format("woff2");
   font-display: swap;
 }
 
@@ -184,6 +183,10 @@
   padding: 0 0.125rem;
   border: 0;
   background: transparent;
+}
+
+.winter-room__mantel .winter-room__stocking {
+  padding-inline: 0;
 }
 
 .winter-room__stocking-sprite {

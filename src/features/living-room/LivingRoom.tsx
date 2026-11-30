@@ -46,7 +46,7 @@ export function LivingRoom({
   const cardAction = isOwnStocking ? onReadCards : onWriteCard;
   const details = selectedParticipant
     ? {
-        title: isOwnStocking ? "내 양말" : `${selectedParticipant.name}의 양말`,
+        title: isOwnStocking ? `내 양말 · ${selectedParticipant.name}` : `${selectedParticipant.name}의 양말`,
         description: isOwnStocking
           ? "친구들이 내게 남겨 준 카드가 여기에 모인다."
           : "이 양말에 카드를 넣어 마음을 전할 수 있다.",
