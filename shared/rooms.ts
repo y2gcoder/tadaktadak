@@ -39,6 +39,11 @@ export type ApiErrorCode =
 
 export type ApiError = { error: ApiErrorCode; retryAfterSeconds?: number };
 
+// 방 ID는 서버가 crypto.randomUUID()로 만든 소문자 UUID다. 화면 경로와 API 경로가 같은 규칙으로 거른다.
+export function isRoomId(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+}
+
 // 붙여넣은 "1234 5678", "1234-5678"도 받아들이도록 숫자만 남긴다. 화면에서 쓴다.
 export function normalizeRoomCode(input: string): string {
   return input.replace(/\D/g, "").slice(0, ROOM_CODE_LENGTH);

@@ -21,8 +21,9 @@ mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 | `pnpm db:migrate` | `migrations/`를 로컬 D1에 적용 |
 | `mise run typecheck` | `worker-configuration.d.ts`가 `wrangler.jsonc`와 맞는지 확인하고 화면·Worker·설정 파일을 타입 검사 |
 | `mise run build` | `dist/client`(정적 자산)와 `dist/worker`(Worker) 빌드 |
-| `mise run smoke` | 빌드 결과를 `vite preview`로 띄워 앱 셸, `/api/health`(Worker와 D1), API 404, 방 여정(`scripts/room-flow.mjs`)을 확인. `mise run smoke dev`는 개발 서버로 확인 |
-| `mise run check` | PR CI와 같은 순서로 타입 검사, 빌드, smoke |
+| `mise run test` | 단위 테스트(`node --test test/*.test.ts`): 세션 만료 경계, 방 경로 판정 |
+| `mise run smoke` | 빌드 결과를 `vite preview`로 띄워 앱 셸, `/api/health`(Worker와 D1), API 404, 방 여정(`scripts/room-flow.mjs`)을 확인. `mise run smoke dev`는 개발 서버로 확인. 실행마다 임시 D1을 만들어 쓰고 지우므로 개발 DB(`.wrangler/state`)는 바뀌지 않는다 |
+| `mise run check` | PR CI와 같은 순서로 타입 검사, 단위 테스트, 빌드, smoke |
 
 `wrangler.jsonc`의 바인딩이나 호환 날짜를 바꾸면 `pnpm cf-typegen`으로 Worker 타입을 다시 만든다. 원격 D1 생성과 배포는 아직 붙이지 않았다.
 

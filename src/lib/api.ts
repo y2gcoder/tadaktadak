@@ -40,6 +40,6 @@ export const api = {
   createRoom: (name: string) => request<RoomState>("POST", "/api/rooms", { name }),
   joinRoom: (code: string, name: string) => request<JoinResponse>("POST", "/api/rooms/join", { code, name }),
   getRoom: (roomId: string, signal?: AbortSignal) =>
-    request<RoomState>("GET", `/api/rooms/${encodeURIComponent(roomId)}`, undefined, signal),
+    request<RoomState>("GET", `/api/rooms/${roomId}`, undefined, signal),
   myRooms: (signal?: AbortSignal) => request<MyRoomsResponse>("GET", "/api/me/rooms", undefined, signal),
 };

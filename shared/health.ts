@@ -3,4 +3,3 @@
 export type HealthResponse =
   | { ok: true; worker: "ok"; d1: { ok: true } }
   | { ok: false; worker: "ok"; d1: { ok: false; error: "d1_unavailable" } };
-

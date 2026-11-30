@@ -1,16 +1,38 @@
 #!/usr/bin/env node
-// 방 만들기·입장 API 여정과 권한 경계 점검: node scripts/room-flow.mjs http://127.0.0.1:5199
-// smoke.sh가 서버를 띄운 뒤 실행한다. 브라우저마다 쿠키 저장소를 따로 두고, 클라이언트 IP는 CF-Connecting-IP로 흉내 낸다
+// 방 만들기·입장 API 여정과 권한 경계 점검: node scripts/room-flow.mjs <base-url> <persist-dir>
+// smoke.sh가 임시 D1(persist-dir)에 서버를 띄운 뒤 실행한다. 세션 만료는 그 임시 D1에 만든 시각이 오래된 세션을 직접 넣어 확인한다. 브라우저마다 쿠키 저장소를 따로 두고, 클라이언트 IP는 CF-Connecting-IP로 흉내 낸다
 // (로컬 workerd는 이 헤더를 그대로 넘긴다. 운영에서는 Cloudflare가 덮어쓴다).
 // 실행할 때마다 문서용 IP 대역(2001:db8::/32)에서 새 주소를 골라 이전 실행의 시도 횟수와 섞이지 않게 한다.
 // 판정: 모든 확인이 맞으면 종료 코드 0, 하나라도 어긋나면 그 항목을 출력하고 1.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 
-const base = process.argv[2];
-if (!base) {
-  console.error("사용법: node scripts/room-flow.mjs <base-url>");
+const [base, persistDir] = process.argv.slice(2);
+if (!base || !persistDir) {
+  console.error("사용법: node scripts/room-flow.mjs <base-url> <persist-dir>");
   process.exit(2);
+}
+
+const SESSION_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+
+// 서버와 같은 임시 D1에 SQL을 실행한다. 값은 이 스크립트가 만든 UUID·16진수·ISO 시각뿐이다.
+function sql(command) {
+  execFileSync("./node_modules/.bin/wrangler", ["d1", "execute", "DB", "--local", "--persist-to", persistDir, "--command", command], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+}
+
+// 만든 시각을 지정한 세션을 넣고 기존 참여자에 잇는다. 쿠키에 넣을 토큰을 돌려준다.
+function insertSession(roomId, participantId, createdAt) {
+  const token = randomBytes(32).toString("base64url");
+  const id = randomUUID();
+  const hash = createHash("sha256").update(token).digest("hex");
+  sql(
+    `insert into browser_sessions (id, token_hash, created_at) values ('${id}', '${hash}', '${createdAt}');` +
+      `insert into participant_sessions (session_id, room_id, participant_id, created_at) values ('${id}', '${roomId}', '${participantId}', '${createdAt}');`,
+  );
+  return token;
 }
 
 const JOIN_LIMIT = 10;
@@ -139,6 +161,29 @@ check("재방문해도 참여자가 늘지 않는다", revisit.json?.participant
 const guestRooms = await guest.myRooms();
 check("친구 브라우저의 참여 목록에 방이 있다", guestRooms.json?.rooms?.length === 1 && guestRooms.json.rooms[0].id === room.id, guestRooms.text);
 
+// 3-1. 세션 유효기간(365일): 서버가 만든 시각으로 판정한다. 쿠키가 남아 있어도 만료된 세션은 방 데이터를 받지 못한다
+const now = Date.now();
+const almostExpired = insertSession(room.id, guestId, new Date(now - SESSION_MAX_AGE_MS + 120_000).toISOString());
+const justExpired = insertSession(room.id, guestId, new Date(now - SESSION_MAX_AGE_MS - 1_000).toISOString());
+const oldBrowser = new Browser("만료 2분 전 세션");
+oldBrowser.cookies.set("tadak_session", almostExpired);
+const oldView = await oldBrowser.room(room.id);
+check("유효기간이 2분 남은 세션 → 같은 참여자로 방을 읽는다", oldView.status === 200 && oldView.json?.me?.id === guestId, oldView.text);
+const expiredBrowser = new Browser("만료 1초 지난 세션");
+expiredBrowser.cookies.set("tadak_session", justExpired);
+const expiredView = await expiredBrowser.room(room.id);
+check("유효기간이 1초 지난 세션 → 404, 데이터 없음", expiredView.status === 404 && noRoomData(expiredView), expiredView.text);
+const expiredRooms = await expiredBrowser.myRooms();
+check("만료된 세션의 참여 목록은 비어 있다", expiredRooms.status === 200 && expiredRooms.json?.rooms?.length === 0, expiredRooms.text);
+const expiredJoin = await expiredBrowser.join(room.code, "새로");
+check(
+  "만료된 세션으로 코드 입장 → 기존 참여자가 아닌 새 참여자와 새 세션 쿠키",
+  expiredJoin.status === 201 && expiredJoin.json?.rejoined === false && expiredJoin.json?.me?.id !== guestId && expiredJoin.setCookies.length === 1,
+  expiredJoin.text,
+);
+const renewedView = await expiredBrowser.room(room.id);
+check("새 세션으로는 새 참여자로 방을 읽는다", renewedView.status === 200 && renewedView.json?.me?.id === expiredJoin.json?.me?.id, renewedView.text);
+
 // 4. 요청이 보낸 참여자 ID는 신원이 되지 않는다
 const impostor = new Browser("사칭 브라우저");
 const impostorJoin = await impostor.join(room.code, "사칭", { participantId: created.json.me.id, role: "owner" });
@@ -156,8 +201,12 @@ for (const [who, b] of [["친구", guest], ["방장", host]]) {
 }
 const reverse = await other.room(room.id);
 check("다른 방 방장 세션으로 첫 방 조회 → 404", reverse.status === 404 && noRoomData(reverse), reverse.text);
-const fakeId = await host.room(crypto.randomUUID());
+const fakeId = await host.room(randomUUID());
 check("없는 방 ID → 404 (권한 없음과 같은 응답)", fakeId.status === 404 && fakeId.json?.error === noSession.json?.error, fakeId.text);
+for (const bad of ["%E0%A4%A", room.id.toUpperCase(), `${room.id}x`]) {
+  const res = await host.room(bad);
+  check(`방 ID 모양이 아닌 API 경로(${bad.slice(0, 12)}…) → 404, 데이터 없음`, res.status === 404 && noRoomData(res), res.text);
+}
 
 // 6. 같은 출처 JSON만 받는다
 const crossSite = await guest.request("POST", "/api/rooms/join", { body: { code: room.code, name: "x" }, headers: { Origin: "https://evil.example" } });

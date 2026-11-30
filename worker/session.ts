@@ -1,19 +1,21 @@
 import { randomToken, sha256Hex } from "./http";
+import { isSessionExpired, SESSION_MAX_AGE_SECONDS } from "./session-expiry";
 
 const COOKIE_NAME = "tadak_session";
-const COOKIE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 
 export type Session = { id: string };
 
-// 쿠키의 토큰으로 서버에 저장된 세션을 찾는다. 토큰이 없거나 모르는 값이면 세션이 없는 것으로 본다.
-export async function readSession(db: D1Database, request: Request): Promise<Session | null> {
+// 쿠키의 토큰으로 서버에 저장된 세션을 찾는다. 토큰이 없거나 모르는 값이거나 유효기간(쿠키 Max-Age와 같다)이 지났으면
+// 세션이 없는 것으로 본다. 쿠키 만료는 브라우저가 지키는 것이라 서버에서 다시 확인한다.
+export async function readSession(db: D1Database, request: Request, nowMs = Date.now()): Promise<Session | null> {
   const token = readCookie(request, COOKIE_NAME);
   if (!token) return null;
   const row = await db
-    .prepare("select id from browser_sessions where token_hash = ?")
+    .prepare("select id, created_at from browser_sessions where token_hash = ?")
     .bind(await sha256Hex(token))
-    .first<{ id: string }>();
-  return row ? { id: row.id } : null;
+    .first<{ id: string; created_at: string }>();
+  if (!row || isSessionExpired(row.created_at, nowMs)) return null;
+  return { id: row.id };
 }
 
 // existing(readSession 결과)이 없으면 새 세션을 만들 준비를 한다. insert는 호출한 쪽이 방·참여자 쓰기와 같은 batch(트랜잭션)로 실행하고,
@@ -35,7 +37,7 @@ export async function prepareSession(
 }
 
 function sessionCookie(request: Request, token: string): string {
-  const parts = [`${COOKIE_NAME}=${token}`, "Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${COOKIE_MAX_AGE_SECONDS}`];
+  const parts = [`${COOKIE_NAME}=${token}`, "Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${SESSION_MAX_AGE_SECONDS}`];
   // 로컬 http(휴대폰에서 LAN 주소로 여는 경우 포함)에서도 쿠키가 저장되도록 https일 때만 Secure를 붙인다.
   if (new URL(request.url).protocol === "https:") parts.push("Secure");
   return parts.join("; ");

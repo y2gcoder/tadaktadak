@@ -14,8 +14,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "wrangler types --check && tsc -b",
+    "test": "node --test test/*.test.ts",
     "cf-typegen": "wrangler types",
-    "check": "pnpm typecheck && pnpm build"
+    "check": "pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {
     "react": "19.3.1",

@@ -1,8 +1,9 @@
 import type { HealthResponse } from "../shared/health";
+import { isRoomId } from "../shared/rooms";
 import { apiError } from "./http";
 import { createRoom, getRoom, joinRoom, listMyRooms } from "./rooms";
 
-const ROOM_PATH = /^\/api\/rooms\/([0-9a-f-]{36})$/;
+const ROOM_PATH = /^\/api\/rooms\/([^/]+)$/;
 
 export default {
   async fetch(request, env) {
@@ -19,8 +20,8 @@ export default {
       if (pathname === "/api/rooms" && method === "POST") return await createRoom(request, env);
       if (pathname === "/api/rooms/join" && method === "POST") return await joinRoom(request, env);
       if (pathname === "/api/me/rooms" && method === "GET") return await listMyRooms(request, env);
-      const room = ROOM_PATH.exec(pathname);
-      if (room && method === "GET") return await getRoom(request, env, room[1]!);
+      const roomId = ROOM_PATH.exec(pathname)?.[1];
+      if (roomId !== undefined && isRoomId(roomId) && method === "GET") return await getRoom(request, env, roomId);
     } catch (error) {
       console.error("API request failed", method, pathname, error);
       return apiError(500, "internal");
