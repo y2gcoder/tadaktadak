@@ -381,8 +381,10 @@ async function main() {
   const savedOnServer = (await serverList(B)).at(-1);
   // 응답을 기다리는 동안에도 B가 단 장식은 무응답이 끝난 뒤 A에 들어와야 한다.
   await B.press("ArrowUp", 8);
+  const bDuringAt = Date.now();
   await B.press("Enter");
-  const bDuring = (await serverList(B)).at(-1);
+  const bDuringPost = await lastWrite(B, "POST", bDuringAt);
+  const bDuring = (await serverList(B)).findLast((d) => d.participantId === joined.me.id);
   const lost = await lastWrite(A, "POST", lostAt);
   const notice = await status(A);
   await A.shot("04-a-response-lost.png");
@@ -396,12 +398,14 @@ async function main() {
     outcome: lost.error ? "aborted" : lost.status,
     notice,
     savedIdShownOnce: aIdsNow.filter((id) => id === savedOnServer.id).length,
+    otherParticipantSavedWhileWaiting: bDuringPost.status,
     otherParticipantShownAfterTimeout: settledAt - lost.end,
   };
   check(
     "응답 유실: 10초에 끊고 '응답을 받지 못했어요' 안내, 서버에 저장된 장식은 같은 ID로 한 번만, 그동안 막힌 B 장식도 바로 들어옴",
     lost.error && lost.end - lostAt >= WRITE_TIMEOUT_MS - 200 && lost.end - lostAt <= WRITE_TIMEOUT_MS + 1500 && notice.includes("응답을 받지 못했어요") &&
-      results.timings.responseLost.savedIdShownOnce === 1 && aIdsNow.includes(bDuring.id) && settledAt - lost.end <= POLL_LIMIT_MS,
+      results.timings.responseLost.savedIdShownOnce === 1 && savedOnServer.participantId === room.me.id && bDuringPost.status === 201 &&
+      bDuring.id !== savedOnServer.id && aIdsNow.includes(bDuring.id) && settledAt >= lost.end && settledAt - lost.end <= POLL_LIMIT_MS,
     results.timings.responseLost,
   );
 
