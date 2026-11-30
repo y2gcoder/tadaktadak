@@ -13,8 +13,7 @@ export function apiError(status: number, error: ApiErrorCode, extra: Omit<ApiErr
 
 // 상태를 바꾸는 요청은 같은 출처의 JSON만 받는다. 다른 사이트의 폼 제출이나 단순 요청으로 방을 만들거나 들어가지 못하게 한다.
 export async function readJsonBody(request: Request): Promise<Record<string, unknown> | Response> {
-  const origin = request.headers.get("Origin");
-  if (origin !== null && origin !== new URL(request.url).origin) return apiError(403, "forbidden_origin");
+  if (isCrossOrigin(request)) return apiError(403, "forbidden_origin");
   if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) {
     return apiError(400, "invalid_request");
   }
@@ -25,6 +24,12 @@ export async function readJsonBody(request: Request): Promise<Record<string, unk
   } catch {
     return apiError(400, "invalid_request");
   }
+}
+
+// 본문 없는 상태 변경 요청(DELETE)도 같은 출처에서 온 것만 받는다.
+export function isCrossOrigin(request: Request): boolean {
+  const origin = request.headers.get("Origin");
+  return origin !== null && origin !== new URL(request.url).origin;
 }
 
 export function randomToken(bytes: number): string {

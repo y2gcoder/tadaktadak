@@ -1,4 +1,5 @@
 // 화면과 Worker가 함께 쓰는 방·입장 API 형식과 입력 규칙.
+import type { DecorationErrorCode } from "./decorations";
 
 export const ROOM_CODE_LENGTH = 8;
 export const NAME_MAX_LENGTH = 12;
@@ -51,7 +52,8 @@ export type ApiErrorCode =
   | "too_many_attempts"
   | "not_found"
   | "forbidden_origin"
-  | "internal";
+  | "internal"
+  | DecorationErrorCode;
 
 export type ApiError = { error: ApiErrorCode; retryAfterSeconds?: number };
 

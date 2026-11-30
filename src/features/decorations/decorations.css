@@ -1,0 +1,231 @@
+/* 트리 장식(#8). 거실 그림 위 장식과 꾸미기 대화창. 휴대폰 세로 화면이 기준이다. */
+
+.tree-decorations {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tree-decorations__item {
+  position: absolute;
+  display: block;
+}
+
+.tree-decorations__status {
+  position: absolute;
+  inset: 0.375rem 0.375rem auto auto;
+  padding: 0.125rem 0.375rem;
+  background: #2c222c;
+  box-shadow: 0 2px #1b141e;
+  color: #ffd592;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.tree-editor {
+  --editor-ink: #2c222c;
+  --editor-paper: #fff0db;
+  --editor-gold: #ffd592;
+  --editor-muted: #cbb4b7;
+
+  box-sizing: border-box;
+  inline-size: min(calc(100% - 1rem), 26rem);
+  max-inline-size: none;
+  max-block-size: calc(100svh - 1rem);
+  padding: 1rem;
+  border: 3px solid var(--editor-paper);
+  box-shadow: inset 0 0 0 2px #795c5f, 4px 4px #201923;
+  background: var(--editor-ink);
+  color: var(--editor-paper);
+  font: 1rem/1.5 Galmuri11, ui-monospace, monospace;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.tree-editor[open] {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.tree-editor::backdrop {
+  background: rgb(21 14 24 / 80%);
+}
+
+.tree-editor :is(h2, p) {
+  margin: 0;
+}
+
+.tree-editor__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+
+.tree-editor__header h2 {
+  color: var(--editor-gold);
+  font-size: 1.25rem;
+  font-weight: 400;
+}
+
+.tree-editor__header p,
+.tree-editor__status {
+  color: var(--editor-muted);
+  font-size: 0.875rem;
+}
+
+/* 트리 주변(56×76 그림 픽셀)을 크게 보여 준다. 화면이 낮으면 높이에 맞춰 줄인다. */
+.tree-editor__canvas {
+  position: relative;
+  justify-self: center;
+  inline-size: min(100%, calc(52svh * 56 / 76));
+  aspect-ratio: 56 / 76;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 2px #a6806f, 0 0 0 4px #211920;
+  cursor: crosshair;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.tree-editor__canvas[data-mode="idle"] {
+  cursor: default;
+}
+
+.tree-editor__item {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
+.tree-editor__item > svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+/* 내 장식만 누를 수 있다. 그림보다 넓은 44px 영역을 받고, 끄는 동안 화면이 스크롤되지 않게 한다. */
+.tree-editor .tree-editor__item--own {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+  overflow: visible;
+}
+
+.tree-editor__item--own::before {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  inline-size: max(100%, 44px);
+  block-size: max(100%, 44px);
+  translate: -50% -50%;
+}
+
+.tree-editor__item--own[data-selected="true"] {
+  outline: 2px dashed var(--editor-gold);
+  outline-offset: 2px;
+  z-index: 1;
+}
+
+.tree-editor__item--own[data-pending="true"] {
+  opacity: 0.7;
+}
+
+.tree-editor__item--own:focus-visible {
+  outline: 2px solid var(--editor-paper);
+  outline-offset: 2px;
+  z-index: 1;
+}
+
+.tree-editor__status {
+  min-block-size: 1.5em;
+}
+
+.tree-editor button {
+  box-sizing: border-box;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  border-radius: 0;
+  font: inherit;
+  font-weight: 400;
+  touch-action: manipulation;
+}
+
+.tree-editor__palette {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+}
+
+.tree-editor__palette button {
+  display: grid;
+  justify-items: center;
+  gap: 0.125rem;
+  padding: 0.375rem 0.25rem;
+  border: 2px solid #795c5f;
+  background: transparent;
+  color: var(--editor-paper);
+}
+
+.tree-editor__palette button svg {
+  inline-size: 28px;
+  block-size: 28px;
+}
+
+.tree-editor__palette button span {
+  font-size: 0.75rem;
+}
+
+.tree-editor__palette button[aria-pressed="true"] {
+  border-color: var(--editor-gold);
+  background: #4a3a45;
+  box-shadow: inset 0 0 0 1px var(--editor-gold);
+}
+
+.tree-editor__actions,
+.tree-editor__done {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 0.625rem;
+}
+
+.tree-editor__actions button,
+.tree-editor__done button {
+  padding: 0.25rem 0.75rem;
+  border: 2px solid #bc9894;
+  background: transparent;
+  color: var(--editor-paper);
+}
+
+.tree-editor__actions .tree-editor__danger {
+  border-color: #ce666c;
+  color: #ffb3a8;
+}
+
+.tree-editor__done button {
+  border-color: var(--editor-gold);
+  background: var(--editor-gold);
+  color: var(--editor-ink);
+}
+
+.tree-editor button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.tree-editor button:focus-visible {
+  outline: 2px dashed var(--editor-gold);
+  outline-offset: 2px;
+}

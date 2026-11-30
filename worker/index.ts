@@ -1,6 +1,7 @@
 import type { HealthResponse } from "../shared/health";
 import { isRoomId } from "../shared/rooms";
 import { sendCard } from "./cards";
+import { routeDecorations } from "./decorations";
 import { apiError } from "./http";
 import { getPersonalCode, reenterRoom } from "./reentry";
 import { createRoom, getRoom, joinRoom, listMyRooms } from "./rooms";
@@ -31,6 +32,8 @@ export default {
       if (roomId !== undefined && isRoomId(roomId) && method === "GET") return await getRoom(request, env, roomId);
       const codeRoomId = PERSONAL_CODE_PATH.exec(pathname)?.[1];
       if (codeRoomId !== undefined && isRoomId(codeRoomId) && method === "GET") return await getPersonalCode(request, env, codeRoomId);
+      const decorations = await routeDecorations(request, env, pathname);
+      if (decorations) return decorations;
     } catch (error) {
       // 요청 본문(입장 코드·개인 코드)과 쿠키는 기록하지 않는다. 경로에는 방 ID만 있다.
       console.error("API request failed", method, pathname, error);

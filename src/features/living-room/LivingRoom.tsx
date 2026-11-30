@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import winterRoom from "./assets/winter-room.png";
 import "./living-room.css";
 
@@ -23,6 +23,9 @@ export type LivingRoomProps = {
   currentParticipantId: string;
   onReadCards?: (participantId: string) => void;
   onWriteCard?: (participantId: string) => void;
+  // 트리 그림 위에 겹쳐 그릴 장식(#8)과, 트리 대화창의 "장식 달기" 동작.
+  treeDecorations?: ReactNode;
+  onDecorateTree?: () => void;
 };
 
 const stockingColors = ["rose", "teal", "gold", "plum"] as const;
@@ -33,6 +36,8 @@ export function LivingRoom({
   currentParticipantId,
   onReadCards,
   onWriteCard,
+  treeDecorations,
+  onDecorateTree,
 }: LivingRoomProps) {
   const titleId = useId();
   const dialogTitleId = useId();
@@ -53,6 +58,7 @@ export function LivingRoom({
       }
     : selection && "object" in selection ? objects[selection.object] : undefined;
   const hasDetails = Boolean(details);
+  const treeAction = selection && "object" in selection && selection.object === "tree" ? onDecorateTree : undefined;
 
   useLayoutEffect(() => {
     const panel = dialog.current;
@@ -110,6 +116,7 @@ export function LivingRoom({
 
         <div className="winter-room__scene">
           <img src={winterRoom} alt="" width="128" height="144" />
+          {treeDecorations}
           {renderObject("window")}
           {renderObject("tree")}
           {participants.length > 0 && (
@@ -153,6 +160,18 @@ export function LivingRoom({
               }}
             >
               {isOwnStocking ? "받은 카드 보기" : "카드 쓰기"}
+            </button>
+          )}
+          {treeAction && (
+            <button
+              type="button"
+              className="winter-room__card-action"
+              onClick={() => {
+                dialog.current?.close();
+                treeAction();
+              }}
+            >
+              장식 달기
             </button>
           )}
           <form method="dialog">
