@@ -110,6 +110,81 @@
   image-rendering: pixelated;
 }
 
+/* 그림과 같은 128×144 격자의 움직임(#59). 누르기·초점을 받지 않고 물건 버튼과 양말 아래에 깔린다. */
+.room-ambience {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+
+/* 눈은 한 칸씩 내려온다(한 칸 약 0.3초·0.22초). */
+.room-ambience__snow--slow {
+  animation: room-snow 10.2s steps(34) infinite;
+}
+
+.room-ambience__snow--fast {
+  animation: room-snow 7.48s steps(34) infinite;
+}
+
+/* 불꽃 끝 몇 칸만 0.6초마다 바꾼다: 원래 그림 → 왼쪽 → 원래 그림 → 오른쪽. 밝기 차가 작은 칸만 바뀌어 번쩍이지 않는다. */
+.room-ambience__flame {
+  opacity: 0;
+}
+
+/* 이름 없는 animation 줄임 선언은 배포 빌드(Lightning CSS)에서 animation: none으로 압축되므로 규칙마다 이름까지 모두 쓴다. */
+.room-ambience__flame--left {
+  animation: room-flame-left 2.4s step-end infinite;
+}
+
+.room-ambience__flame--right {
+  animation: room-flame-right 2.4s step-end infinite;
+}
+
+.room-ambience__spark {
+  opacity: 0;
+  animation: room-spark 2.8s step-end infinite;
+}
+
+.winter-room__scene[data-motion="paused"] :is(.room-ambience__snow, .room-ambience__flame, .room-ambience__spark) {
+  animation-play-state: paused;
+}
+
+/* 화면이 아직 상태를 반영하기 전에도 기기 설정을 따른다. */
+@media (prefers-reduced-motion: reduce) {
+  .room-ambience :is(.room-ambience__snow, .room-ambience__flame, .room-ambience__spark) {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes room-snow {
+  to {
+    transform: translateY(34px);
+  }
+}
+
+@keyframes room-flame-left {
+  0% { opacity: 0; }
+  25% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+@keyframes room-flame-right {
+  0% { opacity: 0; }
+  75%, 100% { opacity: 1; }
+}
+
+/* 불티는 0.3초마다 한 칸 올라가다 네 칸째에 사라진다. */
+@keyframes room-spark {
+  0% { opacity: 0; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(0); }
+  52% { transform: translateY(-1px); }
+  64% { transform: translateY(-2px); }
+  76% { transform: translateY(-3px); }
+  88%, 100% { opacity: 0; transform: translateY(-3px); }
+}
+
 .winter-room__object {
   position: absolute;
   display: grid;
@@ -250,9 +325,38 @@
   color: var(--room-ink);
 }
 
-.winter-room__hint {
+.winter-room__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem 0.75rem;
   padding-block-start: 0.5rem;
+}
+
+.winter-room__hint {
   text-align: center;
+}
+
+.winter-room .winter-room__motion {
+  padding: 0.125rem 0.5rem;
+  border: 2px solid #8e665f;
+  background: var(--room-ink);
+  box-shadow: 0 2px #1b141e;
+  color: var(--room-paper);
+  font-size: 0.75rem;
+}
+
+.winter-room .winter-room__motion:hover:not(:disabled) {
+  border-color: var(--room-gold);
+}
+
+.winter-room .winter-room__motion:disabled {
+  border-style: dashed;
+  background: transparent;
+  box-shadow: none;
+  color: var(--room-muted);
+  cursor: default;
 }
 
 .winter-room__dialog {
