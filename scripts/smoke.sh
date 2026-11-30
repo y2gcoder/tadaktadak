@@ -41,14 +41,18 @@ if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
 fi
 
 # .bin/vite는 node를 exec하므로 $!가 서버 프로세스 자신이다(정리할 때 이 PID를 끈다).
-./node_modules/.bin/vite "$mode" --host "$host" --port "$port" --strictPort >"$log" 2>&1 &
+# 준비 판정에서 로그의 주소를 찾으므로 색 코드를 끈다(CI는 FORCE_COLOR로 색을 켤 수 있다).
+NO_COLOR=1 ./node_modules/.bin/vite "$mode" --host "$host" --port "$port" --strictPort >"$log" 2>&1 &
 server=$!
 
 # 준비 판정: 이 서버가 살아 있고, 이 포트로 열었다고 스스로 출력했고, 그 주소가 응답한다.
 ready=
 for _ in $(seq 1 60); do
   kill -0 "$server" 2>/dev/null || fail "서버가 시작하지 못하고 끝났습니다"
-  if grep -q "$base/" "$log" && curl -s -o /dev/null "$base/api/health"; then ready=1; break; fi
+  if perl -pe 's/\e\[[0-9;]*m//g' "$log" | grep -qF "$base/" && curl -s -o /dev/null "$base/api/health"; then
+    ready=1
+    break
+  fi
   sleep 1
 done
 [[ -n $ready ]] || fail "서버가 60초 안에 준비되지 않았습니다"
