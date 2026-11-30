@@ -3,6 +3,7 @@ import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
 import { navigate } from "../../lib/router";
 import { CardComposer } from "../cards/CardComposer";
+import { useTreeDecorations } from "../decorations/TreeDecorations";
 import { LivingRoom } from "../living-room/LivingRoom";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { CopyCodeButton } from "./CopyCodeButton";
@@ -60,10 +61,19 @@ function RoomView({ state }: { state: RoomState }) {
   const { room, me, participants } = state;
   const [recipientId, setRecipientId] = useState<string | null>(null);
   const recipient = participants.find(({ id }) => id === recipientId);
+  const tree = useTreeDecorations({ roomId: room.id, meId: me.id, participants });
   return (
     <main data-room-id={room.id}>
-      <LivingRoom name="겨울 거실" participants={participants} currentParticipantId={me.id} onWriteCard={setRecipientId} />
+      <LivingRoom
+        name="겨울 거실"
+        participants={participants}
+        currentParticipantId={me.id}
+        onWriteCard={setRecipientId}
+        treeDecorations={tree.layer}
+        onDecorateTree={tree.open}
+      />
       {recipient && <CardComposer roomId={room.id} recipient={recipient} onClose={() => setRecipientId(null)} />}
+      {tree.editor}
 
       <div className="shell">
         <header className="room-header">

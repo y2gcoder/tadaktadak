@@ -1,0 +1,443 @@
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
+import {
+  clampToTree,
+  DECORATION_KINDS,
+  isOnTree,
+  TREE_BOUNDS,
+  type Decoration,
+  type DecorationKind,
+} from "../../../shared/decorations.ts";
+import winterRoom from "../living-room/assets/winter-room.png";
+import { DecorationSprite } from "./DecorationSprite.tsx";
+import { KIND_LABELS, paletteFor, SPRITE_SIZE } from "./sprites.ts";
+import type { NoticeKind, SyncSnapshot } from "./sync.ts";
+import { useDecorationSync } from "./useDecorationSync.ts";
+import "./decorations.css";
+
+// 거실 그림 크기와, 꾸미기 화면에서 크게 보여 줄 트리 주변 영역(그림 픽셀 단위).
+const SCENE = { width: 128, height: 144 } as const;
+const CROP = { x: 72, y: 30, width: 56, height: 76 } as const;
+const NUDGE_SAVE_MS = 500;
+const DRAG_THRESHOLD_PX = 6;
+
+type Participant = { id: string; name: string };
+
+// RoomScreen이 거실에 연결한다: layer는 거실 그림 위 장식, editor는 꾸미기 대화창, open은 대화창을 연다.
+export function useTreeDecorations({
+  roomId,
+  meId,
+  participants,
+}: {
+  roomId: string;
+  meId: string;
+  participants: readonly Participant[];
+}): { layer: ReactNode; editor: ReactNode; open: () => void } {
+  const { sync, snapshot } = useDecorationSync(roomId);
+  const [editing, setEditing] = useState(false);
+  const participantIds = participants.map((p) => p.id);
+
+  return {
+    layer: <SceneLayer snapshot={snapshot} participantIds={participantIds} />,
+    editor: (
+      <TreeEditor
+        open={editing}
+        onClose={() => setEditing(false)}
+        snapshot={snapshot}
+        meId={meId}
+        participantIds={participantIds}
+        onAdd={(kind, x, y) => void sync.add(kind, x, y, meId)}
+        onMove={(id, x, y) => void sync.move(id, x, y)}
+        onRemove={(id) => void sync.remove(id)}
+        onDismissNotice={() => sync.dismissNotice()}
+      />
+    ),
+    open: () => setEditing(true),
+  };
+}
+
+// 거실 그림 위에 장식을 그린다. 누르는 것은 트리 버튼이 받는다.
+function SceneLayer({ snapshot, participantIds }: { snapshot: SyncSnapshot; participantIds: readonly string[] }) {
+  return (
+    <>
+      <div
+        className="tree-decorations"
+        aria-hidden="true"
+        data-count={snapshot.decorations.length}
+        data-synced-at={snapshot.lastSyncedAt ?? undefined}
+      >
+        {snapshot.decorations.map((d) => (
+          <DecorationSprite
+            key={d.id}
+            kind={d.kind}
+            palette={paletteFor(d.participantId, participantIds)}
+            className="tree-decorations__item"
+            style={placeStyle(d, { x: 0, y: 0, ...SCENE })}
+            decorationId={d.id}
+          />
+        ))}
+      </div>
+      {snapshot.connection === "retrying" && (
+        <p className="tree-decorations__status" role="status">
+          장식을 다시 불러오는 중…
+        </p>
+      )}
+    </>
+  );
+}
+
+function placeStyle(d: { x: number; y: number }, area: { x: number; y: number; width: number; height: number }) {
+  return {
+    left: `${((d.x + 0.5 - SPRITE_SIZE / 2 - area.x) / area.width) * 100}%`,
+    top: `${((d.y + 0.5 - SPRITE_SIZE / 2 - area.y) / area.height) * 100}%`,
+    width: `${(SPRITE_SIZE / area.width) * 100}%`,
+    height: `${(SPRITE_SIZE / area.height) * 100}%`,
+  };
+}
+
+const NOTICE_TEXT: Record<NoticeKind, string> = {
+  not_owner: "다른 사람이 단 장식은 옮기거나 뗄 수 없어요.",
+  gone: "이미 떼어진 장식이에요.",
+  off_tree: "트리 위에만 달 수 있어요.",
+  unconfirmed: "저장 응답을 받지 못했어요. 서버에 저장된 상태로 다시 맞출게요.",
+  conflict: "다른 곳에서 먼저 옮긴 장식이라 옮기지 않았어요. 지금 위치로 다시 맞출게요.",
+};
+
+// 키보드로 위치를 고르는 표시의 처음 자리(트리 가운데쯤).
+const CURSOR_START = { x: TREE_BOUNDS.apexX, y: 75 } as const;
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+function describeSpot(p: { x: number; y: number }): string {
+  const dx = p.x - TREE_BOUNDS.apexX;
+  const side = dx === 0 ? "가운데" : dx < 0 ? `가운데에서 왼쪽 ${-dx}칸` : `가운데에서 오른쪽 ${dx}칸`;
+  return `${side}, 꼭대기에서 ${p.y - TREE_BOUNDS.topY}칸 아래`;
+}
+
+type Drag = { id: string; x: number; y: number; pointerId: number | null; startX: number; startY: number; moved: boolean };
+
+function TreeEditor({
+  open,
+  onClose,
+  snapshot,
+  meId,
+  participantIds,
+  onAdd,
+  onMove,
+  onRemove,
+  onDismissNotice,
+}: {
+  open: boolean;
+  onClose: () => void;
+  snapshot: SyncSnapshot;
+  meId: string;
+  participantIds: readonly string[];
+  onAdd: (kind: DecorationKind, x: number, y: number) => void;
+  onMove: (id: string, x: number, y: number) => void;
+  onRemove: (id: string) => void;
+  onDismissNotice: () => void;
+}) {
+  const titleId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
+  const nudgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [tool, setTool] = useState<DecorationKind | null>("ball");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
+  const [cursor, setCursor] = useState<{ x: number; y: number }>(CURSOR_START);
+  const keyboardHelpId = useId();
+
+  const myPalette = paletteFor(meId, participantIds);
+  const mine = snapshot.decorations.filter((d) => d.participantId === meId);
+  const selected = mine.find((d) => d.id === selectedId) ?? null;
+
+  useLayoutEffect(() => {
+    const panel = dialog.current;
+    if (!panel) return;
+    if (open && !panel.open) panel.showModal();
+    if (!open && panel.open) panel.close();
+  }, [open]);
+
+  // 고른 장식이 다른 브라우저에서 떼어져 목록에서 사라지면 선택을 푼다.
+  useEffect(() => {
+    if (selectedId && !selected) setSelectedId(null);
+  }, [selectedId, selected]);
+
+  useEffect(() => () => {
+    if (nudgeTimer.current) clearTimeout(nudgeTimer.current);
+  }, []);
+
+  function toScene(clientX: number, clientY: number) {
+    const rect = canvas.current!.getBoundingClientRect();
+    return {
+      x: Math.floor(CROP.x + ((clientX - rect.left) / rect.width) * CROP.width),
+      y: Math.floor(CROP.y + ((clientY - rect.top) / rect.height) * CROP.height),
+    };
+  }
+
+  function say(text: string | null) {
+    onDismissNotice();
+    setHint(text);
+  }
+
+  // 고른 자리에 장식을 달거나, 고른 내 장식을 그 자리로 옮긴다. 손가락·마우스와 키보드가 같이 쓴다.
+  function placeAt(point: { x: number; y: number }) {
+    if (!isOnTree(point.x, point.y)) {
+      say("초록 트리 위를 눌러 주세요.");
+      return;
+    }
+    if (selected) {
+      onMove(selected.id, point.x, point.y);
+      say(`${withObject(KIND_LABELS[selected.kind])} 옮겼어요.`);
+      return;
+    }
+    if (!tool) {
+      say("아래에서 장식을 고르거나 내 장식을 눌러 보세요.");
+      return;
+    }
+    onAdd(tool, point.x, point.y);
+    say(`${withObject(KIND_LABELS[tool])} 달았어요.`);
+  }
+
+  function onCanvasClick(event: MouseEvent<HTMLDivElement>) {
+    placeAt(toScene(event.clientX, event.clientY));
+  }
+
+  // 키보드: 트리 칸에 초점을 두고 방향키(Shift면 5칸)로 자리를 고른 뒤 Enter·Space로 달거나 옮긴다.
+  function onCanvasKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return; // 내 장식 버튼의 키는 그 버튼이 처리한다
+    const delta = ARROWS[event.key];
+    if (delta) {
+      event.preventDefault();
+      const step = event.shiftKey ? 5 : 1;
+      const next = clampToTree(cursor.x + delta[0] * step, cursor.y + delta[1] * step);
+      setCursor(next);
+      say(describeSpot(next));
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      placeAt(cursor);
+    }
+  }
+
+  function select(id: string | null) {
+    setSelectedId(id);
+    if (id) setTool(null);
+    say(id ? "트리를 누르거나 끌어서 옮기고, 떼려면 ‘떼기’를 누르세요." : null);
+  }
+
+  function onItemPointerDown(event: PointerEvent<HTMLButtonElement>, d: Decoration) {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDrag({ id: d.id, x: d.x, y: d.y, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, moved: false });
+  }
+
+  function onItemPointerMove(event: PointerEvent<HTMLButtonElement>) {
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const moved = drag.moved || Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > DRAG_THRESHOLD_PX;
+    if (!moved) return;
+    const point = toScene(event.clientX, event.clientY);
+    setDrag({ ...drag, ...clampToTree(point.x, point.y), moved });
+  }
+
+  function onItemPointerUp(event: PointerEvent<HTMLButtonElement>) {
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    setDrag(null);
+    if (drag.moved) {
+      onMove(drag.id, drag.x, drag.y);
+      setSelectedId(drag.id);
+      setTool(null);
+      say("옮겼어요.");
+    } else {
+      select(selectedId === drag.id ? null : drag.id);
+    }
+  }
+
+  // 키보드: 방향키로 1px씩 옮기고, 멈추면 저장한다. Delete·Backspace는 떼기.
+  function onItemKeyDown(event: KeyboardEvent<HTMLButtonElement>, d: Decoration) {
+    const step: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      onRemove(d.id);
+      select(null);
+      return;
+    }
+    const delta = step[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    const from = drag?.id === d.id ? drag : d;
+    const next = clampToTree(from.x + delta[0], from.y + delta[1]);
+    setDrag({ id: d.id, ...next, pointerId: null, startX: 0, startY: 0, moved: true });
+    setSelectedId(d.id);
+    setTool(null);
+    if (nudgeTimer.current) clearTimeout(nudgeTimer.current);
+    nudgeTimer.current = setTimeout(() => {
+      nudgeTimer.current = null;
+      setDrag(null);
+      onMove(d.id, next.x, next.y);
+    }, NUDGE_SAVE_MS);
+  }
+
+  const message = snapshot.notice ? NOTICE_TEXT[snapshot.notice.kind] : hint;
+  const status =
+    snapshot.phase === "denied"
+      ? "이 방의 참여자로 확인되지 않아 장식을 바꿀 수 없어요. 방에 다시 들어와 주세요."
+      : snapshot.phase === "loading"
+        ? snapshot.connection === "retrying"
+          ? "장식을 불러오지 못했어요. 다시 시도하는 중…"
+          : "장식을 불러오는 중…"
+        : snapshot.connection === "retrying"
+          ? "연결이 불안정해요. 장식을 다시 불러오는 중…"
+          : null;
+  const disabled = snapshot.phase !== "ready";
+
+  return (
+    <dialog
+      ref={dialog}
+      className="tree-editor"
+      aria-labelledby={titleId}
+      onClose={() => {
+        setDrag(null);
+        setSelectedId(null);
+        setHint(null);
+        onClose();
+      }}
+    >
+      <header className="tree-editor__header">
+        <h2 id={titleId}>트리 꾸미기</h2>
+        <p>
+          내 장식 {mine.length}개 · 모두 {snapshot.decorations.length}개
+        </p>
+      </header>
+
+      <div
+        ref={canvas}
+        className="tree-editor__canvas"
+        style={{
+          backgroundImage: `url(${winterRoom})`,
+          backgroundSize: `${(SCENE.width / CROP.width) * 100}% ${(SCENE.height / CROP.height) * 100}%`,
+          backgroundPosition: `${(CROP.x / (SCENE.width - CROP.width)) * 100}% ${(CROP.y / (SCENE.height - CROP.height)) * 100}%`,
+        }}
+        data-mode={selected ? "move" : tool ? "add" : "idle"}
+        role="application"
+        aria-roledescription="트리"
+        aria-label={selected ? `내 ${withObject(KIND_LABELS[selected.kind])} 옮길 자리 고르기` : "장식을 달 자리 고르기"}
+        aria-describedby={keyboardHelpId}
+        tabIndex={disabled ? -1 : 0}
+        onClick={disabled ? undefined : onCanvasClick}
+        onKeyDown={disabled ? undefined : onCanvasKeyDown}
+      >
+        <span className="tree-editor__cursor" style={placeStyle(cursor, CROP)} aria-hidden="true" />
+        {snapshot.decorations.map((d) => {
+          const own = d.participantId === meId;
+          const at = drag?.id === d.id ? drag : d;
+          const sprite = <DecorationSprite kind={d.kind} palette={paletteFor(d.participantId, participantIds)} />;
+          if (!own) {
+            return (
+              <span key={d.id} className="tree-editor__item" style={placeStyle(at, CROP)} data-decoration-id={d.id}>
+                {sprite}
+              </span>
+            );
+          }
+          return (
+            <button
+              key={d.id}
+              type="button"
+              className="tree-editor__item tree-editor__item--own"
+              style={placeStyle(at, CROP)}
+              data-decoration-id={d.id}
+              data-selected={d.id === selectedId}
+              data-pending={snapshot.pending.has(d.id)}
+              aria-pressed={d.id === selectedId}
+              aria-label={`내 ${KIND_LABELS[d.kind]}${snapshot.pending.has(d.id) ? " (저장 중)" : ""}`}
+              disabled={disabled}
+              onClick={(event) => {
+                event.stopPropagation();
+                // 키보드(Enter·Space)로 누른 경우. 손가락·마우스 선택은 pointerup에서 처리한다.
+                if (event.detail === 0) select(selectedId === d.id ? null : d.id);
+              }}
+              onPointerDown={(event) => onItemPointerDown(event, d)}
+              onPointerMove={onItemPointerMove}
+              onPointerUp={onItemPointerUp}
+              onPointerCancel={() => setDrag(null)}
+              onKeyDown={(event) => onItemKeyDown(event, d)}
+            >
+              {sprite}
+            </button>
+          );
+        })}
+      </div>
+
+      {status && (
+        <p className="tree-editor__connection" role="status">
+          {status}
+        </p>
+      )}
+      <p className="tree-editor__status" role="status">
+        {message ?? (selected ? "트리를 눌러 옮길 자리를 고르세요." : tool ? "트리를 눌러 장식을 다세요." : "")}
+      </p>
+      <p id={keyboardHelpId} className="tree-editor__keys">
+        키보드: 트리에서 방향키(Shift는 5칸)로 자리를 고르고 Enter로 달거나 옮겨요. 내 장식에서 Enter로 고르고 Delete로 떼요.
+      </p>
+
+      {selected ? (
+        <div className="tree-editor__actions" role="group" aria-label="고른 장식">
+          <button
+            type="button"
+            className="tree-editor__danger"
+            disabled={disabled}
+            onClick={() => {
+              onRemove(selected.id);
+              select(null);
+              setHint(`${withObject(KIND_LABELS[selected.kind])} 뗐어요.`);
+            }}
+          >
+            떼기
+          </button>
+          <button type="button" onClick={() => select(null)}>
+            선택 해제
+          </button>
+        </div>
+      ) : (
+        <div className="tree-editor__palette" role="group" aria-label="달 장식 고르기">
+          {DECORATION_KINDS.map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              aria-pressed={tool === kind}
+              disabled={disabled}
+              onClick={() => {
+                setTool(tool === kind ? null : kind);
+                say(null);
+              }}
+            >
+              <DecorationSprite kind={kind} palette={myPalette} />
+              <span>{KIND_LABELS[kind]}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <form method="dialog" className="tree-editor__done">
+        <button type="submit">다 꾸몄어요</button>
+      </form>
+    </dialog>
+  );
+}
+
+// 받침이 있으면 "을", 없으면 "를".
+function withObject(word: string): string {
+  const code = word.charCodeAt(word.length - 1) - 0xac00;
+  const hasFinal = code >= 0 && code <= 11171 && code % 28 !== 0;
+  return `${word}${hasFinal ? "을" : "를"}`;
+}

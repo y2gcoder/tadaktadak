@@ -29,6 +29,7 @@
 - 검증 결과에는 커밋, 환경과 화면 크기, 실행한 여정, 통과·실패·미실행 판정을 남긴다. 필요한 캡처·영상·트레이스를 보고서에 연결한다.
 - 로컬 Worker·D1 연결과 방 입장 여정: `mise run build && mise run smoke`(개발 서버는 `mise run smoke dev`). 실행마다 만든 임시 D1(개발 DB `.wrangler/state`와 분리, 끝나면 삭제)에 마이그레이션을 적용한 뒤 `/`와 SPA 경로가 앱 셸을, `/api/health`가 `ok: true`(D1 쿼리 성공)를, 없는 API가 404를 주고, `scripts/room-flow.mjs`(방 만들기·코드 입장·재방문·잘못된 코드·입장 시도 제한·세션 만료·다른 방 접근 거절, 개인 코드 조회·개인 코드만으로 다른 브라우저 재입장·입장 코드 교체 뒤 재입장·틀린 개인 코드·기존 연결 충돌 보존·다른 방 연결 유지·재입장 시도 제한·기존 멤버십)가 모두 `ok`이고 개발 DB가 그대로면 통과다. 단위 테스트는 `mise run test`. PR CI(`ci.yml`)도 같은 스크립트를 실행한다.
 - 카드 전송 여정: 위 smoke에서 `scripts/card-flow.mjs`가 같은 친구에게 여러 장 전송, 다른 방 수신자와 권한 없는 세션 거절, 응답에서 카드 내용 비노출을 점검한다. 마감 검증은 `mise exec -- node scripts/card-flow.mjs`로 단독 재현할 수 있다. 고정 시각의 마감 1ms 전 요청만 저장되고, 정각과 1ms 후에는 새 전송에 409를 반환하면 통과다.
+- 트리 장식 여정: 같은 smoke가 이어서 `scripts/decoration-flow.mjs`(각자 달기·자기 장식만 옮기기/떼기·동시 저장 뒤 서로 보존·다른 참여자/다른 방/다른 출처 거절·트리 밖 거절·같은 장식 ID 재전송(응답 유실) 중복 없음·늦게 도착한 옛 이동 무시·두 참여자 동시 달기/옮기기 5회 반복·재방문 유지·ETag 304)를 실행하고 모두 `ok`면 통과다. 열린 거실의 3초 재조회, 읽기·쓰기 10초 시간 제한, 무응답·응답 유실 뒤 서버 상태로 맞추기, 같은 장식 쓰기 순서, 연결 복구 시 즉시 다시 읽기는 `test/decoration-sync.test.ts`가 확인한다. 두 브라우저 사이 실제 갱신 시각과 모바일 터치·키보드 조작은 `node scripts/decoration-browsers.mjs <base-url>`(서로 다른 쿠키 저장소의 브라우저들. Chrome·Chromium은 `CHROME_PATH`로 지정하거나 PATH의 `google-chrome`·`chromium`을 쓴다)로 재고 결과를 PR에 남긴다.
 
 ## 기록
 
