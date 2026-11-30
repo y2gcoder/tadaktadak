@@ -1,5 +1,14 @@
 /* 입장 화면 전용 스타일. 모든 규칙을 .entry 아래에 두어 방 화면·공용 스타일과 겹치지 않게 한다. */
 
+.entry {
+  --entry-pixel-font: Galmuri11, ui-monospace, monospace;
+  --entry-ink: #2c222c;
+  --entry-paper: #fff0db;
+  --entry-gold: #ffd592;
+  --entry-frame: #a6806f;
+  --entry-shadow: #1b141e;
+}
+
 /* 제목 장면: 시안 B(픽셀 게임)의 팔레트와 계단식 그림자. 글꼴은 거실이 정의한 Galmuri11을 쓴다. */
 .entry .title-scene {
   --scene-ink: #1a1220;
@@ -111,11 +120,11 @@
   min-block-size: 44px;
   block-size: 100%;
   padding: 0.25rem;
-  border: 2px solid #a6806f;
-  background: #2c222c;
-  box-shadow: 0 3px #1b141e;
-  color: #fff0db;
-  font: 0.875rem/1.3 Galmuri11, ui-monospace, monospace;
+  border: 2px solid var(--entry-frame);
+  background: var(--entry-ink);
+  box-shadow: 0 3px var(--entry-shadow);
+  color: var(--entry-paper);
+  font: 0.875rem/1.3 var(--entry-pixel-font);
   text-align: center;
   text-decoration: none;
   word-break: keep-all;
@@ -129,18 +138,63 @@
 
 @media (hover: hover) {
   .entry .entry-jump:hover {
-    border-color: #ffd592;
-    background: #ffd592;
-    color: #2c222c;
+    border-color: var(--entry-gold);
+    background: var(--entry-gold);
+    color: var(--entry-ink);
   }
 }
 
 .entry .entry-jump:focus-visible {
-  outline: 2px dashed #ffd592;
+  outline: 2px dashed var(--entry-gold);
   outline-offset: 2px;
-  border-color: #ffd592;
-  background: #ffd592;
-  color: #2c222c;
+  border-color: var(--entry-gold);
+  background: var(--entry-gold);
+  color: var(--entry-ink);
+}
+
+/* 입장 카드도 메뉴의 팔레트를 쓰되 안내와 입력값은 기본 글꼴로 읽는다. */
+.entry > .card {
+  --accent: var(--entry-gold);
+  --accent-text: var(--entry-ink);
+  --text: var(--entry-paper);
+  --muted: #dac1c4;
+  --line: var(--entry-frame);
+
+  min-inline-size: 0;
+  border: 2px solid var(--line);
+  border-radius: 0;
+  background: var(--entry-ink);
+  box-shadow: 3px 3px var(--entry-shadow);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.entry > .card h2 {
+  color: var(--accent);
+  font: 1.125rem/1.4 var(--entry-pixel-font);
+  word-break: keep-all;
+}
+
+.entry > .card :is(input, .room-links a) {
+  border-width: 2px;
+  border-radius: 0;
+  background: var(--entry-shadow);
+}
+
+.entry > .card :is(input, button[type="submit"]) {
+  min-block-size: 48px;
+}
+
+.entry > .card button[type="submit"] {
+  border: 2px solid var(--entry-paper);
+  border-radius: 0;
+  box-shadow: 0 3px var(--entry-shadow);
+  font: 1rem/1.3 var(--entry-pixel-font);
+}
+
+.entry > .card :is(a, input, button):focus-visible {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
 }
 
 /* 좁은 화면에서 한글이 낱말 중간에서 꺾이지 않게 한다. */
