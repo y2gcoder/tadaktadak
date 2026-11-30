@@ -158,14 +158,22 @@ button:disabled {
   user-select: all;
 }
 
-/* 복사 결과(role="status")는 낭독되도록 숨기지 않는다. 비어 있을 때는 높이가 없다. */
-.copy {
-  display: grid;
-}
-
+/* 버튼 아래 한 줄을 쓰고, 같은 칸에서 두 문구가 줄바꿈할 공간을 미리 잡는다. */
 .copy-status {
+  order: 1;
+  flex: 0 0 100%;
+  display: grid;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 0.875rem;
+}
+
+.copy-status > span {
+  grid-area: 1 / 1;
+}
+
+.copy-status > [aria-hidden] {
+  visibility: hidden;
 }
 
 .participants li {
