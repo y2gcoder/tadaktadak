@@ -25,7 +25,19 @@ mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 | `mise run smoke` | 빌드 결과를 `vite preview`로 띄워 앱 셸, `/api/health`(Worker와 D1), API 404, 방·개인 코드 재입장 여정(`scripts/room-flow.mjs`)과 카드 전송·마감·열람 여정(`scripts/card-flow.mjs`), 선물 남기기·공개 경계(`scripts/gift-flow.mjs`)를 확인. `mise run smoke dev`는 개발 서버로 확인. 실행마다 임시 D1을 만들어 쓰고 지우므로 개발 DB(`.wrangler/state`)는 바뀌지 않는다 |
 | `mise run check` | PR CI와 같은 순서로 타입 검사, 단위 테스트, 빌드, smoke |
 
-`wrangler.jsonc`의 바인딩이나 호환 날짜를 바꾸면 `pnpm cf-typegen`으로 Worker 타입을 다시 만든다. 원격 D1 생성과 배포는 아직 붙이지 않았다.
+`wrangler.jsonc`의 바인딩이나 호환 날짜를 바꾸면 `pnpm cf-typegen`으로 Worker 타입을 다시 만든다.
+
+## 첫 배포 계획
+
+GitHub Actions에서 `main`의 검사를 통과한 커밋을 Wrangler로 배포한다. 첫 배포는 Cloudflare Workers Free와 D1을 사용하고 `workers.dev` 주소에서 확인한다. 실기기 검증을 마친 뒤 `main` 병합 후 자동 배포를 켜고, 커스텀 도메인은 첫 배포 확인 뒤 결정한다.
+
+1. Worker와 원격 D1을 준비하고, D1의 `DB` 바인딩과 배포 워크플로를 PR로 추가한다.
+2. 첫 워크플로는 `main`에서 수동으로 실행한다. 검사한 커밋의 D1 마이그레이션을 적용하고 Worker를 배포한 뒤 HTTPS와 `/api/health`를 확인한다. 배포한 커밋과 결과는 Actions 실행 기록에 남긴다.
+3. 실제 휴대폰에서 방 입장, 개인 코드 재입장, 카드와 선물의 현재 공개 상태를 확인한 뒤 자동 배포로 전환한다. 자정 전후의 동작은 검증용 서버에서 시각을 고정해 재현한다.
+
+배포 토큰 원본은 개인 1Password의 `tadaktadak` vault에 보관하고, Actions 배포 환경에는 secret으로 등록한다. 첫 리소스 생성에 필요한 권한은 그 작업에만 사용한다. 이후 배포 토큰은 `tadaktadak` Worker의 배포 권한으로 제한하고, D1 마이그레이션에는 필요한 단계에서 `D1 Write` 권한을 별도로 사용한다.
+
+현재 원격 D1, Worker, 배포 워크플로는 준비 단계다. [모바일 출시 후보 검증](https://github.com/y2gcoder/tadaktadak/issues/13#issuecomment-7270375033) · [Cloudflare GitHub Actions 안내](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/) · [Workers 배포 권한](https://developers.cloudflare.com/workers/authorization/workers/)
 
 ## 구성
 
