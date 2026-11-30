@@ -1,0 +1,159 @@
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import winterRoom from "./assets/winter-room.png";
+import "./living-room.css";
+
+const objects = {
+  window: { title: "창문", description: "창 너머로 눈 덮인 나무와 작은 달이 보인다." },
+  tree: { title: "트리", description: "초록 가지 사이로 작은 장식들이 반짝인다." },
+  fireplace: { title: "벽난로", description: "장작이 타닥타닥 타고 있다. 손을 가까이 대니 따뜻하다." },
+  gifts: { title: "선물", description: "트리 아래에 리본으로 묶인 선물이 놓여 있다." },
+} as const;
+
+type RoomObject = keyof typeof objects;
+type Selection = { object: RoomObject } | { participantId: string };
+
+export type LivingRoomParticipant = {
+  id: string;
+  name: string;
+};
+
+export type LivingRoomProps = {
+  name: string;
+  participants: readonly LivingRoomParticipant[];
+  currentParticipantId: string;
+  onReadCards?: (participantId: string) => void;
+  onWriteCard?: (participantId: string) => void;
+};
+
+const stockingColors = ["rose", "teal", "gold", "plum"] as const;
+
+export function LivingRoom({
+  name,
+  participants,
+  currentParticipantId,
+  onReadCards,
+  onWriteCard,
+}: LivingRoomProps) {
+  const titleId = useId();
+  const dialogTitleId = useId();
+  const dialogDescriptionId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const selectedParticipant = selection && "participantId" in selection
+    ? participants.find(({ id }) => id === selection.participantId)
+    : undefined;
+  const isOwnStocking = selectedParticipant?.id === currentParticipantId;
+  const cardAction = isOwnStocking ? onReadCards : onWriteCard;
+  const details = selectedParticipant
+    ? {
+        title: isOwnStocking ? "내 양말" : `${selectedParticipant.name}의 양말`,
+        description: isOwnStocking
+          ? "친구들이 내게 남겨 준 카드가 여기에 모인다."
+          : "이 양말에 카드를 넣어 마음을 전할 수 있다.",
+      }
+    : selection && "object" in selection ? objects[selection.object] : undefined;
+  const hasDetails = Boolean(details);
+
+  useLayoutEffect(() => {
+    const panel = dialog.current;
+    if (!panel) return;
+    if (hasDetails && !panel.open) panel.showModal();
+    if (!hasDetails && panel.open) panel.close();
+  }, [hasDetails]);
+
+  function renderObject(object: RoomObject) {
+    return (
+      <button
+        className={`winter-room__object winter-room__object--${object}`}
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => setSelection({ object })}
+      >
+        <span className="winter-room__object-label">{objects[object].title}</span>
+      </button>
+    );
+  }
+
+  function renderStocking(participant: LivingRoomParticipant, index: number) {
+    const own = participant.id === currentParticipantId;
+    return (
+      <button
+        key={participant.id}
+        className="winter-room__stocking"
+        type="button"
+        data-color={stockingColors[index % stockingColors.length]}
+        data-own={own}
+        aria-label={`${participant.name}의 양말${own ? " (나)" : ""}`}
+        aria-haspopup="dialog"
+        onClick={() => setSelection({ participantId: participant.id })}
+      >
+        <span className="winter-room__stocking-sprite" aria-hidden="true" />
+        <span className="winter-room__stocking-name">{participant.name}</span>
+        {own && <span className="winter-room__stocking-owner" aria-hidden="true">나</span>}
+      </button>
+    );
+  }
+
+  return (
+    <section className="winter-room" aria-labelledby={titleId}>
+      <div className="winter-room__frame">
+        <header className="winter-room__header">
+          <p className="winter-room__brand">타닥타닥</p>
+          <div className="winter-room__title-row">
+            <h1 id={titleId}>{name}</h1>
+            <p>참여자 {participants.length}명</p>
+          </div>
+        </header>
+
+        <div className="winter-room__scene">
+          <img src={winterRoom} alt="" width="128" height="144" />
+          {renderObject("window")}
+          {renderObject("tree")}
+          {participants.length > 0 && (
+            <div className="winter-room__mantel" role="group" aria-label="벽난로 위 양말">
+              {participants.slice(0, stockingColors.length).map(renderStocking)}
+            </div>
+          )}
+          {renderObject("fireplace")}
+          {renderObject("gifts")}
+        </div>
+
+        {participants.length > stockingColors.length && (
+          <div className="winter-room__more-stockings" role="group" aria-label="더 걸린 양말">
+            {participants.slice(stockingColors.length).map(renderStocking)}
+          </div>
+        )}
+
+        <p className="winter-room__hint">방 안의 물건을 눌러 살펴보세요.</p>
+      </div>
+
+      <dialog
+        ref={dialog}
+        className="winter-room__dialog"
+        aria-labelledby={dialogTitleId}
+        aria-describedby={dialogDescriptionId}
+        onClose={() => setSelection(null)}
+      >
+        <h2 id={dialogTitleId}>{details?.title}</h2>
+        <p id={dialogDescriptionId}>{details?.description}</p>
+        <div className="winter-room__dialog-actions">
+          {selectedParticipant && cardAction && (
+            <button
+              type="button"
+              className="winter-room__card-action"
+              onClick={() => {
+                dialog.current?.close();
+                cardAction(selectedParticipant.id);
+              }}
+            >
+              {isOwnStocking ? "받은 카드 보기" : "카드 쓰기"}
+            </button>
+          )}
+          <form method="dialog">
+            <button type="submit">닫기</button>
+          </form>
+        </div>
+      </dialog>
+    </section>
+  );
+}
