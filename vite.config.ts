@@ -1,5 +1,6 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { cloudflare } from "@cloudflare/vite-plugin";
+import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
@@ -21,6 +22,7 @@ export default defineConfig(({ isPreview }) => {
   return {
     plugins: [
       react(),
+      tailwindcss(),
       cloudflare({ viteEnvironment: { name: "worker" }, persistState: persistDir ? { path: persistDir } : true }),
     ],
     environments: {

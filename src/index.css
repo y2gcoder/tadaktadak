@@ -1,4 +1,9 @@
-/* 입장·방 화면의 최소 스타일. 휴대폰 세로 화면이 기준이다. 픽셀 아트 스타일은 거실(#7)과 함께 정한다. */
+/* 기존 입력·버튼·대화창의 기본 스타일을 유지하기 위해 Preflight를 가져오지 않는다. */
+@layer theme, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(".");
+
+/* 입장·방 화면은 휴대폰 세로 크기가 기준이다. */
 :root {
   color-scheme: dark;
   font-family: system-ui, sans-serif;
@@ -21,11 +26,7 @@ body {
 }
 
 .shell {
-  max-width: 28rem;
-  margin: 0 auto;
-  padding: 1.5rem 1rem 3rem;
-  display: grid;
-  gap: 1rem;
+  @apply mx-auto my-0 grid max-w-md gap-4 px-4 pt-6 pb-12;
 }
 
 h1,
@@ -147,10 +148,7 @@ button:disabled {
 }
 
 .code-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
+  @apply flex flex-wrap items-center gap-3;
 }
 
 .room-code {
