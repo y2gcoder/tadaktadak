@@ -1,24 +1,39 @@
 import type { HealthResponse } from "../shared/health";
+import { apiError } from "./http";
+import { createRoom, getRoom, joinRoom, listMyRooms } from "./rooms";
+
+const ROOM_PATH = /^\/api\/rooms\/([0-9a-f-]{36})$/;
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const { pathname } = url;
+    const method = request.method;
 
-    if (url.pathname === "/api/health") {
+    if (pathname === "/api/health") {
       const body = await health(env);
       return Response.json(body, { status: body.ok ? 200 : 503 });
     }
 
-    if (url.pathname.startsWith("/api/")) {
-      return Response.json({ error: "not_found" }, { status: 404 });
+    try {
+      if (pathname === "/api/rooms" && method === "POST") return await createRoom(request, env);
+      if (pathname === "/api/rooms/join" && method === "POST") return await joinRoom(request, env);
+      if (pathname === "/api/me/rooms" && method === "GET") return await listMyRooms(request, env);
+      const room = ROOM_PATH.exec(pathname);
+      if (room && method === "GET") return await getRoom(request, env, room[1]!);
+    } catch (error) {
+      console.error("API request failed", method, pathname, error);
+      return apiError(500, "internal");
     }
+
+    if (pathname.startsWith("/api/")) return apiError(404, "not_found");
 
     // 화면 경로는 정적 자산과 SPA 대체(index.html)가 처리하므로 Worker까지 오지 않는다.
     return new Response(null, { status: 404 });
   },
 } satisfies ExportedHandler<Env>;
 
-// Worker가 응답하는지, D1 바인딩으로 쿼리가 실행되는지 확인한다. 테이블은 만들지 않는다.
+// Worker가 응답하는지, D1 바인딩으로 쿼리가 실행되는지 확인한다.
 async function health(env: Env): Promise<HealthResponse> {
   try {
     const row = await env.DB.prepare("select 1 as one").first<{ one: number }>();

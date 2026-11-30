@@ -33,7 +33,7 @@ run = [
 ]
 
 [tasks.dev]
-description = "로컬 개발 서버: 화면(Vite)과 Worker API, 로컬 D1을 함께 띄운다"
+description = "로컬 D1에 마이그레이션을 적용하고 화면(Vite)과 Worker API를 함께 띄운다"
 run = "pnpm dev"
 
 [tasks.typecheck]
@@ -45,7 +45,7 @@ description = "프로덕션 빌드(dist/client 정적 자산, dist/worker Worker
 run = "pnpm build"
 
 [tasks.smoke]
-description = "로컬 Worker·D1 연결 점검(인자: preview 기본, dev). preview는 먼저 build가 필요하다"
+description = "로컬 Worker·D1 연결과 방 입장 여정 점검(인자: preview 기본, dev). preview는 먼저 build가 필요하다"
 run = "bash scripts/smoke.sh"
 
 [tasks.check]

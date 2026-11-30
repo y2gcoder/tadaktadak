@@ -1,0 +1,59 @@
+// 화면과 Worker가 함께 쓰는 방·입장 API 형식과 입력 규칙.
+
+export const ROOM_CODE_LENGTH = 8;
+export const NAME_MAX_LENGTH = 12;
+
+export type ParticipantRole = "owner" | "member";
+
+export type Participant = {
+  id: string;
+  name: string;
+  role: ParticipantRole;
+};
+
+// GET /api/rooms/:roomId, POST /api/rooms, POST /api/rooms/join 이 돌려주는 방 상태.
+// me는 요청한 브라우저 세션에 묶인 참여자다(서버가 세션으로 정한다).
+export type RoomState = {
+  room: { id: string; code: string; createdAt: string };
+  me: Participant;
+  participants: Participant[];
+};
+
+export type JoinResponse = RoomState & { rejoined: boolean };
+
+// GET /api/me/rooms: 이 브라우저가 참여한 방 목록(같은 브라우저에서 이어 들어가기).
+export type MyRoomsResponse = {
+  rooms: { id: string; me: Participant; joinedAt: string }[];
+};
+
+export type ApiErrorCode =
+  | "invalid_request"
+  | "invalid_code"
+  | "invalid_name"
+  | "code_not_found"
+  | "room_not_found"
+  | "too_many_attempts"
+  | "not_found"
+  | "forbidden_origin"
+  | "internal";
+
+export type ApiError = { error: ApiErrorCode; retryAfterSeconds?: number };
+
+// 붙여넣은 "1234 5678", "1234-5678"도 받아들이도록 숫자만 남긴다. 화면에서 쓴다.
+export function normalizeRoomCode(input: string): string {
+  return input.replace(/\D/g, "").slice(0, ROOM_CODE_LENGTH);
+}
+
+export function isRoomCode(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9]{8}$/.test(value);
+}
+
+// 이름은 앞뒤 공백을 지우고 1~12자(코드 포인트 기준). 제어 문자는 받지 않는다.
+export function normalizeName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  const length = [...name].length;
+  if (length < 1 || length > NAME_MAX_LENGTH) return null;
+  if (/\p{Cc}/u.test(name)) return null;
+  return name;
+}

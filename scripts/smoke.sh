@@ -2,8 +2,10 @@
 # 로컬 Worker·D1 연결 점검: mise run smoke [dev|preview]
 #   dev     vite dev 서버(로컬 workerd)를 띄워 확인한다.
 #   preview 빌드 결과(dist)를 vite preview(로컬 workerd)로 띄워 확인한다. 먼저 pnpm build가 필요하다. 기본값.
+# 시작 전에 로컬 D1(.wrangler/state)에 migrations/를 적용한다.
 # 판정: / 와 SPA 경로(/rooms/smoke)가 index.html을 200으로 주고, /api/health가 ok=true(D1에서 select 1 성공)를,
-#       /api/없는-경로가 404를 돌려주면 통과(종료 코드 0). 하나라도 어긋나면 서버 로그를 보여 주고 1.
+#       /api/없는-경로가 404를 돌려주고, scripts/room-flow.mjs(방 만들기·입장·재방문·잘못된 코드·시도 제한·다른 방 접근)가
+#       모두 통과하면 통과(종료 코드 0). 하나라도 어긋나면 서버 로그를 보여 주고 1.
 # 이 스크립트가 직접 띄운 서버만 검사한다. 포트(SMOKE_PORT, 기본 5199)를 이미 누가 쓰고 있으면 검사하지 않고 실패한다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -40,6 +42,9 @@ if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
   fail "$host:$port 를 이미 다른 프로세스가 쓰고 있습니다. 그 서버를 끄거나 SMOKE_PORT로 다른 포트를 고르세요"
 fi
 
+./node_modules/.bin/wrangler d1 migrations apply DB --local >"$log" 2>&1 || fail "로컬 D1 마이그레이션 적용 실패"
+echo "ok    로컬 D1 마이그레이션 적용"
+
 # .bin/vite는 node를 exec하므로 $!가 서버 프로세스 자신이다(정리할 때 이 PID를 끈다).
 # 준비 판정에서 로그의 주소를 찾으므로 색 코드를 끈다(CI는 FORCE_COLOR로 색을 켤 수 있다).
 NO_COLOR=1 ./node_modules/.bin/vite "$mode" --host "$host" --port "$port" --strictPort >"$log" 2>&1 &
@@ -73,6 +78,8 @@ echo "ok    /api/health → Worker 응답, D1 쿼리 실행"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/does-not-exist")
 [[ $code == 404 ]] || fail "/api/does-not-exist 가 404가 아니라 $code 입니다"
 echo "ok    /api/does-not-exist → 404"
+
+node scripts/room-flow.mjs "$base" || fail "방 여정 점검 실패"
 
 # 검사하는 동안 응답한 것이 끝까지 이 서버였는지 확인한다.
 kill -0 "$server" 2>/dev/null || fail "검사 도중 서버가 끝났습니다"

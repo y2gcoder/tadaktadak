@@ -1,0 +1,53 @@
+import { randomToken, sha256Hex } from "./http";
+
+const COOKIE_NAME = "tadak_session";
+const COOKIE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
+
+export type Session = { id: string };
+
+// 쿠키의 토큰으로 서버에 저장된 세션을 찾는다. 토큰이 없거나 모르는 값이면 세션이 없는 것으로 본다.
+export async function readSession(db: D1Database, request: Request): Promise<Session | null> {
+  const token = readCookie(request, COOKIE_NAME);
+  if (!token) return null;
+  const row = await db
+    .prepare("select id from browser_sessions where token_hash = ?")
+    .bind(await sha256Hex(token))
+    .first<{ id: string }>();
+  return row ? { id: row.id } : null;
+}
+
+// existing(readSession 결과)이 없으면 새 세션을 만들 준비를 한다. insert는 호출한 쪽이 방·참여자 쓰기와 같은 batch(트랜잭션)로 실행하고,
+// 성공한 응답에만 cookie를 붙인다.
+export async function prepareSession(
+  db: D1Database,
+  request: Request,
+  existing: Session | null,
+  now: string,
+): Promise<{ session: Session; insert?: D1PreparedStatement; cookie?: string }> {
+  if (existing) return { session: existing };
+
+  const token = randomToken(32);
+  const id = crypto.randomUUID();
+  const insert = db
+    .prepare("insert into browser_sessions (id, token_hash, created_at) values (?, ?, ?)")
+    .bind(id, await sha256Hex(token), now);
+  return { session: { id }, insert, cookie: sessionCookie(request, token) };
+}
+
+function sessionCookie(request: Request, token: string): string {
+  const parts = [`${COOKIE_NAME}=${token}`, "Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${COOKIE_MAX_AGE_SECONDS}`];
+  // 로컬 http(휴대폰에서 LAN 주소로 여는 경우 포함)에서도 쿠키가 저장되도록 https일 때만 Secure를 붙인다.
+  if (new URL(request.url).protocol === "https:") parts.push("Secure");
+  return parts.join("; ");
+}
+
+function readCookie(request: Request, name: string): string | null {
+  const header = request.headers.get("Cookie");
+  if (!header) return null;
+  for (const pair of header.split(";")) {
+    const index = pair.indexOf("=");
+    if (index === -1) continue;
+    if (pair.slice(0, index).trim() === name) return pair.slice(index + 1).trim() || null;
+  }
+  return null;
+}
