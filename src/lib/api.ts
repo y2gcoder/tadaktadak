@@ -1,3 +1,4 @@
+import type { SendCardRequest, SendCardResponse } from "../../shared/cards";
 import type {
   ApiError,
   ApiErrorCode,
@@ -8,7 +9,7 @@ import type {
   RoomState,
 } from "../../shared/rooms";
 
-// 화면에서 부르는 방 API. 신원은 서버가 HttpOnly 세션 쿠키로 정하므로 화면은 참여자 ID를 보내지 않는다.
+// 화면에서 부르는 방 API. 신원은 서버가 HttpOnly 세션 쿠키로 요청자의 신원을 정한다.
 export class ApiFailure extends Error {
   readonly status: number;
   readonly code: ApiErrorCode | "network";
@@ -45,6 +46,8 @@ async function request<T>(method: "GET" | "POST", path: string, body?: unknown, 
 }
 
 export const api = {
+  sendCard: (roomId: string, card: SendCardRequest, signal?: AbortSignal) =>
+    request<SendCardResponse>("POST", `/api/rooms/${roomId}/cards`, card, signal),
   createRoom: (name: string) => request<RoomState>("POST", "/api/rooms", { name }),
   joinRoom: (code: string, name: string) => request<JoinResponse>("POST", "/api/rooms/join", { code, name }),
   getRoom: (roomId: string, signal?: AbortSignal) =>

@@ -5,8 +5,8 @@
 # 실행마다 임시 상태 디렉터리를 만들어 서버(TADAK_PERSIST_DIR, vite.config.ts)와 마이그레이션(--persist-to)을 같은 임시 D1에
 # 붙이고, 끝나면 지운다. 개발 DB(.wrangler/state)는 건드리지 않으며, 실행 전후 내용이 같은지도 확인한다.
 # 판정: / 와 SPA 경로(/rooms/smoke)가 index.html을 200으로 주고, /api/health가 ok=true(D1에서 select 1 성공)를,
-#       /api/없는-경로가 404를 돌려주고, scripts/room-flow.mjs(방 만들기·입장·재방문·잘못된 코드·시도 제한·다른 방 접근·개인 코드 재입장)가
-#       모두 통과하며 Galmuri 폰트·OFL 고지 응답이 공식 패키지의 원본과 일치하고, 테스트 데이터가 임시 D1에만 남았으면 통과.
+#       /api/없는-경로가 404를 돌려주고, scripts/room-flow.mjs(방 입장·개인 코드 재입장 여정)와 scripts/card-flow.mjs(카드 전송·권한·마감 경계)가 모두 통과하며,
+#       Galmuri 폰트·OFL 고지 응답이 공식 패키지 원본과 일치하고 테스트 데이터가 임시 D1에만 남았으면 통과.
 # 이 스크립트가 직접 띄운 서버만 검사한다. 포트(SMOKE_PORT, 기본 5199)를 이미 누가 쓰고 있으면 검사하지 않고 실패한다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -106,6 +106,7 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/does-not-exist")
 echo "ok    /api/does-not-exist → 404"
 
 node scripts/room-flow.mjs "$base" "$state" || fail "방 여정 점검 실패"
+node scripts/card-flow.mjs "$base" || fail "카드 여정 점검 실패"
 
 # 검사하는 동안 응답한 것이 끝까지 이 서버였는지 확인한다.
 kill -0 "$server" 2>/dev/null || fail "검사 도중 서버가 끝났습니다"

@@ -1,0 +1,100 @@
+.card-composer {
+  --composer-paper: #fff0db;
+  --composer-ink: #30212b;
+  --composer-gold: #ffd592;
+  --composer-top: clamp(1rem, 8dvh, 4rem);
+
+  box-sizing: border-box;
+  inline-size: min(30rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - var(--composer-top) - 1rem);
+  margin: var(--composer-top) auto auto;
+  padding: clamp(1rem, 5vw, 1.5rem);
+  border: 3px solid #c29c7b;
+  background: #2a202b;
+  box-shadow: 0 0 0 2px #211920, 0 6px #211920;
+  color: var(--composer-paper);
+  font: 1rem/1.55 Galmuri11, ui-monospace, monospace;
+}
+
+.card-composer::backdrop {
+  background: rgb(14 10 16 / 75%);
+}
+
+.card-composer__content {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+.card-composer h2 {
+  color: var(--composer-gold);
+  font-size: 1.25rem;
+}
+
+.card-composer__recipient strong {
+  margin-inline-start: 0.5rem;
+}
+
+.card-composer textarea,
+.card-composer__preview {
+  box-sizing: border-box;
+  inline-size: 100%;
+  padding: 0.75rem;
+  border: 2px solid #c29c7b;
+  background: var(--composer-paper);
+  color: var(--composer-ink);
+  font: inherit;
+}
+
+.card-composer textarea {
+  min-block-size: 7.5rem;
+  resize: vertical;
+}
+
+.card-composer__preview {
+  min-block-size: 5rem;
+  white-space: pre-wrap;
+}
+
+.card-composer__hint {
+  color: #dac1c4;
+  font-size: 0.875rem;
+}
+
+.card-composer [role="alert"] {
+  color: #ffb0a1;
+}
+
+.card-composer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.card-composer button {
+  min-block-size: 3rem;
+  padding-inline: 0.75rem;
+  border: 2px solid var(--composer-gold);
+  border-radius: 0;
+  background: var(--composer-gold);
+  color: var(--composer-ink);
+  font: inherit;
+}
+
+.card-composer .card-composer__secondary {
+  border-color: #c29c7b;
+  background: transparent;
+  color: var(--composer-paper);
+}
+
+.card-composer button[aria-disabled="true"] {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.card-composer :focus-visible {
+  outline: 2px dashed var(--composer-gold);
+  outline-offset: 3px;
+}
