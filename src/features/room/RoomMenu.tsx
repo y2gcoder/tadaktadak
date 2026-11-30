@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { PixelMenuIcon } from "../../components/PixelMenuIcon";
 import { navigate } from "../../lib/router";
 import "./room-menu.css";
 
@@ -21,7 +22,7 @@ export function RoomMenu({
       <ul className="room-menu__items">
         <li>
           <button type="button" className="room-menu__button" aria-haspopup="dialog" onClick={(event) => onOpen("invite", event.currentTarget)}>
-            <PixelIcon kind="invite" />
+            <PixelMenuIcon kind="invite" />
             초대하기
           </button>
         </li>
@@ -33,13 +34,13 @@ export function RoomMenu({
             data-fresh={freshEntry || undefined}
             onClick={(event) => onOpen("personal", event.currentTarget)}
           >
-            <PixelIcon kind="personal" />
+            <PixelMenuIcon kind="personal" />
             내 개인 코드
           </button>
         </li>
         <li>
           <button type="button" className="room-menu__button" aria-haspopup="dialog" onClick={(event) => onOpen("people", event.currentTarget)}>
-            <PixelIcon kind="people" />
+            <PixelMenuIcon kind="people" />
             참여자 {participantCount}명
           </button>
         </li>
@@ -62,7 +63,7 @@ export function RoomDoorLink() {
         navigate("/");
       }}
     >
-      <PixelIcon kind="door" />
+      <PixelMenuIcon kind="door" />
       처음 화면으로
     </a>
   );
@@ -113,51 +114,5 @@ export function RoomPanel({
       </div>
       <div className="room-panel__body">{children}</div>
     </dialog>
-  );
-}
-
-// 8×8 칸 픽셀 아이콘. 글자 버튼 옆 장식이라 낭독기에는 숨긴다.
-function PixelIcon({ kind }: { kind: RoomPanelKind | "door" }) {
-  const pixels: Record<typeof kind, ReactNode> = {
-    invite: (
-      <>
-        <rect x="0" y="1" width="8" height="6" fill="#fff0db" />
-        <rect x="1" y="2" width="1" height="1" fill="#b4565a" />
-        <rect x="2" y="3" width="1" height="1" fill="#b4565a" />
-        <rect x="3" y="4" width="2" height="1" fill="#b4565a" />
-        <rect x="5" y="3" width="1" height="1" fill="#b4565a" />
-        <rect x="6" y="2" width="1" height="1" fill="#b4565a" />
-      </>
-    ),
-    personal: (
-      <>
-        <rect x="0" y="2" width="3" height="3" fill="#ffd592" />
-        <rect x="1" y="3" width="1" height="1" fill="#2c222c" />
-        <rect x="3" y="3" width="5" height="1" fill="#ffd592" />
-        <rect x="5" y="4" width="1" height="2" fill="#ffd592" />
-        <rect x="7" y="4" width="1" height="1" fill="#ffd592" />
-      </>
-    ),
-    people: (
-      <>
-        <rect x="1" y="1" width="2" height="2" fill="#fff0db" />
-        <rect x="0" y="4" width="4" height="3" fill="#6fb6a6" />
-        <rect x="5" y="1" width="2" height="2" fill="#fff0db" />
-        <rect x="4" y="4" width="4" height="3" fill="#d66f6f" />
-      </>
-    ),
-    door: (
-      <>
-        <rect x="1" y="0" width="6" height="8" fill="#8e665f" />
-        <rect x="2" y="1" width="4" height="7" fill="#c29c7b" />
-        <rect x="3" y="2" width="2" height="2" fill="#a6806f" />
-        <rect x="5" y="5" width="1" height="1" fill="#ffd592" />
-      </>
-    ),
-  };
-  return (
-    <svg className="room-menu__icon" viewBox="0 0 8 8" width="16" height="16" shapeRendering="crispEdges" aria-hidden="true" focusable="false">
-      {pixels[kind]}
-    </svg>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { NAME_MAX_LENGTH, normalizeRoomCode, type MyRoomsResponse } from "../../../shared/rooms";
 import { Field } from "../../components/Field";
+import { PixelMenuIcon, type PixelMenuIconKind } from "../../components/PixelMenuIcon";
 import { api } from "../../lib/api";
 import { describeFailure, type FailureMessage } from "../../lib/messages";
 import { navigate, roomPath } from "../../lib/router";
@@ -20,17 +21,17 @@ export function EntryScreen() {
         <ul className="entry-jumps" data-count={rooms.length > 0 ? 4 : 3}>
           {rooms.length > 0 ? (
             <li>
-              <JumpLink target="entry-my-rooms">이어서 들어가기</JumpLink>
+              <JumpLink target="entry-my-rooms" icon="door">이어서 들어가기</JumpLink>
             </li>
           ) : null}
           <li>
-            <JumpLink target="entry-join">받은 코드로</JumpLink>
+            <JumpLink target="entry-join" icon="invite">받은 코드로</JumpLink>
           </li>
           <li>
-            <JumpLink target="entry-reenter">개인 코드로</JumpLink>
+            <JumpLink target="entry-reenter" icon="personal">개인 코드로</JumpLink>
           </li>
           <li>
-            <JumpLink target="entry-create">방 만들기</JumpLink>
+            <JumpLink target="entry-create" icon="house">방 만들기</JumpLink>
           </li>
         </ul>
       </nav>
@@ -193,9 +194,10 @@ function useHashSection(settled: boolean) {
 }
 
 // 같은 화면 안의 구역으로 옮긴다. href는 복사하거나 새 탭으로 열 수 있는 /#구역 주소이고, 누르면 주소를 바꾸지 않고 옮긴다.
-function JumpLink({ target, children }: { target: string; children: string }) {
+function JumpLink({ target, icon, children }: { target: string; icon?: PixelMenuIconKind; children: string }) {
   return (
     <a
+      className={icon ? "entry-jump" : undefined}
       href={`/#${target}`}
       onClick={(event) => {
         // 새 탭·새 창으로 열기(Ctrl·Cmd·Shift·Alt 클릭, 가운데 버튼)는 브라우저에 맡긴다.
@@ -204,6 +206,7 @@ function JumpLink({ target, children }: { target: string; children: string }) {
         goToSection(target, true);
       }}
     >
+      {icon && <PixelMenuIcon kind={icon} />}
       {children}
     </a>
   );

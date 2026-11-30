@@ -58,7 +58,8 @@
   background: var(--room-ink);
 }
 
-.room-menu__icon {
+.room-menu .pixel-menu-icon,
+.room-door .pixel-menu-icon {
   flex: none;
   image-rendering: pixelated;
 }
