@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 type Result = "copied" | "failed" | null;
+const failedText = "복사하지 못했어요. 코드를 길게 눌러 직접 복사해 주세요.";
 
 // 코드 복사 버튼. 결과는 버튼 밖의 role="status"에 써서 보이는 문구와 낭독 문구를 같게 한다.
 // 방 입장 코드가 기본이고, 개인 코드(src/features/reentry/)는 label과 copiedText를 바꿔 쓴다.
@@ -26,14 +27,16 @@ export function CopyCodeButton({
   }
 
   return (
-    <span className="copy">
-      <button type="button" className="copy-button" onClick={copy} data-result={result ?? undefined}>
-        {result === "copied" ? "복사했어요" : label}
+    <>
+      <button type="button" className="copy-button" onClick={copy}>
+        {label}
       </button>
-      <span className="copy-status" role="status">
-        {result === "copied" ? copiedText : result === "failed" ? "복사하지 못했어요. 코드를 길게 눌러 직접 복사해 주세요." : ""}
+      <span className="copy-status">
+        <span aria-hidden="true">{copiedText}</span>
+        <span aria-hidden="true">{failedText}</span>
+        <span role="status">{result === "copied" ? copiedText : result === "failed" ? failedText : ""}</span>
       </span>
-    </span>
+    </>
   );
 }
 
@@ -49,6 +52,7 @@ async function writeClipboard(text: string): Promise<boolean> {
 }
 
 function legacyCopy(text: string): boolean {
+  const previousFocus = document.activeElement;
   const field = Object.assign(document.createElement("textarea"), { value: text });
   field.setAttribute("readonly", "");
   field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
@@ -60,5 +64,8 @@ function legacyCopy(text: string): boolean {
     return false;
   } finally {
     field.remove();
+    if (previousFocus instanceof HTMLElement && document.activeElement !== previousFocus) {
+      previousFocus.focus({ preventScroll: true });
+    }
   }
 }
