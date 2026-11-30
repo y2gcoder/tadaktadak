@@ -134,6 +134,8 @@
 
 .winter-room__object--gifts {
   inset: 74% 3% 3% 56%;
+  /* 남긴 선물 상자(#25)가 바닥에 놓이므로 이름표는 그림 속 선물 위쪽에 둔다. */
+  place-items: start center;
 }
 
 .winter-room__object-label,

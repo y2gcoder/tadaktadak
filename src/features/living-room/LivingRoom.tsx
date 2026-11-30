@@ -26,7 +26,12 @@ export type LivingRoomProps = {
   // 트리 그림 위에 겹쳐 그릴 장식(#8)과, 트리 대화창의 "장식 달기" 동작.
   treeDecorations?: ReactNode;
   onDecorateTree?: () => void;
+  // 트리 아래 선물(#25): 그림 위에 놓인 상자와, 선물 이름표·대화창의 문장과 동작.
+  giftBoxes?: ReactNode;
+  gifts?: { label: string; description: string; actions: readonly RoomAction[] };
 };
+
+export type RoomAction = { label: string; onSelect: () => void };
 
 const stockingColors = ["rose", "teal", "gold", "plum"] as const;
 
@@ -38,6 +43,8 @@ export function LivingRoom({
   onWriteCard,
   treeDecorations,
   onDecorateTree,
+  giftBoxes,
+  gifts,
 }: LivingRoomProps) {
   const titleId = useId();
   const dialogTitleId = useId();
@@ -56,9 +63,12 @@ export function LivingRoom({
           ? "친구들이 내게 남겨 준 카드가 여기에 모인다."
           : "이 양말에 카드를 넣어 마음을 전할 수 있다.",
       }
-    : selection && "object" in selection ? objects[selection.object] : undefined;
+    : selection && "object" in selection
+      ? selection.object === "gifts" && gifts ? { title: objects.gifts.title, description: gifts.description } : objects[selection.object]
+      : undefined;
   const hasDetails = Boolean(details);
   const treeAction = selection && "object" in selection && selection.object === "tree" ? onDecorateTree : undefined;
+  const giftActions = selection && "object" in selection && selection.object === "gifts" ? gifts?.actions ?? [] : [];
 
   useLayoutEffect(() => {
     const panel = dialog.current;
@@ -75,7 +85,7 @@ export function LivingRoom({
         aria-haspopup="dialog"
         onClick={() => setSelection({ object })}
       >
-        <span className="winter-room__object-label">{objects[object].title}</span>
+        <span className="winter-room__object-label">{object === "gifts" && gifts ? gifts.label : objects[object].title}</span>
       </button>
     );
   }
@@ -117,6 +127,7 @@ export function LivingRoom({
         <div className="winter-room__scene">
           <img src={winterRoom} alt="" width="128" height="144" />
           {treeDecorations}
+          {giftBoxes}
           {renderObject("window")}
           {renderObject("tree")}
           {participants.length > 0 && (
@@ -174,6 +185,19 @@ export function LivingRoom({
               장식 달기
             </button>
           )}
+          {giftActions.map((action, index) => (
+            <button
+              key={action.label}
+              type="button"
+              className={index === 0 ? "winter-room__card-action" : undefined}
+              onClick={() => {
+                dialog.current?.close();
+                action.onSelect();
+              }}
+            >
+              {action.label}
+            </button>
+          ))}
           <form method="dialog">
             <button type="submit">닫기</button>
           </form>

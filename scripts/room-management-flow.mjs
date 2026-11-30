@@ -58,15 +58,17 @@ async function fixture(origin, send) {
     remove: `${room}/participants/${guest.me.id}`,
     decorations: `${room}/decorations`,
     cards: `${room}/cards`,
+    gifts: `${room}/gifts`,
   };
 }
 
 const decoration = () => ({ id: randomUUID(), kind: "heart", x: 100, y: 75 });
 const card = (recipientId) => ({ cardId: randomBytes(16).toString("hex"), recipientId, body: "겨울 인사" });
+const gift = () => ({ giftId: randomBytes(16).toString("hex"), body: "트리 아래 인사" });
 
 async function verifyWorker() {
   const f = await fixture(base);
-  const { owner, member, observer, room, code, personalCode, memberId, ownerId, invite, remove, decorations, cards } = f;
+  const { owner, member, observer, room, code, personalCode, memberId, ownerId, invite, remove, decorations, cards, gifts } = f;
   const secondDevice = browser(base);
   const foreign = browser(base);
   const anonymous = browser(base);
@@ -112,6 +114,12 @@ async function verifyWorker() {
   const oldEtag = before.headers.get("ETag");
   assert.equal((await data(before, 200)).decorations.length, 2);
 
+  const keptGift = gift();
+  const hiddenGift = gift();
+  await data(await observer("POST", gifts, keptGift), 201);
+  await data(await member("POST", gifts, hiddenGift), 201);
+  assert.equal((await data(await observer("GET", gifts), 200)).gifts.length, 2);
+
   const toMember = card(memberId);
   const fromMember = card(f.observerId);
   const sent = await observer("POST", cards, toMember);
@@ -137,6 +145,8 @@ async function verifyWorker() {
     await denied(await device("GET", cards), 404, "room_not_found");
     await denied(await device("GET", `${cards}/${toMember.cardId}`), 404, "room_not_found");
     await denied(await device("POST", cards, fromMember), 404, "room_not_found");
+    await denied(await device("GET", gifts), 404, "room_not_found");
+    await denied(await device("POST", gifts, gift()), 404, "room_not_found");
   }
   await denied(await browser(base)("POST", "/api/rooms/reenter", { personalCode }), 404, "personal_code_not_found");
   assert.equal((await data(await member("GET", `/api/rooms/${other.room.id}`), 200)).me.id, other.me.id);
@@ -158,10 +168,11 @@ async function verifyWorker() {
     await denied(await observer("POST", cards, card(memberId)), 404, "recipient_not_found");
     assert.deepEqual(await data(await observer("GET", cards), 200), { open: false, opensAt: CARDS_OPEN_AT });
   }
+  assert.deepEqual((await data(await observer("GET", gifts), 200)).gifts.map(({ id }) => id), [keptGift.giftId]);
   const newIdentity = await data(await member("POST", "/api/rooms/join", { code: rotated.room.code, name: "새 참여" }), 201);
   assert.notEqual(newIdentity.me.id, memberId);
   await denied(await member("POST", "/api/rooms/reenter", { personalCode }), 404, "personal_code_not_found");
-  console.log("ok    내보낸 참여자의 장식·이전 ETag와 쓰기 권한 제거, 전송 가능 시간에는 해당 양말로 전송·재시도 거절, 현재 코드로 새 신원 입장");
+  console.log("ok    내보낸 참여자의 장식·선물 상자·이전 ETag와 쓰기 권한 제거, 전송 가능 시간에는 해당 양말로 전송·재시도 거절, 현재 코드로 새 신원 입장");
 }
 
 // SQL을 준비한 뒤 실행 직전에 다른 Worker 요청을 끝내서 경합 순서를 고정한다.
@@ -264,18 +275,20 @@ async function verifyRacesAndOpenedCards() {
     now = BEFORE;
 
     // 각 요청에서 DB 쓰기 직전에 내보낸다. 넘겨받은 쿠키는 해당 시험용 요청 안에서만 사용한다.
-    for (const operation of ["달기", "옮기기", "떼기", "발신", "수신"]) {
+    for (const operation of ["달기", "옮기기", "떼기", "발신", "수신", "선물"]) {
       const r = await fixture(origin, send);
       const item = decoration();
       await data(await r.member("POST", r.decorations, item), 201);
       const pendingDecoration = decoration();
       const pendingCard = card(operation === "수신" ? r.memberId : r.ownerId);
+      const pendingGift = gift();
       const operations = {
         달기: [/^insert into decorations\b/, "POST", r.decorations, pendingDecoration, "room_not_found"],
         옮기기: [/^update decorations\b/, "PATCH", `${r.decorations}/${item.id}`, { x: 101, y: 75, version: 1 }, "room_not_found"],
         떼기: [/^delete from decorations\b/, "DELETE", `${r.decorations}/${item.id}`, undefined, "room_not_found"],
         발신: [/^insert into cards\b/, "POST", r.cards, pendingCard, "room_not_found"],
         수신: [/^insert into cards\b/, "POST", r.cards, pendingCard, "recipient_not_found"],
+        선물: [/^insert into gifts\b/, "POST", r.gifts, pendingGift, "room_not_found"],
       };
       const [target, method, path, body, error] = operations[operation];
       const raceDb = interruptWrite(binding, target, async () => data(await r.owner("DELETE", r.remove), 200));
@@ -289,8 +302,9 @@ async function verifyRacesAndOpenedCards() {
       assert.equal(db.prepare("select count(*) as n from decorations where id = ?").get(pendingDecoration.id).n, 0);
       assert.deepEqual({ ...db.prepare("select x, version from decorations where id = ?").get(item.id) }, { x: 100, version: 1 });
       assert.equal(db.prepare("select count(*) as n from cards where id = ?").get(pendingCard.cardId).n, 0);
+      assert.equal(db.prepare("select count(*) as n from gifts where id = ?").get(pendingGift.giftId).n, 0);
     }
-    console.log("ok    쓰기 직전에 내보내면 진행 중 장식 달기·옮기기·떼기와 카드 발신·수신 모두 저장 거절");
+    console.log("ok    쓰기 직전에 내보내면 진행 중 장식 달기·옮기기·떼기, 카드 발신·수신, 선물 남기기 모두 저장 거절");
   } finally {
     db.close();
   }

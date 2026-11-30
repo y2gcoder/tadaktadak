@@ -3,6 +3,7 @@ import { isCardId } from "../shared/cards";
 import { isRoomId } from "../shared/rooms";
 import { listReceivedCards, readReceivedCard, sendCard } from "./cards";
 import { routeDecorations } from "./decorations";
+import { routeGifts } from "./gifts";
 import { apiError } from "./http";
 import { getPersonalCode, reenterRoom } from "./reentry";
 import { routeRoomManagement } from "./room-management";
@@ -46,8 +47,10 @@ export default {
       if (management) return management;
       const decorations = await routeDecorations(request, env, pathname);
       if (decorations) return decorations;
+      const gifts = await routeGifts(request, env, pathname);
+      if (gifts) return gifts;
     } catch (error) {
-      // 요청 본문(입장 코드·개인 코드·카드 내용)과 쿠키, 응답 본문은 기록하지 않는다. 경로에는 방·카드 ID만 있다.
+      // 요청 본문(입장 코드·개인 코드·카드와 선물 내용)과 쿠키, 응답 본문은 기록하지 않는다. 경로에는 방·카드 ID만 있다.
       console.error("API request failed", method, pathname, error);
       return apiError(500, "internal");
     }

@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import type { GiftsResponse } from "../../../shared/gifts";
 import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
 import { navigate } from "../../lib/router";
 import { CardComposer } from "../cards/CardComposer";
 import { CardInbox } from "../cards/CardInbox";
 import { useTreeDecorations } from "../decorations/TreeDecorations";
+import { GiftBoxes } from "../gifts/GiftBoxes";
+import { GiftComposer } from "../gifts/GiftComposer";
+import { GiftShelf } from "../gifts/GiftShelf";
+import { useGifts } from "../gifts/useGifts";
 import { LivingRoom } from "../living-room/LivingRoom";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { CopyCodeButton } from "./CopyCodeButton";
@@ -98,6 +103,8 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
   const [readingCards, setReadingCards] = useState(false);
   const recipient = participants.find(({ id }) => id === recipientId);
   const tree = useTreeDecorations({ roomId: room.id, meId: me.id, participants });
+  const gifts = useGifts(room.id);
+  const [giftView, setGiftView] = useState<"compose" | "shelf" | null>(null);
 
   function managementComplete(next: RoomState) {
     if (action?.type === "rotate") setCodeNotice("입장 코드를 바꿨어요.");
@@ -119,7 +126,23 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
         treeDecorations={tree.layer}
         onDecorateTree={tree.open}
         onReadCards={() => setReadingCards(true)}
+        giftBoxes={<GiftBoxes ids={gifts.gifts?.gifts.map(({ id }) => id) ?? null} />}
+        gifts={giftObject(gifts.gifts, {
+          leave: () => setGiftView("compose"),
+          open: () => setGiftView("shelf"),
+        })}
       />
+      {giftView === "compose" && (
+        <GiftComposer
+          roomId={room.id}
+          opened={gifts.gifts?.open ?? false}
+          onSent={({ id, body }) => gifts.addLocal({ id, body, from: { id: me.id, name: me.name } })}
+          onClose={() => setGiftView(null)}
+        />
+      )}
+      {giftView === "shelf" && (
+        <GiftShelf gifts={gifts.gifts} participants={participants} onRefresh={gifts.refresh} onClose={() => setGiftView(null)} />
+      )}
       {recipient && <CardComposer roomId={room.id} recipient={recipient} onClose={() => setRecipientId(null)} />}
       {tree.editor}
       {readingCards && <CardInbox roomId={room.id} participants={participants} onClose={() => setReadingCards(false)} />}
@@ -184,6 +207,33 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
       </div>
     </main>
   );
+}
+
+// 거실의 선물 이름표와 대화창. 공개 전에는 상자 수만 알리고, 공개 뒤에는 열어 보기를 먼저 둔다.
+function giftObject(gifts: GiftsResponse | null, run: { leave: () => void; open: () => void }) {
+  const leave = { label: "선물 남기기", onSelect: run.leave };
+  const count = gifts?.gifts.length ?? 0;
+  if (!gifts || count === 0) {
+    return {
+      label: "선물",
+      description: gifts?.open
+        ? "트리 아래에 리본으로 묶인 선물이 놓여 있다. 짧은 글을 담아 방의 모두에게 선물을 남길 수 있다."
+        : "트리 아래에 리본으로 묶인 선물이 놓여 있다. 짧은 글을 담아 남긴 선물은 12월 25일 0시(한국 시간)에 방의 모두가 함께 연다.",
+      actions: [leave],
+    };
+  }
+  if (!gifts.open) {
+    return {
+      label: `선물 ${count}개`,
+      description: `트리 아래에 모두가 남긴 선물 상자가 ${count}개 놓여 있다. 누가 무엇을 담았는지는 12월 25일 0시(한국 시간)에 함께 열어 볼 수 있다.`,
+      actions: [leave],
+    };
+  }
+  return {
+    label: `선물 ${count}개`,
+    description: `선물 상자 ${count}개가 열렸다. 누가 어떤 글을 남겼는지 볼 수 있다.`,
+    actions: [{ label: "선물 열어 보기", onSelect: run.open }, leave],
+  };
 }
 
 function HomeLink() {
