@@ -2,8 +2,11 @@
 # 로컬 Worker·D1 연결 점검: mise run smoke [dev|preview]
 #   dev     vite dev 서버(로컬 workerd)를 띄워 확인한다.
 #   preview 빌드 결과(dist)를 vite preview(로컬 workerd)로 띄워 확인한다. 먼저 pnpm build가 필요하다. 기본값.
+# 실행마다 임시 상태 디렉터리를 만들어 서버(TADAK_PERSIST_DIR, vite.config.ts)와 마이그레이션(--persist-to)을 같은 임시 D1에
+# 붙이고, 끝나면 지운다. 개발 DB(.wrangler/state)는 건드리지 않으며, 실행 전후 내용이 같은지도 확인한다.
 # 판정: / 와 SPA 경로(/rooms/smoke)가 index.html을 200으로 주고, /api/health가 ok=true(D1에서 select 1 성공)를,
-#       /api/없는-경로가 404를 돌려주면 통과(종료 코드 0). 하나라도 어긋나면 서버 로그를 보여 주고 1.
+#       /api/없는-경로가 404를 돌려주고, scripts/room-flow.mjs(방 만들기·입장·재방문·잘못된 코드·시도 제한·다른 방 접근)가
+#       모두 통과하고, 테스트 데이터가 임시 D1에만 남았으면 통과(종료 코드 0). 하나라도 어긋나면 서버 로그를 보여 주고 1.
 # 이 스크립트가 직접 띄운 서버만 검사한다. 포트(SMOKE_PORT, 기본 5199)를 이미 누가 쓰고 있으면 검사하지 않고 실패한다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,7 +16,9 @@ port=${SMOKE_PORT:-5199}
 host=127.0.0.1
 base="http://$host:$port"
 log=$(mktemp)
+state=$(mktemp -d "${TMPDIR:-/tmp}/tadak-smoke.XXXXXX")
 server=
+dev_state=.wrangler/state
 
 case $mode in
   dev | preview) ;;
@@ -26,12 +31,25 @@ fail() {
   cat "$log" >&2
   exit 1
 }
-cleanup() {
+stop_server() {
   if [[ -n $server ]]; then
     kill "$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
+    server=
   fi
+}
+cleanup() {
+  stop_server
   rm -f "$log"
+  rm -rf "$state"
+}
+# 개발 DB의 파일 내용 지문. 없으면 absent.
+dev_state_fingerprint() {
+  if [[ -d $dev_state ]]; then
+    find "$dev_state" -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum | shasum
+  else
+    echo absent
+  fi
 }
 trap cleanup EXIT
 
@@ -39,6 +57,13 @@ trap cleanup EXIT
 if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
   fail "$host:$port 를 이미 다른 프로세스가 쓰고 있습니다. 그 서버를 끄거나 SMOKE_PORT로 다른 포트를 고르세요"
 fi
+
+dev_before=$(dev_state_fingerprint)
+export TADAK_PERSIST_DIR=$state
+
+./node_modules/.bin/wrangler d1 migrations apply DB --local --persist-to "$state" >"$log" 2>&1 \
+  || fail "임시 D1 마이그레이션 적용 실패"
+echo "ok    임시 D1에 마이그레이션 적용"
 
 # .bin/vite는 node를 exec하므로 $!가 서버 프로세스 자신이다(정리할 때 이 PID를 끈다).
 # 준비 판정에서 로그의 주소를 찾으므로 색 코드를 끈다(CI는 FORCE_COLOR로 색을 켤 수 있다).
@@ -74,6 +99,21 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/does-not-exist")
 [[ $code == 404 ]] || fail "/api/does-not-exist 가 404가 아니라 $code 입니다"
 echo "ok    /api/does-not-exist → 404"
 
+node scripts/room-flow.mjs "$base" "$state" || fail "방 여정 점검 실패"
+
 # 검사하는 동안 응답한 것이 끝까지 이 서버였는지 확인한다.
 kill -0 "$server" 2>/dev/null || fail "검사 도중 서버가 끝났습니다"
+stop_server
+
+# 서버가 만든 방이 임시 D1에 있어야 서버와 마이그레이션이 같은 DB에 붙은 것이다.
+rooms=$(./node_modules/.bin/wrangler d1 execute DB --local --persist-to "$state" --json \
+  --command "select count(*) as n from rooms" 2>>"$log" | node -e '
+    const out = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    console.log(out[0]?.results?.[0]?.n ?? 0);
+  ') || fail "임시 D1을 읽지 못했습니다"
+[[ $rooms -gt 0 ]] || fail "서버가 만든 방이 임시 D1에 없습니다(서버가 다른 DB에 붙었습니다)"
+echo "ok    서버와 마이그레이션이 같은 임시 D1을 썼다(방 ${rooms}개)"
+
+[[ $(dev_state_fingerprint) == "$dev_before" ]] || fail "개발 DB(${dev_state})가 바뀌었습니다. 같은 DB를 쓰는 개발 서버가 떠 있었다면 그 서버 때문일 수 있습니다"
+echo "ok    개발 DB(${dev_state})는 그대로다"
 echo "모두 통과했습니다 ($mode)."
