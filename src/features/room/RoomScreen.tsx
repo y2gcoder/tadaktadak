@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
 import { navigate } from "../../lib/router";
@@ -8,23 +8,48 @@ import { useTreeDecorations } from "../decorations/TreeDecorations";
 import { LivingRoom } from "../living-room/LivingRoom";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { CopyCodeButton } from "./CopyCodeButton";
+import { RoomManagementDialog, type ManagementAction } from "./RoomManagementDialog";
 
 type Load = { state: "loading" } | { state: "ready"; room: RoomState } | { state: "denied" } | { state: "error" };
+const ROOM_POLL_MS = 3000;
 
 // 방 화면. 서버가 이 브라우저의 세션이 방 참여자인지 확인한 뒤에만 방 상태(RoomState)를 받는다.
 export function RoomScreen({ roomId }: { roomId: string }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
+  const revision = useRef(0);
 
   useEffect(() => {
-    const controller = new AbortController();
-    api
-      .getRoom(roomId, controller.signal)
-      .then((room) => setLoad({ state: "ready", room }))
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        setLoad(error instanceof ApiFailure && error.status === 404 ? { state: "denied" } : { state: "error" });
-      });
-    return () => controller.abort();
+    let active = true;
+    let inFlight: AbortController | null = null;
+
+    async function refresh() {
+      if (inFlight || document.visibilityState !== "visible") return;
+      const controller = new AbortController();
+      inFlight = controller;
+      const startedAt = revision.current;
+      const timeout = window.setTimeout(() => controller.abort(), 10_000);
+      try {
+        const room = await api.getRoom(roomId, controller.signal);
+        if (active && startedAt === revision.current) setLoad({ state: "ready", room });
+      } catch (error) {
+        if (!active || startedAt !== revision.current) return;
+        if (error instanceof ApiFailure && error.status === 404) setLoad({ state: "denied" });
+        else setLoad((previous) => previous.state === "loading" ? { state: "error" } : previous);
+      } finally {
+        window.clearTimeout(timeout);
+        inFlight = null;
+      }
+    }
+
+    void refresh();
+    const timer = window.setInterval(refresh, ROOM_POLL_MS);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      inFlight?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [roomId]);
 
   if (load.state === "loading") {
@@ -55,15 +80,35 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       </main>
     );
   }
-  return <RoomView state={load.room} />;
+  return (
+    <RoomView key={load.room.me.id} state={load.room} onRoomChange={(room) => {
+      revision.current += 1;
+      setLoad({ state: "ready", room });
+    }} />
+  );
 }
 
-function RoomView({ state }: { state: RoomState }) {
+function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (room: RoomState) => void }) {
   const { room, me, participants } = state;
+  const [action, setAction] = useState<ManagementAction | null>(null);
+  const [codeNotice, setCodeNotice] = useState("");
+  const [participantNotice, setParticipantNotice] = useState("");
+  const participantsTitle = useRef<HTMLHeadingElement>(null);
   const [recipientId, setRecipientId] = useState<string | null>(null);
   const [readingCards, setReadingCards] = useState(false);
   const recipient = participants.find(({ id }) => id === recipientId);
   const tree = useTreeDecorations({ roomId: room.id, meId: me.id, participants });
+
+  function managementComplete(next: RoomState) {
+    if (action?.type === "rotate") setCodeNotice("입장 코드를 바꿨어요.");
+    if (action?.type === "remove") {
+      setParticipantNotice(`${action.participant.name} 님을 내보냈어요.`);
+      participantsTitle.current?.focus();
+    }
+    setAction(null);
+    onRoomChange(next);
+  }
+
   return (
     <main data-room-id={room.id}>
       <LivingRoom
@@ -77,7 +122,10 @@ function RoomView({ state }: { state: RoomState }) {
       />
       {recipient && <CardComposer roomId={room.id} recipient={recipient} onClose={() => setRecipientId(null)} />}
       {tree.editor}
-      {readingCards && <CardInbox roomId={room.id} onClose={() => setReadingCards(false)} />}
+      {readingCards && <CardInbox roomId={room.id} participants={participants} onClose={() => setReadingCards(false)} />}
+      {me.role === "owner" && action && (
+        <RoomManagementDialog state={state} action={action} onClose={() => setAction(null)} onComplete={managementComplete} />
+      )}
 
       <div className="shell">
         <header className="room-header">
@@ -91,23 +139,45 @@ function RoomView({ state }: { state: RoomState }) {
           <p className="hint">함께할 사람에게 보내는 숫자 8자리 코드예요. 이 코드를 아는 사람만 새로 들어올 수 있어요.</p>
           <div className="code-row">
             <p className="room-code">{formatCode(room.code)}</p>
-            <CopyCodeButton code={room.code} />
+            <CopyCodeButton key={room.code} code={room.code} />
+            {me.role === "owner" && (
+              <button type="button" className="secondary-button" aria-haspopup="dialog" onClick={() => {
+                setCodeNotice("");
+                setAction({ type: "rotate", code: room.code });
+              }}>코드 바꾸기</button>
+            )}
           </div>
+          <p className="hint management-status" role="status">{codeNotice}</p>
         </section>
 
         <PersonalCodeCard roomId={room.id} />
 
         <section className="card" aria-labelledby="participants-title">
-          <h2 id="participants-title">함께 있는 사람 {participants.length}명</h2>
+          <h2 id="participants-title" ref={participantsTitle} tabIndex={-1}>함께 있는 사람 {participants.length}명</h2>
           <ul className="participants">
             {participants.map((p) => (
               <li key={p.id}>
                 {p.name}
                 {p.role === "owner" ? <span className="badge">방장</span> : null}
                 {p.id === me.id ? <span className="badge">나</span> : null}
+                {me.role === "owner" && p.role === "member" && p.id !== me.id && (
+                  <button
+                    type="button"
+                    className="secondary-button participant-remove"
+                    aria-label={`${p.name} 님 내보내기`}
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      setParticipantNotice("");
+                      setAction({ type: "remove", participant: p });
+                    }}
+                  >
+                    내보내기
+                  </button>
+                )}
               </li>
             ))}
           </ul>
+          <p className="hint management-status" role="status">{participantNotice}</p>
         </section>
 
         <HomeLink />

@@ -23,7 +23,7 @@ export class ApiFailure extends Error {
   }
 }
 
-async function request<T>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
@@ -57,6 +57,10 @@ export const api = {
   joinRoom: (code: string, name: string) => request<JoinResponse>("POST", "/api/rooms/join", { code, name }),
   getRoom: (roomId: string, signal?: AbortSignal) =>
     request<RoomState>("GET", `/api/rooms/${roomId}`, undefined, signal),
+  rotateRoomCode: (roomId: string, code: string, signal: AbortSignal) =>
+    request<RoomState>("POST", `/api/rooms/${roomId}/invite-code`, { code }, signal),
+  removeParticipant: (roomId: string, participantId: string, signal: AbortSignal) =>
+    request<RoomState>("DELETE", `/api/rooms/${roomId}/participants/${participantId}`, undefined, signal),
   myRooms: (signal?: AbortSignal) => request<MyRoomsResponse>("GET", "/api/me/rooms", undefined, signal),
   // 다른 브라우저에서 방 입장 코드 + 개인 코드로 기존 참여자에 잇는다.
   reenterRoom: (body: ReenterRequest) => request<JoinResponse>("POST", "/api/rooms/reenter", body),

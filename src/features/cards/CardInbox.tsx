@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReceivedCard, ReceivedCardSummary } from "../../../shared/cards";
+import type { Participant } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
 import "./card-composer.css";
 import "./card-inbox.css";
@@ -10,17 +11,17 @@ type Inbox =
   | { state: "open"; cards: ReceivedCardSummary[] }
   | { state: "error"; text: string };
 
-type Opened = { state: "idle" } | { state: "loading" } | { state: "ready"; card: ReceivedCard } | { state: "error"; text: string };
+type Opened = { cardId: string } & ({ state: "loading" } | { state: "ready"; card: ReceivedCard } | { state: "error"; text: string });
 
 // 내 양말의 받은 카드. 열 수 있는지는 서버가 자기 시각으로 정하고(CARDS_OPEN_AT), 화면은 그 응답만 따른다.
 // 본문은 목록에 없고, 받는 사람이 한 장을 열 때 그 카드만 받아 온다.
-export function CardInbox({ roomId, onClose }: { roomId: string; onClose: () => void }) {
+export function CardInbox({ roomId, participants, onClose }: { roomId: string; participants: Participant[]; onClose: () => void }) {
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const [inbox, setInbox] = useState<Inbox>({ state: "loading" });
-  const [index, setIndex] = useState(0);
-  const [opened, setOpened] = useState<Opened>({ state: "idle" });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [opened, setOpened] = useState<Opened | null>(null);
   const request = useRef<AbortController | null>(null);
 
   const load = useCallback(() => {
@@ -28,8 +29,8 @@ export function CardInbox({ roomId, onClose }: { roomId: string; onClose: () => 
     const controller = new AbortController();
     request.current = controller;
     setInbox({ state: "loading" });
-    setOpened({ state: "idle" });
-    setIndex(0);
+    setOpened(null);
+    setSelectedId(null);
     api
       .cardInbox(roomId, controller.signal)
       .then((response) => setInbox(response.open ? { state: "open", cards: response.cards } : { state: "locked" }))
@@ -49,29 +50,36 @@ export function CardInbox({ roomId, onClose }: { roomId: string; onClose: () => 
     return () => request.current?.abort();
   }, [load]);
 
-  const cards = inbox.state === "open" ? inbox.cards : [];
+  // 열린 양말에 이미 받은 카드 본문도 참여자 목록이 갱신되면 바로 숨긴다.
+  const cards = inbox.state === "open"
+    ? inbox.cards.filter((card) => participants.some(({ id }) => id === card.from.id))
+    : [];
+  const index = Math.max(0, cards.findIndex(({ id }) => id === selectedId));
   const current = cards[index];
+  const currentOpened = opened?.cardId === current?.id ? opened : null;
 
   useLayoutEffect(() => {
     title.current?.focus();
-  }, [inbox.state, index, opened.state === "ready"]);
+  }, [inbox.state, current?.id, currentOpened?.state === "ready"]);
 
   function show(next: number) {
     request.current?.abort();
-    setIndex(next);
-    setOpened({ state: "idle" });
+    setSelectedId(cards[next]?.id ?? null);
+    setOpened(null);
   }
 
   function openCard(card: ReceivedCardSummary) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setOpened({ state: "loading" });
+    const cardId = card.id;
+    setSelectedId(cardId);
+    setOpened({ state: "loading", cardId });
     api
       .readCard(roomId, card.id, controller.signal)
-      .then((received) => setOpened({ state: "ready", card: received }))
+      .then((received) => setOpened({ state: "ready", cardId, card: received }))
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) setOpened({ state: "error", text: describeFailure(error) });
+        if (!controller.signal.aborted) setOpened({ state: "error", cardId, text: describeFailure(error) });
       });
   }
 
@@ -87,7 +95,7 @@ export function CardInbox({ roomId, onClose }: { roomId: string; onClose: () => 
       ref={dialog}
       className="card-composer card-inbox"
       aria-labelledby={titleId}
-      aria-busy={inbox.state === "loading" || opened.state === "loading" || undefined}
+      aria-busy={inbox.state === "loading" || currentOpened?.state === "loading" || undefined}
       onClose={(event) => {
         if (!event.currentTarget.open) onClose();
       }}
@@ -111,28 +119,28 @@ export function CardInbox({ roomId, onClose }: { roomId: string; onClose: () => 
         {current && (
           <article className="card-inbox__card" aria-label={`${current.from.name}의 카드`}>
             <p className="card-inbox__from">보낸 사람 <strong>{current.from.name}</strong></p>
-            {opened.state === "ready" && opened.card.id === current.id ? (
-              <p className="card-composer__preview card-inbox__body">{opened.card.body}</p>
+            {currentOpened?.state === "ready" ? (
+              <p className="card-composer__preview card-inbox__body">{currentOpened.card.body}</p>
             ) : (
               <p className="card-inbox__envelope" aria-hidden="true" />
             )}
-            {opened.state === "loading" && <p role="status">카드를 여는 중…</p>}
-            {opened.state === "error" && <p role="alert">{opened.text}</p>}
+            {currentOpened?.state === "loading" && <p role="status">카드를 여는 중…</p>}
+            {currentOpened?.state === "error" && <p role="alert">{currentOpened.text}</p>}
           </article>
         )}
 
         <div className="card-composer__actions">
-          {current && opened.state !== "ready" && (
-            <button type="button" aria-disabled={opened.state === "loading" || undefined} onClick={() => {
-              if (opened.state !== "loading") openCard(current);
+          {current && currentOpened?.state !== "ready" && (
+            <button type="button" aria-disabled={currentOpened?.state === "loading" || undefined} onClick={() => {
+              if (currentOpened?.state !== "loading") openCard(current);
             }}>
-              {opened.state === "error" ? "다시 열기" : "카드 열기"}
+              {currentOpened?.state === "error" ? "다시 열기" : "카드 열기"}
             </button>
           )}
           {current && index + 1 < cards.length && (
             <button
               type="button"
-              className={opened.state === "ready" ? undefined : "card-composer__secondary"}
+              className={currentOpened?.state === "ready" ? undefined : "card-composer__secondary"}
               onClick={() => show(index + 1)}
             >
               다음 카드

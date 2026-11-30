@@ -1,0 +1,40 @@
+.participants .participant-remove {
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.management-status:empty {
+  position: absolute;
+}
+
+.room-management-dialog {
+  box-sizing: border-box;
+  inline-size: min(28rem, calc(100% - 2rem));
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--card);
+  color: var(--text);
+}
+
+.room-management-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.room-management-dialog::backdrop {
+  background: rgb(10 13 23 / 80%);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.room-management-dialog__actions {
+  display: flex;
+  justify-content: end;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.room-management-dialog button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
