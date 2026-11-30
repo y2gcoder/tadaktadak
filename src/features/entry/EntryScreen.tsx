@@ -110,12 +110,15 @@ function useHashSection(settled: boolean) {
     };
   }, []);
   useEffect(() => {
-    // 처음 한 번, 그리고 읽기가 끝난 뒤 한 번.
-    if (placed.current && (!settled || touched.current)) return;
+    // 처음 한 번: 유효한 해시의 구역으로, 없으면 맨 위로. 읽기가 끝난 뒤(settled)에는 유효한 해시일 때만 다시 맞춘다.
+    // 해시가 없는 일반 이동(뒤로·앞으로 가기)의 스크롤 복원은 브라우저가 하므로 이 두 번째 이동으로 덮어쓰지 않는다.
+    const first = !placed.current;
+    if (!first && (!settled || touched.current)) return;
     placed.current = true;
     const id = hashSection();
     // 본문을 중괄호로 감싼 이유: scrollTo의 반환값(최신 브라우저는 Promise)이 정리 함수로 오해되면 언마운트 때 TypeError가 난다.
-    if (!id || !goToSection(id, false)) window.scrollTo(0, 0);
+    if (id && goToSection(id, false)) return;
+    if (first) window.scrollTo(0, 0);
   }, [settled]);
 }
 

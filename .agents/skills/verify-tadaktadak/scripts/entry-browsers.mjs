@@ -380,6 +380,39 @@ async function main() {
     await owner.eval(`history.back()`);
     await owner.waitFor(`location.pathname === "/" && document.activeElement?.textContent?.trim() === "새 방 만들기"`);
     check(`${t} 앞으로 가기: 방 화면이 열리고 다시 뒤로 가면 같은 구역`, true);
+
+    // 방 목록 응답이 850ms 늦어도 /#entry-create는 목록이 들어온 뒤 그 구역에 있다(조회 완료 뒤 재보정)
+    await owner.send("Network.enable");
+    await owner.send("Network.emulateNetworkConditions", { offline: false, latency: 850, downloadThroughput: -1, uploadThroughput: -1 });
+    await owner.goto(`${base}/#entry-create`);
+    await owner.waitFor(`document.activeElement?.textContent?.trim() === "새 방 만들기"`);
+    await owner.waitFor(`!!(${SECTION("이어서 들어가기")})`, 10_000);
+    await sleep(900);
+    const slow = await owner.eval(view("새 방 만들기"));
+    await owner.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    check(`${t} 방 있는 브라우저, 목록 응답 850ms 지연: /#entry-create가 목록 도착 뒤에도 그 구역`, inView(slow, "새 방 만들기"), slow);
+
+    // 8. 해시 없는 일반 뒤로 가기: 방 목록 조회가 끝나도(정상·850ms 지연) 브라우저가 복원한 스크롤을 덮어쓰지 않는다
+    for (const latency of [0, 850]) {
+      const plain = await open(`일반 뒤로 ${t} ${latency}ms`, size);
+      await plain.goto(base + "/");
+      await plain.waitFor(`document.querySelector("h1")?.textContent === "타닥타닥"`);
+      await sleep(1200); // 방 목록 조회가 끝난 뒤의 첫 화면에서 시작한다
+      // 방 화면으로 떠나는 순간(pushState)의 스크롤을 기록한다. 뒤로 가기는 브라우저가 이 위치를 복원한다.
+      await plain.eval(`window.__yAtPush = null; const push = history.pushState.bind(history); history.pushState = (...a) => { window.__yAtPush ??= Math.round(scrollY); return push(...a); }`);
+      await plain.fill("새 방 만들기", "방에서 쓸 이름", "일반");
+      await plain.tapButton("방 만들기", "main");
+      await plain.waitFor(`/^\\/rooms\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('button[aria-label="일반의 양말 (나)"]')`);
+      const before = await plain.eval(`window.__yAtPush`);
+      if (latency) await plain.send("Network.enable"), await plain.send("Network.emulateNetworkConditions", { offline: false, latency, downloadThroughput: -1, uploadThroughput: -1 });
+      await plain.eval(`history.back()`);
+      await plain.waitFor(`location.pathname === "/" && !!document.querySelector("#entry-create")`);
+      await plain.waitFor(`!!(${SECTION("이어서 들어가기")})`, 10_000);
+      await sleep(1200);
+      const after = await plain.eval(`Math.round(scrollY)`);
+      // 목록이 늦게 와 레이아웃이 바뀌면 브라우저가 복원 위치를 더 아래로 둘 수 있다(앱이 맨 위로 되돌리지 않는 것이 판정이다).
+      check(`${t} 해시 없는 일반 뒤로 가기(조회 지연 ${latency}ms): 방 목록 조회가 끝나도 스크롤을 맨 위로 되돌리지 않음`, before > 0 && after >= before - 2, { before, after });
+    }
   }
 }
 
