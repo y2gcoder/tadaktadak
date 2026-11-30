@@ -19,6 +19,8 @@ export function RoomManagementDialog({ state, action, onClose, onComplete }: {
   const titleId = useId();
   const descriptionId = useId();
   const inFlight = useRef<AbortController | null>(null);
+  // 처리가 끝나 닫은 경우. 이때는 onComplete가 초점을 정하므로 닫힘 이벤트에서 onClose(취소)를 부르지 않는다.
+  const completed = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const { room, participants } = state;
@@ -47,6 +49,7 @@ export function RoomManagementDialog({ state, action, onClose, onComplete }: {
       const next = rotate
         ? await api.rotateRoomCode(room.id, action.code, controller.signal)
         : await api.removeParticipant(room.id, action.participant.id, controller.signal);
+      completed.current = true;
       dialog.current?.close();
       onComplete(next);
     } catch (failure) {
@@ -74,7 +77,7 @@ export function RoomManagementDialog({ state, action, onClose, onComplete }: {
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
       onCancel={(event) => { if (inFlight.current) event.preventDefault(); }}
-      onClose={(event) => { if (!event.currentTarget.open) onClose(); }}
+      onClose={(event) => { if (!event.currentTarget.open && !completed.current) onClose(); }}
     >
       <form onSubmit={(event) => { event.preventDefault(); void confirm(); }}>
         <h2 id={titleId}>{rotate ? "입장 코드를 바꿀까요?" : `${action.participant.name} 님을 내보낼까요?`}</h2>

@@ -5,7 +5,7 @@
 // 320×568·390×844 터치 두 화면 크기로 조종한다. 화면 크기마다 새 컨텍스트로 처음부터 한다.
 // 여정(모두 화면 조작): 처음 방문(쿠키 없음)의 입장 화면 → 방 만들기 → 방 화면의 "처음 화면으로" → 재방문 입장 화면(이어서 들어가기)
 //   → 안내의 "개인 코드로 다시 들어가기" 바로가기 → 이어서 들어가기 목록으로 같은 방 다시 열기(참여자 수 그대로)
-//   → 쿠키가 분리된 다른 브라우저는 목록이 없고 개인 코드만으로 같은 방·같은 참여자로 들어간다.
+//   → 쿠키가 분리된 다른 브라우저는 목록이 없고, 방 메뉴 `내 개인 코드` 대화창에서 보기·복사한 코드만으로 같은 방·같은 참여자로 들어간다.
 // 판정: 모든 항목이 ok면 종료 코드 0. 입장 코드·개인 코드·쿠키는 출력하지 않는다. 캡처는 입장 화면(코드가 없는 화면)만 남긴다.
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -235,6 +235,7 @@ async function main() {
     const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
     const page = new Page(cdp, sessionId, label);
+    await cdp.send("Browser.grantPermissions", { origin: new URL(base).origin, browserContextId, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
     await page.send("Page.enable");
     await page.send("Runtime.enable");
     await page.send("Emulation.setDeviceMetricsOverride", { width: size.width, height: size.height, deviceScaleFactor: 2, mobile: true });
@@ -270,10 +271,18 @@ async function main() {
     const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
     await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
     check(`${t} 방 만들기 → 방 화면, 내 양말`, true);
-    // 개인 코드는 화면에서 보기를 눌러 읽는다(출력하지 않는다).
-    await owner.waitFor(`![...document.querySelectorAll(".personal-code button")].every((b) => b.textContent.trim() !== "보기")`);
-    await owner.tap(`[...document.querySelectorAll(".personal-code button")].find((b) => b.textContent.trim() === "보기")`, "개인 코드 보기");
-    const personal = await owner.waitFor(`(() => { const v = document.querySelector(".personal-code-value")?.textContent ?? ""; return /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(v) ? v : null; })()`);
+    // 개인 코드: 거실 제목 아래 방 메뉴 `내 개인 코드` → 대화창에서 처음엔 가려 있다가 `보기` → `개인 코드 복사`(출력하지 않는다).
+    await owner.tapButton("내 개인 코드", ".room-menu");
+    await owner.waitFor(`!!document.querySelector(".room-panel--personal")?.open && !!document.querySelector(".room-panel--personal .personal-code-value")`);
+    check(`${t} 방 메뉴 '내 개인 코드' 대화창: 처음엔 가려 있다`, await owner.eval(`document.querySelector(".room-panel--personal .personal-code-value").textContent.includes("가려 둔 개인 코드")`));
+    await owner.tapButton("보기", ".room-panel--personal");
+    const personal = await owner.waitFor(`(() => { const v = document.querySelector(".room-panel--personal .personal-code-value")?.textContent ?? ""; return /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(v) ? v : null; })()`);
+    await owner.tapButton("개인 코드 복사", ".room-panel--personal");
+    await owner.waitFor(`document.querySelector(".room-panel--personal .copy-status [role=status]")?.textContent === "개인 코드를 복사했어요."`);
+    const copied = await owner.eval(`navigator.clipboard.readText()`);
+    check(`${t} 방 메뉴 개인 코드: 보기 → 12자리, 복사 문구와 클립보드 값 일치`, copied === personal);
+    await owner.tapButton("닫기", ".room-panel--personal");
+    await owner.waitFor(`!document.querySelector(".room-panel--personal")?.open`);
 
     // 3. 재방문: 방 화면의 처음 화면으로
     await owner.tap(`[...document.querySelectorAll("a")].find((a) => a.textContent.trim() === "처음 화면으로")`, "처음 화면으로");
@@ -311,12 +320,13 @@ async function main() {
     await sleep(600);
     check(`${t} 다른 브라우저: '이어서 들어가기' 목록 없음, 바로가기 3개`,
       !(await other.eval(`!!(${SECTION("이어서 들어가기")})`)) && JSON.stringify(await other.eval(NAV_NAMES)) === JSON.stringify(["받은 코드로", "개인 코드로", "방 만들기"]));
-    await other.fill("개인 코드로 다시 들어가기", "내 개인 코드 (영문·숫자 12자리)", personal);
+    await other.fill("개인 코드로 다시 들어가기", "내 개인 코드 (영문·숫자 12자리)", copied);
     await other.tapButton("내 양말 찾기", "main");
     await other.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
     await other.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
-    const participants = await other.eval(`document.querySelectorAll(".participants li").length`);
-    check(`${t} 다른 브라우저: 개인 코드만으로 같은 방, 같은 참여자(참여자 수 1명)`, participants === 1, { participants });
+    // 방 메뉴의 `참여자 N명` 버튼 이름으로 참여자 수를 읽는다(같은 참여자로 들어왔으니 1명 그대로).
+    const menuNames = await other.eval(`[...document.querySelectorAll(".room-menu button")].map((b) => b.textContent.trim())`);
+    check(`${t} 다른 브라우저: 개인 코드만으로 같은 방, 같은 참여자(방 메뉴 '참여자 1명')`, menuNames.includes("참여자 1명"), { menuNames });
 
     // 7. 바로가기 주소(/#구역): 복사한 링크·새 탭·뒤로 가기에서도 렌더가 끝난 뒤 그 구역에 도착한다
     const view = (title) => `(() => { const s = ${SECTION(title)}; if (!s) return null; const r = s.getBoundingClientRect(); return { top: Math.round(r.top), viewportH: innerHeight, scrollY: Math.round(scrollY), focus: document.activeElement?.textContent?.trim() ?? null, path: location.pathname + location.hash }; })()`;

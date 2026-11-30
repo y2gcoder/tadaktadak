@@ -1,0 +1,213 @@
+/* 방 메뉴(#33): 거실 제목 아래 글자 버튼 줄, 제목 줄의 방문, 메뉴가 여는 픽셀 대화창. 색은 거실(living-room.css)과 같다. */
+
+.room-menu {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.room-menu__items {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.winter-room .room-menu__button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0.25rem;
+  border: 2px solid #a6806f;
+  background: var(--room-ink);
+  box-shadow: 0 3px #1b141e;
+  color: var(--room-paper);
+  font-size: 0.75rem;
+  line-height: 1.3;
+  word-break: keep-all;
+}
+
+.winter-room .room-menu__button:is(:hover, :focus-visible) {
+  border-color: var(--room-gold);
+  background: var(--room-gold);
+  color: var(--room-ink);
+}
+
+/* 방에 막 들어와 개인 코드를 받은 직후에는 그 버튼에 금색 테두리와 점을 붙인다. */
+.winter-room .room-menu__button[data-fresh] {
+  border-color: var(--room-gold);
+}
+
+.room-menu__button[data-fresh]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 3px;
+  inline-size: 6px;
+  block-size: 6px;
+  background: var(--room-gold);
+}
+
+.room-menu__button[data-fresh]:is(:hover, :focus-visible)::after {
+  background: var(--room-ink);
+}
+
+.room-menu__icon {
+  flex: none;
+  image-rendering: pixelated;
+}
+
+.winter-room .room-menu__notice {
+  padding: 0.375rem 0.625rem;
+  border-inline-start: 3px solid var(--room-gold);
+  background: var(--room-ink);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.room-door {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  box-sizing: border-box;
+  min-block-size: 44px;
+  padding: 0 0.5rem;
+  border: 2px solid #8e665f;
+  background: var(--room-ink);
+  box-shadow: 0 3px #1b141e;
+  color: var(--room-paper);
+  font-size: 0.8125rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.room-door:is(:hover, :focus-visible) {
+  border-color: var(--room-gold);
+  background: var(--room-gold);
+  color: var(--room-ink);
+}
+
+.room-door:focus-visible {
+  outline: 2px dashed var(--room-gold);
+  outline-offset: 2px;
+}
+
+.winter-room__title-row:has(.room-door) {
+  align-items: center;
+}
+
+.room-panel {
+  --panel-paper: #fff0db;
+  --panel-ink: #2c222c;
+  --panel-gold: #ffd592;
+  --panel-muted: #dac1c4;
+
+  box-sizing: border-box;
+  inline-size: min(26rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  padding: 0.875rem 1.125rem 1.25rem;
+  border: 3px solid var(--panel-paper);
+  box-shadow: inset 0 0 0 2px #795c5f, 4px 4px #201923;
+  background: var(--panel-ink);
+  color: var(--panel-paper);
+  font: 1rem/1.55 Galmuri11, ui-monospace, monospace;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+.room-panel:modal {
+  overscroll-behavior: contain;
+}
+
+.room-panel::backdrop {
+  background: rgb(21 14 24 / 72%);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.room-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-block-end: 0.75rem;
+}
+
+.room-panel__header form {
+  display: block;
+}
+
+.room-panel h2 {
+  min-inline-size: 0;
+  color: var(--panel-gold);
+  font-size: 1.125rem;
+  font-weight: 400;
+}
+
+.room-panel__body {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.room-panel .hint,
+.room-panel .room-panel__label {
+  color: var(--panel-muted);
+  font-size: 0.875rem;
+}
+
+.room-panel button {
+  border-radius: 0;
+  font-weight: 400;
+}
+
+.room-panel .room-panel__close {
+  padding: 0 0.75rem;
+  border: 2px solid #bc9894;
+  background: transparent;
+  color: var(--panel-paper);
+}
+
+.room-panel .room-panel__close:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+/* 함께 나누는 방 입장 코드는 금색 실선 칸, 나만 쓰는 개인 코드는 점선 칸과 고정폭 글꼴로 구분한다. */
+.room-panel .room-code {
+  padding: 0.125rem 0.5rem;
+  border: 2px solid var(--panel-gold);
+  color: var(--panel-gold);
+  font-size: 1.75rem;
+  line-height: 1.3;
+}
+
+.room-panel .personal-code {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.room-panel .notice {
+  border-inline-start-color: var(--panel-gold);
+  background: #201923;
+}
+
+.room-panel .personal-code-value {
+  padding: 0.125rem 0.5rem;
+  border: 2px dashed #9fc4d6;
+  color: #d7ecf4;
+  font-size: 1.25rem;
+}
+
+.room-panel .participants li {
+  min-block-size: 2.75rem;
+  flex-wrap: wrap;
+}
+
+.room-panel .badge {
+  border-radius: 0;
+}
