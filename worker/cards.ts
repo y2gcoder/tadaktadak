@@ -86,7 +86,7 @@ export async function sendCard(request: Request, { DB: db }: Env, roomId: string
        from participant_sessions sender
        join participants recipient on recipient.room_id = sender.room_id
       where sender.session_id = ? and sender.room_id = ?
-        and recipient.id = ? and recipient.id <> sender.participant_id
+        and recipient.id = ? and recipient.id <> sender.participant_id and recipient.removed_at is null
         and ${CURRENT_TIME} < ?
      on conflict (id) do nothing
      returning id`,
@@ -99,14 +99,14 @@ export async function sendCard(request: Request, { DB: db }: Env, roomId: string
                      where id = ? and room_id = sender.room_id and sender_id = sender.participant_id
                        and recipient_id = ? and body = ?) as sent,
             exists (select 1 from participants
-                     where id = ? and room_id = sender.room_id and id <> sender.participant_id) as recipient
+                     where id = ? and room_id = sender.room_id and id <> sender.participant_id and removed_at is null) as recipient
        from participant_sessions sender
       where sender.session_id = ? and sender.room_id = ?`,
   ).bind(CARDS_OPEN_AT, cardId, recipientId, body, recipientId, session.id, roomId)
     .first<{ closed: number; sent: number; recipient: number }>();
   if (!result) return apiError(404, "room_not_found");
   // 응답을 잃고 같은 요청을 다시 보내면, 마감 이후에도 이미 저장된 카드의 ID를 확인할 수 있다.
-  if (result.sent) return json({ id: cardId } satisfies SendCardResponse);
+  if (result.sent && result.recipient) return json({ id: cardId } satisfies SendCardResponse);
   if (result.closed) return apiError(409, "cards_closed");
   if (!result.recipient) return apiError(404, "recipient_not_found");
   return apiError(409, "card_conflict");

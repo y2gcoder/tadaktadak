@@ -18,6 +18,9 @@ const DECORATIONS_PATH = /^\/api\/rooms\/([^/]+)\/decorations(?:\/([^/]+))?$/;
 type DecorationRow = { id: string; participant_id: string; kind: DecorationKind; x: number; y: number; version: number; updated_at: string };
 
 const SELECT_COLUMNS = "id, participant_id, kind, x, y, version, updated_at";
+const LINK_EXISTS = `exists (
+  select 1 from participant_sessions where session_id = ? and room_id = ? and participant_id = ?
+)`;
 
 // /api/rooms/:roomId/decorations[/:decorationId] 요청이면 응답을, 아니면 null을 돌려준다(index.ts가 404로 처리).
 export async function routeDecorations(request: Request, env: Env, pathname: string): Promise<Response | null> {
@@ -39,24 +42,30 @@ export async function routeDecorations(request: Request, env: Env, pathname: str
 }
 
 // 이 브라우저 세션이 방에서 어느 참여자인지. 참여자가 아니면 null이고, 방이 없을 때와 같은 404로 답한다.
-async function currentParticipantId(db: D1Database, request: Request, roomId: string): Promise<string | null> {
+async function currentParticipant(db: D1Database, request: Request, roomId: string) {
   const session = await readSession(db, request);
   if (!session) return null;
   const row = await db
     .prepare("select participant_id from participant_sessions where session_id = ? and room_id = ?")
     .bind(session.id, roomId)
     .first<{ participant_id: string }>();
-  return row?.participant_id ?? null;
+  return row ? { sessionId: session.id, participantId: row.participant_id } : null;
 }
 
 // GET → 방의 모든 장식. 열린 거실이 몇 초마다 다시 읽으므로 ETag가 같으면 본문 없이 304로 답한다.
 async function listDecorations(request: Request, db: D1Database, roomId: string): Promise<Response> {
-  if (!(await currentParticipantId(db, request, roomId))) return apiError(404, "room_not_found");
-  const { results } = await db
-    .prepare(`select ${SELECT_COLUMNS} from decorations where room_id = ? order by created_at, id`)
-    .bind(roomId)
+  const session = await readSession(db, request);
+  if (!session) return apiError(404, "room_not_found");
+  const { results } = await db.prepare(
+    `select d.* from participant_sessions ps
+       left join (decorations d join participants p on p.id = d.participant_id and p.removed_at is null)
+         on d.room_id = ps.room_id
+      where ps.session_id = ? and ps.room_id = ?
+      order by d.created_at, d.id`,
+  ).bind(session.id, roomId)
     .all<DecorationRow>();
-  const body = { decorations: results.map(toDecoration) } satisfies DecorationsResponse;
+  if (!results.length) return apiError(404, "room_not_found");
+  const body = { decorations: results[0]?.id ? results.map(toDecoration) : [] } satisfies DecorationsResponse;
   const etag = `"${(await sha256Hex(JSON.stringify(body))).slice(0, 32)}"`;
   if (request.headers.get("If-None-Match") === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store" } });
@@ -68,8 +77,9 @@ async function listDecorations(request: Request, db: D1Database, roomId: string)
 async function addDecoration(request: Request, db: D1Database, roomId: string): Promise<Response> {
   const body = await readJsonBody(request);
   if (body instanceof Response) return body;
-  const participantId = await currentParticipantId(db, request, roomId);
-  if (!participantId) return apiError(404, "room_not_found");
+  const link = await currentParticipant(db, request, roomId);
+  if (!link) return apiError(404, "room_not_found");
+  const { sessionId, participantId } = link;
   const position = readPosition(body);
   if (!isDecorationId(body.id) || !isDecorationKind(body.kind) || !position) return apiError(400, "invalid_decoration");
 
@@ -78,15 +88,20 @@ async function addDecoration(request: Request, db: D1Database, roomId: string): 
     db
       .prepare(
         `insert into decorations (id, room_id, participant_id, kind, x, y, created_at, updated_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?)
+         select ?, ?, ?, ?, ?, ?, ?, ? where ${LINK_EXISTS}
          on conflict (id) do nothing`,
       )
-      .bind(body.id, roomId, participantId, body.kind, position.x, position.y, now, now),
-    db.prepare(`select ${SELECT_COLUMNS}, room_id from decorations where id = ?`).bind(body.id),
+      .bind(body.id, roomId, participantId, body.kind, position.x, position.y, now, now, sessionId, roomId, participantId),
+    db.prepare(
+      `select ${SELECT_COLUMNS}, room_id from decorations where id = ? and room_id = ? and participant_id = ? and ${LINK_EXISTS}`,
+    ).bind(body.id, roomId, participantId, sessionId, roomId, participantId),
   ]);
   const row = current?.results[0];
   // 같은 id가 다른 사람·다른 방 장식이면 다시 보낸 요청이 아니다. 그 장식이 있다는 것은 알리지 않는다.
-  if (!row || row.room_id !== roomId || row.participant_id !== participantId) return apiError(400, "invalid_decoration");
+  if (!row) {
+    const current = await currentParticipant(db, request, roomId);
+    return current?.participantId === participantId ? apiError(400, "invalid_decoration") : apiError(404, "room_not_found");
+  }
   return json({ decoration: toDecoration(row) } satisfies DecorationResponse, { status: inserted?.meta.changes ? 201 : 200 });
 }
 
@@ -95,49 +110,51 @@ async function addDecoration(request: Request, db: D1Database, roomId: string): 
 async function moveDecoration(request: Request, db: D1Database, roomId: string, decorationId: string): Promise<Response> {
   const body = await readJsonBody(request);
   if (body instanceof Response) return body;
-  const participantId = await currentParticipantId(db, request, roomId);
-  if (!participantId) return apiError(404, "room_not_found");
+  const link = await currentParticipant(db, request, roomId);
+  if (!link) return apiError(404, "room_not_found");
+  const { sessionId, participantId } = link;
   const position = readPosition(body);
   if (!position || !isDecorationVersion(body.version)) return apiError(400, "invalid_decoration");
 
   const moved = await db
     .prepare(
       `update decorations set x = ?, y = ?, version = version + 1, updated_at = ?
-        where id = ? and room_id = ? and participant_id = ? and version = ?
+        where id = ? and room_id = ? and participant_id = ? and version = ? and ${LINK_EXISTS}
        returning ${SELECT_COLUMNS}`,
     )
-    .bind(position.x, position.y, new Date().toISOString(), decorationId, roomId, participantId, body.version)
+    .bind(position.x, position.y, new Date().toISOString(), decorationId, roomId, participantId, body.version, sessionId, roomId, participantId)
     .first<DecorationRow>();
   if (moved) return json({ decoration: toDecoration(moved) } satisfies DecorationResponse);
-  const current = await db
-    .prepare("select 1 as one from decorations where id = ? and room_id = ? and participant_id = ?")
-    .bind(decorationId, roomId, participantId)
-    .first<{ one: number }>();
-  if (current) return apiError(409, "decoration_conflict");
-  return notMine(db, roomId, decorationId);
+  return decorationFailure(db, roomId, decorationId, link);
 }
 
 // DELETE → 내 장식만 뗀다.
 async function removeDecoration(request: Request, db: D1Database, roomId: string, decorationId: string): Promise<Response> {
   if (isCrossOrigin(request)) return apiError(403, "forbidden_origin");
-  const participantId = await currentParticipantId(db, request, roomId);
-  if (!participantId) return apiError(404, "room_not_found");
+  const link = await currentParticipant(db, request, roomId);
+  if (!link) return apiError(404, "room_not_found");
+  const { sessionId, participantId } = link;
 
   const result = await db
-    .prepare("delete from decorations where id = ? and room_id = ? and participant_id = ?")
-    .bind(decorationId, roomId, participantId)
+    .prepare(`delete from decorations where id = ? and room_id = ? and participant_id = ? and ${LINK_EXISTS}`)
+    .bind(decorationId, roomId, participantId, sessionId, roomId, participantId)
     .run();
-  if (result.meta.changes === 0) return notMine(db, roomId, decorationId);
+  if (result.meta.changes === 0) return decorationFailure(db, roomId, decorationId, link);
   return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 }
 
-// 내 장식이 아니어서 바뀌지 않았을 때: 같은 방의 다른 사람 장식이면 403, 없거나 다른 방 장식이면 404.
-async function notMine(db: D1Database, roomId: string, decorationId: string): Promise<Response> {
-  const exists = await db
-    .prepare("select 1 as one from decorations where id = ? and room_id = ?")
-    .bind(decorationId, roomId)
-    .first<{ one: number }>();
-  return exists ? apiError(403, "not_owner") : apiError(404, "decoration_not_found");
+async function decorationFailure(
+  db: D1Database, roomId: string, decorationId: string, { sessionId, participantId }: { sessionId: string; participantId: string },
+): Promise<Response> {
+  const row = await db.prepare(
+    `select d.participant_id from participant_sessions ps
+       left join (decorations d join participants p on p.id = d.participant_id and p.removed_at is null)
+         on d.room_id = ps.room_id and d.id = ?
+      where ps.session_id = ? and ps.room_id = ? and ps.participant_id = ?`,
+  ).bind(decorationId, sessionId, roomId, participantId).first<{ participant_id: string | null }>();
+  if (!row) return apiError(404, "room_not_found");
+  if (!row.participant_id) return apiError(404, "decoration_not_found");
+  return row.participant_id === participantId ? apiError(409, "decoration_conflict") : apiError(403, "not_owner");
 }
 
 function toDecoration(row: DecorationRow): Decoration {

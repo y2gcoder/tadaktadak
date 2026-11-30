@@ -5,6 +5,7 @@ const COOKIE_NAME = "tadak_session";
 
 // token은 이 요청의 쿠키 원문이다. 메모리에서만 쓰고(개인 코드 상자의 키, worker/personal-code.ts) 저장하거나 응답에 넣지 않는다.
 export type Session = { id: string; token: string };
+type SessionInsert = (condition?: { sql: string; bindings: string[] }) => D1PreparedStatement;
 
 // 쿠키의 토큰으로 서버에 저장된 세션을 찾는다. 토큰이 없거나 모르는 값이거나 유효기간(쿠키 Max-Age와 같다)이 지났으면
 // 세션이 없는 것으로 본다. 쿠키 만료는 브라우저가 지키는 것이라 서버에서 다시 확인한다.
@@ -26,14 +27,17 @@ export async function prepareSession(
   request: Request,
   existing: Session | null,
   now: string,
-): Promise<{ session: Session; insert?: D1PreparedStatement; cookie?: string }> {
+): Promise<{ session: Session; insert?: SessionInsert; cookie?: string }> {
   if (existing) return { session: existing };
 
   const token = randomToken(32);
   const id = crypto.randomUUID();
-  const insert = db
-    .prepare("insert into browser_sessions (id, token_hash, created_at) values (?, ?, ?)")
-    .bind(id, await sha256Hex(token), now);
+  const hash = await sha256Hex(token);
+  // 조건부 입장에서는 연결을 만들 수 있을 때만 새 세션을 같은 트랜잭션에 저장한다.
+  const insert: SessionInsert = (condition) => db
+    .prepare(`insert into browser_sessions (id, token_hash, created_at) select ?, ?, ?
+              ${condition ? `where exists (${condition.sql})` : ""}`)
+    .bind(id, hash, now, ...(condition?.bindings ?? []));
   return { session: { id, token }, insert, cookie: sessionCookie(request, token) };
 }
 
