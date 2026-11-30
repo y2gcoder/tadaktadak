@@ -43,9 +43,15 @@
   overscroll-behavior: contain;
 }
 
+/* 낮은 화면에서는 대화창이 스크롤된다. 항목이 줄어들어 글이 겹치지 않도록 세로로 쌓고 줄이지 않는다. */
 .tree-editor[open] {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 0.75rem;
+}
+
+.tree-editor[open] > * {
+  flex-shrink: 0;
 }
 
 .tree-editor::backdrop {
@@ -79,7 +85,7 @@
 /* 트리 주변(56×76 그림 픽셀)을 크게 보여 준다. 화면이 낮으면 높이에 맞춰 줄인다. */
 .tree-editor__canvas {
   position: relative;
-  justify-self: center;
+  align-self: center;
   inline-size: min(100%, calc(52svh * 56 / 76));
   aspect-ratio: 56 / 76;
   background-repeat: no-repeat;
