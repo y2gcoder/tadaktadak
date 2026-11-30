@@ -1,9 +1,11 @@
 import type { HealthResponse } from "../shared/health";
 import { isRoomId } from "../shared/rooms";
 import { apiError } from "./http";
+import { getPersonalCode, reenterRoom } from "./reentry";
 import { createRoom, getRoom, joinRoom, listMyRooms } from "./rooms";
 
 const ROOM_PATH = /^\/api\/rooms\/([^/]+)$/;
+const PERSONAL_CODE_PATH = /^\/api\/rooms\/([^/]+)\/personal-code$/;
 
 export default {
   async fetch(request, env) {
@@ -19,10 +21,14 @@ export default {
     try {
       if (pathname === "/api/rooms" && method === "POST") return await createRoom(request, env);
       if (pathname === "/api/rooms/join" && method === "POST") return await joinRoom(request, env);
+      if (pathname === "/api/rooms/reenter" && method === "POST") return await reenterRoom(request, env);
       if (pathname === "/api/me/rooms" && method === "GET") return await listMyRooms(request, env);
       const roomId = ROOM_PATH.exec(pathname)?.[1];
       if (roomId !== undefined && isRoomId(roomId) && method === "GET") return await getRoom(request, env, roomId);
+      const codeRoomId = PERSONAL_CODE_PATH.exec(pathname)?.[1];
+      if (codeRoomId !== undefined && isRoomId(codeRoomId) && method === "GET") return await getPersonalCode(request, env, codeRoomId);
     } catch (error) {
+      // 요청 본문(입장 코드·개인 코드)과 쿠키는 기록하지 않는다. 경로에는 방 ID만 있다.
       console.error("API request failed", method, pathname, error);
       return apiError(500, "internal");
     }

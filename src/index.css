@@ -190,3 +190,49 @@ button:disabled {
   display: inline-flex;
   align-items: center;
 }
+
+/* 개인 재입장 코드(src/features/reentry/). 방 입장 코드와 섞이지 않게 글꼴과 테두리를 다르게 한다. */
+.personal-code {
+  border-style: dashed;
+}
+
+.personal-code-value {
+  font-family: ui-monospace, monospace;
+  font-size: 1.375rem;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
+
+.personal-code-input {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.08em;
+}
+
+.notice {
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--bg);
+}
+
+.secondary-button {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+
+.link-button {
+  min-block-size: 2.75rem;
+  padding: 0 0.25rem;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
