@@ -1,20 +1,34 @@
-// 카드 전송·열람 여정과 권한 경계 점검: node scripts/card-flow.mjs [base-url]
+// 카드 전송·열람 여정과 권한 경계 점검: node scripts/card-flow.mjs [base-url persist-dir]
 // 고정 시각 검증(마감·공개 경계)은 실제 마이그레이션과 Worker 핸들러를 node:sqlite 위에서 실행하고 SQL의 현재 시각만 바꾼다(scripts/lib/clock-d1.mjs).
-// base-url을 주면 smoke.sh가 띄운 Worker·임시 D1에서 실행 시점의 동작도 확인한다.
+// base-url과 persist-dir을 주면 smoke.sh가 띄운 Worker·임시 D1에서 실행 시점의 동작도 확인한다. 공개 시각이 지나 API로 카드를 보낼 수 없으면
+// 같은 임시 D1(persist-dir)에 카드 행을 직접 넣고 열람 권한을 확인한다. 운영 D1이나 서버 시각은 건드리지 않는다.
 // 카드 본문은 시험용 문장이지만 출력에는 남기지 않는다. 실패 메시지에는 상태 코드와 키만 나온다.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { CARDS_OPEN_AT } from "../shared/cards.ts";
 import { listReceivedCards, readReceivedCard, sendCard } from "../worker/cards.ts";
 import { openClockD1 } from "./lib/clock-d1.mjs";
 
-const [base] = process.argv.slice(2);
-const BEFORE = "2026-12-24T14:59:59.999Z";
-const AT = "2026-12-24T15:00:00.000Z";
-const AFTER = "2026-12-24T15:00:00.001Z";
+const [base, persistDir] = process.argv.slice(2);
+if (base && !persistDir) {
+  console.error("사용법: node scripts/card-flow.mjs [base-url persist-dir]");
+  process.exit(2);
+}
+const AT = CARDS_OPEN_AT;
+const BEFORE = new Date(Date.parse(AT) - 1).toISOString();
+const AFTER = new Date(Date.parse(AT) + 1).toISOString();
 
 async function json(response, status, body) {
   assert.equal(response.status, status);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   assert.deepEqual(await response.json(), body);
+}
+
+// 응답 원문에 카드 본문이 하나도 없어야 한다. allowed는 받는 사람이 그 카드를 여는 경우처럼 보여도 되는 본문이다.
+async function expectCards(response, status, body, bodies, allowed = []) {
+  const text = await response.clone().text();
+  for (const value of bodies) if (!allowed.includes(value)) assert.ok(!text.includes(value), `HTTP ${response.status} 응답에 열람 권한 없는 카드 본문`);
+  await json(response, status, body);
 }
 
 async function sha256Hex(value) {
@@ -106,13 +120,7 @@ async function verifyReading() {
     const get = (path, who) => new Request(`http://localhost${path}`, { headers: who ? { Cookie: cookies[who] } : {} });
     const list = (who, room = roomId) => listReceivedCards(get(`/api/rooms/${room}/cards`, who), env, room);
     const read = (who, cardId, room = roomId) => readReceivedCard(get(`/api/rooms/${room}/cards/${cardId}`, who), env, room, cardId);
-    const everyBody = Object.values(bodies);
-    // 응답 원문에 어떤 카드 본문도 없어야 한다(받는 사람이 그 카드를 여는 경우만 빼고).
-    async function expect(response, status, body, allowed = []) {
-      const text = await response.clone().text();
-      for (const value of everyBody) if (!allowed.includes(value)) assert.ok(!text.includes(value), `HTTP ${response.status} 응답에 열람 권한 없는 카드 본문`);
-      await json(response, status, body);
-    }
+    const expect = (response, status, body, allowed) => expectCards(response, status, body, Object.values(bodies), allowed);
     const summary = (id, sender) => ({ id, from: { id: ids[sender], name: sender } });
     const roomNotFound = { error: "room_not_found" };
 
@@ -162,31 +170,45 @@ async function verifyReading() {
   }
 }
 
+// 서버와 같은 임시 D1에 SQL을 실행한다. 값은 이 스크립트가 만든 ID·시험용 문장·ISO 시각뿐이다(작은따옴표 없음).
+function sql(command) {
+  execFileSync("./node_modules/.bin/wrangler", ["d1", "execute", "DB", "--local", "--persist-to", persistDir, "--command", command], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+}
+
 async function verifyWorker() {
   const post = (path, body, cookie) => fetch(`${base}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(cookie && { Cookie: cookie }) },
     body: JSON.stringify(body),
   });
+  const get = (path, cookie) => fetch(`${base}${path}`, { headers: cookie ? { Cookie: cookie } : {} });
+  const cookieOf = (response) => response.headers.getSetCookie()[0].split(";")[0];
   const create = async (name) => {
     const response = await post("/api/rooms", { name });
     assert.equal(response.status, 201);
-    return { state: await response.json(), cookie: response.headers.getSetCookie()[0].split(";")[0] };
+    return { state: await response.json(), cookie: cookieOf(response) };
+  };
+  const join = async (code, name) => {
+    const response = await post("/api/rooms/join", { code, name });
+    assert.equal(response.status, 201);
+    return { me: (await response.json()).me, cookie: cookieOf(response) };
   };
   const sender = await create("카드 테스트 방장");
   const foreign = await create("다른 방 방장");
-  const joined = await post("/api/rooms/join", { code: sender.state.room.code, name: "카드 받는 사람" });
-  assert.equal(joined.status, 201);
-  const { me: recipient } = await joined.json();
-  const recipientCookie = joined.headers.getSetCookie()[0].split(";")[0];
-  const path = `/api/rooms/${sender.state.room.id}/cards`;
+  const recipient = await join(sender.state.room.code, "카드 받는 사람");
+  const third = await join(sender.state.room.code, "같은 방 제3자");
+  const roomId = sender.state.room.id;
+  const path = `/api/rooms/${roomId}/cards`;
   const first = {
     cardId: "a".repeat(32),
-    recipientId: recipient.id,
+    recipientId: recipient.me.id,
     body: "첫 카드\n따뜻한 성탄절 보내",
     senderId: foreign.state.me.id,
     roomId: foreign.state.room.id,
   };
+  const second = { ...first, cardId: "b".repeat(32), body: "두 번째 카드" };
 
   await json(await post(path, first), 404, { error: "room_not_found" });
   await json(await post(path, first, foreign.cookie), 404, { error: "room_not_found" });
@@ -194,40 +216,62 @@ async function verifyWorker() {
 
   // 마감 경계는 위의 고정 시각 검증이 담당한다. 여기서는 새 카드 전송 결과로 실행 시점의 분기를 확인한다.
   const response = await post(path, first, sender.cookie);
-  if (response.status === 409) {
+  const open = response.status === 409;
+  if (open) {
     await json(response, 409, { error: "cards_closed" });
     // 호스트와 workerd의 로컬 시스템 시각은 같지만 응답을 받기까지 약간의 시간이 흐른다.
-    assert.ok(Date.now() >= Date.parse("2026-12-24T15:00:00Z"));
+    assert.ok(Date.now() >= Date.parse(AT));
     console.log("ok    Worker 카드 API는 현재 시각의 마감 상태를 반환");
+    // 공개 뒤에는 API로 보낼 수 없으므로, 마감 전에 보낸 것처럼 같은 두 장을 임시 D1에 직접 넣는다.
+    const card = (c, createdAt) =>
+      `('${c.cardId}', '${roomId}', '${sender.state.me.id}', '${c.recipientId}', '${c.body}', '${createdAt}')`;
+    sql(`insert into cards (id, room_id, sender_id, recipient_id, body, created_at) values
+         ${card(first, "2026-12-20T00:00:00.000Z")}, ${card(second, "2026-12-21T00:00:00.000Z")};`);
   } else {
     await json(response, 201, { id: first.cardId });
     await json(await post(path, first, sender.cookie), 200, { id: first.cardId });
-    const second = { ...first, cardId: "b".repeat(32), body: "두 번째 카드" };
     await json(await post(path, second, sender.cookie), 201, { id: second.cardId });
     await json(await post(path, { ...first, cardId: "c".repeat(32), recipientId: foreign.state.me.id }, sender.cookie), 404, { error: "recipient_not_found" });
     await json(await post(path, { ...first, cardId: "d".repeat(32), recipientId: sender.state.me.id }, sender.cookie), 404, { error: "recipient_not_found" });
     console.log("ok    Worker·D1에서 같은 친구에게 두 장 전송, 재시도 중복 저장 방지, 다른 방과 내 양말 거절, 본문 미반환");
-
-    // 공개 전 열람: 받는 사람에게도 잠김 상태만 주고, 어떤 세션에도 본문을 주지 않는다. 공개 뒤 분기는 고정 시각 검증이 담당한다.
-    const get = (url, cookie) => fetch(`${base}${url}`, { headers: cookie ? { Cookie: cookie } : {} });
-    const noBody = async (response, status, expected) => {
-      const text = await response.clone().text();
-      for (const body of [first.body, second.body]) assert.ok(!text.includes(body), `HTTP ${response.status} 응답에 카드 본문`);
-      await json(response, status, expected);
-    };
-    const locked = { open: false, opensAt: "2026-12-24T15:00:00.000Z" };
-    await noBody(await get(path, recipientCookie), 200, locked);
-    await noBody(await get(path, sender.cookie), 200, locked);
-    await noBody(await get(`${path}/${first.cardId}`, recipientCookie), 409, { error: "cards_locked" });
-    await noBody(await get(`${path}/${first.cardId}`, sender.cookie), 409, { error: "cards_locked" });
-    await noBody(await get(path, foreign.cookie), 404, { error: "room_not_found" });
-    await noBody(await get(`${path}/${first.cardId}`, foreign.cookie), 404, { error: "room_not_found" });
-    await noBody(await get(path), 404, { error: "room_not_found" });
-    await noBody(await get(`${path}/${first.cardId}`), 404, { error: "room_not_found" });
-    await json(await get(`${path}/not-a-card-id`, sender.cookie), 404, { error: "not_found" });
-    console.log("ok    Worker·D1에서 공개 전 받은 카드 목록은 잠김 상태만, 한 장 열기는 409, 다른 방·세션 없음은 404, 본문 미반환");
   }
   console.log("ok    미인증·다른 방 세션·빈 본문 거절");
+
+  // 받은 카드 열람. 받는 사람에게 보낸이의 카드 두 장이 있고, 보낸이·같은 방 제3자는 받은 카드가 없다.
+  const bodies = [first.body, second.body];
+  const expect = (res, status, body, allowed) => expectCards(res, status, body, bodies, allowed);
+  const roomNotFound = { error: "room_not_found" };
+  const from = { id: sender.state.me.id, name: sender.state.me.name };
+  const cardIds = [first.cardId, second.cardId];
+  if (open) {
+    await expect(await get(path, recipient.cookie), 200, {
+      open: true, opensAt: AT, cards: cardIds.map((id) => ({ id, from })),
+    });
+    for (const c of [first, second]) {
+      await expect(await get(`${path}/${c.cardId}`, recipient.cookie), 200, { id: c.cardId, from, body: c.body }, [c.body]);
+    }
+    for (const who of [sender, third]) {
+      await expect(await get(path, who.cookie), 200, { open: true, opensAt: AT, cards: [] });
+      for (const id of cardIds) await expect(await get(`${path}/${id}`, who.cookie), 404, { error: "card_not_found" });
+    }
+  } else {
+    const locked = { open: false, opensAt: AT };
+    for (const who of [recipient, sender, third]) {
+      await expect(await get(path, who.cookie), 200, locked);
+      for (const id of cardIds) await expect(await get(`${path}/${id}`, who.cookie), 409, { error: "cards_locked" });
+    }
+  }
+  for (const cookie of [foreign.cookie, undefined]) {
+    await expect(await get(path, cookie), 404, roomNotFound);
+    for (const id of cardIds) await expect(await get(`${path}/${id}`, cookie), 404, roomNotFound);
+  }
+  // 다른 방 세션이 자기 방 경로로 이 방 카드 ID를 물어도 열 수 없다.
+  await expect(await get(`/api/rooms/${foreign.state.room.id}/cards/${first.cardId}`, foreign.cookie), open ? 404 : 409,
+    open ? { error: "card_not_found" } : { error: "cards_locked" });
+  await json(await get(`${path}/not-a-card-id`, sender.cookie), 404, { error: "not_found" });
+  console.log(open
+    ? "ok    Worker·D1에서 공개 뒤 받는 사람만 두 장을 보낸 순서로 목록에 받고 한 장씩 열며, 보낸이·같은 방 제3자는 빈 목록과 404, 다른 방·세션 없음은 404"
+    : "ok    Worker·D1에서 공개 전 받는 사람·보낸이·같은 방 제3자 모두 잠김 상태와 409, 다른 방·세션 없음은 404, 본문 미반환");
 }
 
 await verifyCutoff();
