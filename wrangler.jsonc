@@ -1,5 +1,6 @@
 // 화면(정적 자산)과 API를 하나의 Worker로 묶는다(docs/adr/0001-web-stack.md).
-// 지금은 로컬 개발용이다. 실제 배포와 원격 D1 생성은 후속 작업이다.
+// 운영 배포는 .github/workflows/deploy.yml이 이 설정으로 빌드한 dist/worker/wrangler.json에 운영 계정·D1 ID를 넣어 한다
+// (scripts/deploy.ts). 그래서 여기에는 원격 ID를 두지 않는다.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "tadaktadak",
@@ -7,11 +8,15 @@
   // 고정한 workerd(1.20261117.1)가 지원하는 날짜 안에서 고른다. 바꾸면 pnpm cf-typegen으로 타입을 다시 만든다.
   "compatibility_date": "2026-11-17",
   "upload_source_maps": true,
+  // 첫 배포는 workers.dev 주소만 쓴다(routes·커스텀 도메인 없음). 버전별 미리 보기 주소는 열지 않는다.
+  "workers_dev": true,
+  "preview_urls": false,
   "assets": {
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
-  // database_id는 원격 D1을 만들 때 채운다. 로컬 개발(vite dev/preview)은 .wrangler/state 아래 SQLite 파일을 쓴다.
+  // database_id는 두지 않는다. 운영 ID는 배포 워크플로가 Actions 변수(CLOUDFLARE_D1_DATABASE_ID)로 빌드 결과에만 넣는다.
+  // 로컬 개발(vite dev/preview)은 .wrangler/state 아래 SQLite 파일을 쓴다.
   "d1_databases": [
     {
       "binding": "DB",
