@@ -4,6 +4,7 @@ import { api, ApiFailure } from "../../lib/api";
 import { navigate } from "../../lib/router";
 import { CardComposer } from "../cards/CardComposer";
 import { useTreeDecorations } from "../decorations/TreeDecorations";
+import { CardInbox } from "../cards/CardInbox";
 import { LivingRoom } from "../living-room/LivingRoom";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { CopyCodeButton } from "./CopyCodeButton";
@@ -60,6 +61,7 @@ export function RoomScreen({ roomId }: { roomId: string }) {
 function RoomView({ state }: { state: RoomState }) {
   const { room, me, participants } = state;
   const [recipientId, setRecipientId] = useState<string | null>(null);
+  const [readingCards, setReadingCards] = useState(false);
   const recipient = participants.find(({ id }) => id === recipientId);
   const tree = useTreeDecorations({ roomId: room.id, meId: me.id, participants });
   return (
@@ -71,9 +73,11 @@ function RoomView({ state }: { state: RoomState }) {
         onWriteCard={setRecipientId}
         treeDecorations={tree.layer}
         onDecorateTree={tree.open}
+        onReadCards={() => setReadingCards(true)}
       />
       {recipient && <CardComposer roomId={room.id} recipient={recipient} onClose={() => setRecipientId(null)} />}
       {tree.editor}
+      {readingCards && <CardInbox roomId={room.id} onClose={() => setReadingCards(false)} />}
 
       <div className="shell">
         <header className="room-header">

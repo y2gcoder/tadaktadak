@@ -17,3 +17,17 @@ export function normalizeCardBody(value: unknown): string | null {
   if (/[\p{Cc}\p{Cs}]/u.test(body.replace(/[\n\t]/g, ""))) return null;
   return body;
 }
+
+// 받은 카드 목록. 공개 시각 전에는 카드가 있는지도 알려 주지 않는다. 공개 뒤에도 목록에는 본문이 없다.
+export type ReceivedCardSummary = { id: string; from: { id: string; name: string } };
+
+export type CardInboxResponse =
+  | { open: false; opensAt: string }
+  | { open: true; opensAt: string; cards: ReceivedCardSummary[] };
+
+// 받는 사람이 한 장을 열 때만 본문을 준다.
+export type ReceivedCard = ReceivedCardSummary & { body: string };
+
+export function isCardId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
+}

@@ -1,4 +1,4 @@
-import type { SendCardRequest, SendCardResponse } from "../../shared/cards";
+import type { CardInboxResponse, ReceivedCard, SendCardRequest, SendCardResponse } from "../../shared/cards";
 import type {
   ApiError,
   ApiErrorCode,
@@ -48,6 +48,11 @@ async function request<T>(method: "GET" | "POST", path: string, body?: unknown, 
 export const api = {
   sendCard: (roomId: string, card: SendCardRequest, signal?: AbortSignal) =>
     request<SendCardResponse>("POST", `/api/rooms/${roomId}/cards`, card, signal),
+  // 공개 여부는 서버 시각으로 정한다. 화면은 응답대로만 보여 준다.
+  cardInbox: (roomId: string, signal?: AbortSignal) =>
+    request<CardInboxResponse>("GET", `/api/rooms/${roomId}/cards`, undefined, signal),
+  readCard: (roomId: string, cardId: string, signal?: AbortSignal) =>
+    request<ReceivedCard>("GET", `/api/rooms/${roomId}/cards/${cardId}`, undefined, signal),
   createRoom: (name: string) => request<RoomState>("POST", "/api/rooms", { name }),
   joinRoom: (code: string, name: string) => request<JoinResponse>("POST", "/api/rooms/join", { code, name }),
   getRoom: (roomId: string, signal?: AbortSignal) =>

@@ -1,12 +1,14 @@
 import type { HealthResponse } from "../shared/health";
+import { isCardId } from "../shared/cards";
 import { isRoomId } from "../shared/rooms";
-import { sendCard } from "./cards";
+import { listReceivedCards, readReceivedCard, sendCard } from "./cards";
 import { routeDecorations } from "./decorations";
 import { apiError } from "./http";
 import { getPersonalCode, reenterRoom } from "./reentry";
 import { createRoom, getRoom, joinRoom, listMyRooms } from "./rooms";
 
 const CARDS_PATH = /^\/api\/rooms\/([^/]+)\/cards$/;
+const CARD_PATH = /^\/api\/rooms\/([^/]+)\/cards\/([^/]+)$/;
 const ROOM_PATH = /^\/api\/rooms\/([^/]+)$/;
 const PERSONAL_CODE_PATH = /^\/api\/rooms\/([^/]+)\/personal-code$/;
 
@@ -27,7 +29,14 @@ export default {
       if (pathname === "/api/rooms/reenter" && method === "POST") return await reenterRoom(request, env);
       if (pathname === "/api/me/rooms" && method === "GET") return await listMyRooms(request, env);
       const cardRoomId = CARDS_PATH.exec(pathname)?.[1];
-      if (method === "POST" && cardRoomId && isRoomId(cardRoomId)) return await sendCard(request, env, cardRoomId);
+      if (cardRoomId && isRoomId(cardRoomId)) {
+        if (method === "POST") return await sendCard(request, env, cardRoomId);
+        if (method === "GET") return await listReceivedCards(request, env, cardRoomId);
+      }
+      const [, cardPathRoomId, cardId] = CARD_PATH.exec(pathname) ?? [];
+      if (method === "GET" && cardPathRoomId && isRoomId(cardPathRoomId) && isCardId(cardId)) {
+        return await readReceivedCard(request, env, cardPathRoomId, cardId);
+      }
       const roomId = ROOM_PATH.exec(pathname)?.[1];
       if (roomId !== undefined && isRoomId(roomId) && method === "GET") return await getRoom(request, env, roomId);
       const codeRoomId = PERSONAL_CODE_PATH.exec(pathname)?.[1];
@@ -35,7 +44,7 @@ export default {
       const decorations = await routeDecorations(request, env, pathname);
       if (decorations) return decorations;
     } catch (error) {
-      // 요청 본문(입장 코드·개인 코드)과 쿠키는 기록하지 않는다. 경로에는 방 ID만 있다.
+      // 요청 본문(입장 코드·개인 코드·카드 내용)과 쿠키, 응답 본문은 기록하지 않는다. 경로에는 방·카드 ID만 있다.
       console.error("API request failed", method, pathname, error);
       return apiError(500, "internal");
     }
