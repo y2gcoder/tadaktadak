@@ -31,6 +31,8 @@ mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 
 GitHub Actions에서 `main`의 검사를 통과한 커밋을 Wrangler로 배포한다. 기존 Cloudflare Workers Paid 계정의 Worker와 D1을 사용하며, 첫 배포는 `workers.dev` 주소에서 검증했다. 실기기 검증을 마친 뒤 `main` 병합 후 자동 배포를 켜고, 커스텀 도메인은 첫 배포 확인 뒤 결정한다.
 
+카카오톡 링크 미리보기는 `index.html`의 Open Graph 태그와 `public/share/winter-room.png`를 사용한다. 크롤러에는 모든 방의 공통 이미지와 문구가 보인다. 커스텀 도메인으로 옮길 때는 `og:url`과 `og:image`를 새 공개 HTTPS 주소로 갱신한다. 카카오톡에서 이전 문구나 이미지가 보이면 [카카오톡 URL 메타정보 관리](https://developers.kakao.com/tool/debugger/sharing)에서 공유한 주소를 조회하고 캐시를 초기화한다.
+
 1. Worker와 원격 D1을 준비하고, D1의 `DB` 바인딩과 배포 워크플로를 PR로 추가한다.
 2. 첫 워크플로는 `main`에서 수동으로 실행한다. 검사한 커밋의 D1 마이그레이션을 적용하고 Worker를 배포한 뒤 HTTPS와 `/api/health`를 확인한다. 배포한 커밋과 결과는 Actions 실행 기록에 남긴다.
 3. 실제 휴대폰에서 방 입장, 개인 코드 재입장, 카드와 선물의 현재 공개 상태를 확인한 뒤 자동 배포로 전환한다. 자정 전후의 동작은 검증용 서버에서 시각을 고정해 재현한다.
