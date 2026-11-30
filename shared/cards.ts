@@ -11,9 +11,14 @@ export type SendCardRequest = {
 export type SendCardResponse = { id: string };
 
 export function normalizeCardBody(value: unknown): string | null {
+  return normalizeMessageBody(value, CARD_BODY_MAX_LENGTH);
+}
+
+// 카드와 선물 글의 공통 규칙: 줄바꿈을 \n으로 맞추고 앞뒤 공백을 지운 1~maxLength자(코드 포인트). 제어 문자는 줄바꿈·탭만 받는다.
+export function normalizeMessageBody(value: unknown, maxLength: number): string | null {
   if (typeof value !== "string") return null;
   const body = value.replace(/\r\n?/g, "\n").trim();
-  if (!body || body.length > CARD_BODY_MAX_LENGTH * 2 || [...body].length > CARD_BODY_MAX_LENGTH) return null;
+  if (!body || body.length > maxLength * 2 || [...body].length > maxLength) return null;
   if (/[\p{Cc}\p{Cs}]/u.test(body.replace(/[\n\t]/g, ""))) return null;
   return body;
 }

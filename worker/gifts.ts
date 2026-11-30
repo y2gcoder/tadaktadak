@@ -1,0 +1,98 @@
+// 트리 아래 방 전체 선물(#25). 방 접근과 보낸 사람은 요청 본문이 아니라 서버가 확인한 세션 → 참여자 관계로 정한다.
+// 공개 판정은 카드와 같은 공개 시각(GIFTS_OPEN_AT = CARDS_OPEN_AT)과 D1의 현재 시각으로 한다. 브라우저 시각은 쓰지 않는다.
+import {
+  GIFTS_OPEN_AT,
+  isGiftId,
+  normalizeGiftBody,
+  type GiftsResponse,
+  type LeaveGiftResponse,
+} from "../shared/gifts.ts";
+import { isRoomId } from "../shared/rooms.ts";
+import { apiError, json, readJsonBody, sha256Hex } from "./http.ts";
+import { readSession } from "./session.ts";
+
+const GIFTS_PATH = /^\/api\/rooms\/([^/]+)\/gifts$/;
+const CURRENT_TIME = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+// /api/rooms/:roomId/gifts 요청이면 응답을, 아니면 null을 돌려준다(index.ts가 404로 처리).
+export async function routeGifts(request: Request, env: Env, pathname: string): Promise<Response | null> {
+  const roomId = GIFTS_PATH.exec(pathname)?.[1];
+  if (!roomId || !isRoomId(roomId)) return null;
+  if (request.method === "GET") return listGifts(request, env.DB, roomId);
+  if (request.method === "POST") return leaveGift(request, env.DB, roomId);
+  return null;
+}
+
+type GiftRow = { open: number; id: string | null; body: string | null; sender_id: string | null; sender_name: string | null };
+
+// GET → 방의 선물. 요청한 세션이 이 방의 (내보내지 않은) 참여자일 때만 행이 생긴다. 내보낸 참여자가 남긴 선물은 상자째 빠진다.
+// 공개 전에는 SQL에서도 글과 보낸 사람을 읽지 않는다(case when). 열린 거실이 몇 초마다 다시 읽으므로 ETag가 같으면 304로 답한다.
+async function listGifts(request: Request, db: D1Database, roomId: string): Promise<Response> {
+  const session = await readSession(db, request);
+  if (!session) return apiError(404, "room_not_found");
+  const opened = `${CURRENT_TIME} >= ?`;
+  const { results } = await db.prepare(
+    `select ${opened} as open, g.id,
+            case when ${opened} then g.body end as body,
+            case when ${opened} then sender.id end as sender_id,
+            case when ${opened} then sender.name end as sender_name
+       from participant_sessions me
+       join participants me_p on me_p.id = me.participant_id and me_p.room_id = me.room_id and me_p.removed_at is null
+       left join gifts g on g.room_id = me.room_id
+        and exists (select 1 from participants where id = g.sender_id and room_id = g.room_id and removed_at is null)
+       left join participants sender on sender.id = g.sender_id and sender.room_id = g.room_id
+      where me.session_id = ? and me.room_id = ?
+      order by g.created_at, g.id`,
+  ).bind(GIFTS_OPEN_AT, GIFTS_OPEN_AT, GIFTS_OPEN_AT, GIFTS_OPEN_AT, session.id, roomId).all<GiftRow>();
+  const [first] = results;
+  if (!first) return apiError(404, "room_not_found");
+  const rows = results.filter((row) => row.id !== null);
+  // 'now'는 행마다 다시 읽힐 수 있다. 첫 행이 공개 전이면 정각을 지나는 중이라도 모든 행을 공개 전으로 답한다.
+  const body: GiftsResponse = first.open
+    ? {
+        open: true,
+        opensAt: GIFTS_OPEN_AT,
+        gifts: rows.map((row) => ({ id: row.id!, from: { id: row.sender_id!, name: row.sender_name! }, body: row.body! })),
+      }
+    : { open: false, opensAt: GIFTS_OPEN_AT, gifts: rows.map((row) => ({ id: row.id! })) };
+  const etag = `"${(await sha256Hex(JSON.stringify(body))).slice(0, 32)}"`;
+  if (request.headers.get("If-None-Match") === etag) {
+    return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store" } });
+  }
+  return json(body, { headers: { ETag: etag } });
+}
+
+// POST {giftId, body} → 이 세션의 참여자가 선물을 하나 남긴다. 작성 마감은 없다.
+// 권한 확인을 INSERT 안에서 해 쓰는 도중 내보내져도(연결이 지워져) 행이 생기지 않는다.
+async function leaveGift(request: Request, db: D1Database, roomId: string): Promise<Response> {
+  const input = await readJsonBody(request);
+  if (input instanceof Response) return input;
+  const session = await readSession(db, request);
+  if (!session) return apiError(404, "room_not_found");
+  if (!isGiftId(input.giftId)) return apiError(400, "invalid_request");
+  const body = normalizeGiftBody(input.body);
+  if (!body) return apiError(400, "invalid_gift_body");
+
+  const inserted = await db.prepare(
+    `insert into gifts (id, room_id, sender_id, body, created_at)
+     select ?, me.room_id, me.participant_id, ?, ${CURRENT_TIME}
+       from participant_sessions me
+       join participants p on p.id = me.participant_id and p.room_id = me.room_id and p.removed_at is null
+      where me.session_id = ? and me.room_id = ?
+     on conflict (id) do nothing
+     returning id`,
+  ).bind(input.giftId, body, session.id, roomId).first<LeaveGiftResponse>();
+  if (inserted) return json(inserted, { status: 201 });
+
+  const result = await db.prepare(
+    `select exists (select 1 from gifts
+                     where id = ? and room_id = me.room_id and sender_id = me.participant_id and body = ?) as sent
+       from participant_sessions me
+       join participants p on p.id = me.participant_id and p.room_id = me.room_id and p.removed_at is null
+      where me.session_id = ? and me.room_id = ?`,
+  ).bind(input.giftId, body, session.id, roomId).first<{ sent: number }>();
+  if (!result) return apiError(404, "room_not_found");
+  // 응답을 잃고 같은 요청을 다시 보내면 이미 남긴 선물의 ID를 확인해 준다.
+  if (result.sent) return json({ id: input.giftId } satisfies LeaveGiftResponse);
+  return apiError(409, "gift_conflict");
+}
