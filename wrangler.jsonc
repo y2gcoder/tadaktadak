@@ -15,7 +15,9 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "tadaktadak"
+      "database_name": "tadaktadak",
+      // 스키마는 migrations/에 둔다. 로컬 적용: pnpm db:migrate(dev와 smoke가 먼저 실행한다).
+      "migrations_dir": "migrations"
     }
   ]
 }

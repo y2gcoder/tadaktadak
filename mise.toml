@@ -33,21 +33,25 @@ run = [
 ]
 
 [tasks.dev]
-description = "로컬 개발 서버: 화면(Vite)과 Worker API, 로컬 D1을 함께 띄운다"
+description = "로컬 D1에 마이그레이션을 적용하고 화면(Vite)과 Worker API를 함께 띄운다"
 run = "pnpm dev"
 
 [tasks.typecheck]
 description = "Worker 타입 파일(worker-configuration.d.ts)이 wrangler.jsonc와 맞는지 확인하고 화면·Worker·설정 파일을 타입 검사"
 run = "pnpm typecheck"
 
+[tasks.test]
+description = "단위 테스트(node --test): 세션 만료 경계, 방 경로 판정"
+run = "pnpm test"
+
 [tasks.build]
 description = "프로덕션 빌드(dist/client 정적 자산, dist/worker Worker)"
 run = "pnpm build"
 
 [tasks.smoke]
-description = "로컬 Worker·D1 연결 점검(인자: preview 기본, dev). preview는 먼저 build가 필요하다"
+description = "로컬 Worker·D1 연결과 방 입장 여정 점검(인자: preview 기본, dev). preview는 먼저 build가 필요하다"
 run = "bash scripts/smoke.sh"
 
 [tasks.check]
-description = "PR CI와 같은 검사: 타입 검사, 빌드, 빌드 결과로 로컬 Worker·D1 점검"
-run = ["pnpm typecheck", "pnpm build", "bash scripts/smoke.sh preview"]
+description = "PR CI와 같은 검사: 타입 검사, 단위 테스트, 빌드, 빌드 결과로 로컬 Worker·D1 점검"
+run = ["pnpm typecheck", "pnpm test", "pnpm build", "bash scripts/smoke.sh preview"]

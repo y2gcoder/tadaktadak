@@ -1,4 +1,4 @@
-# 깨끗한 체크아웃에서 잠금 파일 그대로 설치하고 타입 검사·빌드·로컬 Worker/D1 점검을 실행한다.
+# 깨끗한 체크아웃에서 잠금 파일 그대로 설치하고 타입 검사·단위 테스트·빌드·로컬 Worker/D1 점검을 실행한다.
 # 도구 버전은 mise.toml, 의존성은 pnpm-lock.yaml이 정한다. 배포는 없다.
 name: ci
 
@@ -28,6 +28,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: 타입 검사
         run: pnpm typecheck
+      - name: 단위 테스트
+        run: pnpm test
       - name: 빌드
         run: pnpm build
       - name: 로컬 Worker·D1 점검
