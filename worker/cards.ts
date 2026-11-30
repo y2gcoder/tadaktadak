@@ -15,15 +15,16 @@ const CURRENT_TIME = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 // 요청한 세션의 참여자(me)가 받은 카드. 수신자 확인은 이 조인 조건(c.recipient_id = me.participant_id)이 하므로
 // 발신자, 같은 방의 다른 참여자, 다른 방 세션에는 행이 생기지 않는다. 공개 시각 전에도 카드 행을 붙이지 않는다.
-// 내보내기(#11): 내보낸 참여자는 여기서 me_p로, 내보낸 참여자가 보낸 카드는 sender로 거르면 목록과 열람에서 함께 사라진다
-// (worker/rooms.ts의 loadRoomState와 같은 participants 경계).
+// 내보낸 수신자는 요청 권한을 잃고, 내보낸 발신자의 카드는 목록과 단건 조회에서 함께 빠진다.
 // cardCondition은 카드 행에 붙는 조건이다(한 장 열기의 c.id = ?). 바인딩 순서는 cardCondition, 공개 시각, 세션, 방이다.
 function receivedCards(cardCondition = ""): string {
   return `
   from participant_sessions me
-  join participants me_p on me_p.id = me.participant_id and me_p.room_id = me.room_id
-  left join (cards c join participants sender on sender.id = c.sender_id and sender.room_id = c.room_id)
+  join participants me_p on me_p.id = me.participant_id and me_p.room_id = me.room_id and me_p.removed_at is null
+  left join cards c
     on c.room_id = me.room_id and c.recipient_id = me.participant_id ${cardCondition} and ${CURRENT_TIME} >= ?
+   and exists (select 1 from participants where id = c.sender_id and room_id = c.room_id and removed_at is null)
+  left join participants sender on sender.id = c.sender_id and sender.room_id = c.room_id
  where me.session_id = ? and me.room_id = ?`;
 }
 
@@ -86,7 +87,7 @@ export async function sendCard(request: Request, { DB: db }: Env, roomId: string
        from participant_sessions sender
        join participants recipient on recipient.room_id = sender.room_id
       where sender.session_id = ? and sender.room_id = ?
-        and recipient.id = ? and recipient.id <> sender.participant_id
+        and recipient.id = ? and recipient.id <> sender.participant_id and recipient.removed_at is null
         and ${CURRENT_TIME} < ?
      on conflict (id) do nothing
      returning id`,
@@ -99,14 +100,14 @@ export async function sendCard(request: Request, { DB: db }: Env, roomId: string
                      where id = ? and room_id = sender.room_id and sender_id = sender.participant_id
                        and recipient_id = ? and body = ?) as sent,
             exists (select 1 from participants
-                     where id = ? and room_id = sender.room_id and id <> sender.participant_id) as recipient
+                     where id = ? and room_id = sender.room_id and id <> sender.participant_id and removed_at is null) as recipient
        from participant_sessions sender
       where sender.session_id = ? and sender.room_id = ?`,
   ).bind(CARDS_OPEN_AT, cardId, recipientId, body, recipientId, session.id, roomId)
     .first<{ closed: number; sent: number; recipient: number }>();
   if (!result) return apiError(404, "room_not_found");
   // 응답을 잃고 같은 요청을 다시 보내면, 마감 이후에도 이미 저장된 카드의 ID를 확인할 수 있다.
-  if (result.sent) return json({ id: cardId } satisfies SendCardResponse);
+  if (result.sent && result.recipient) return json({ id: cardId } satisfies SendCardResponse);
   if (result.closed) return apiError(409, "cards_closed");
   if (!result.recipient) return apiError(404, "recipient_not_found");
   return apiError(409, "card_conflict");

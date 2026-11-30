@@ -16,7 +16,7 @@ import { prepareSession, readSession, type Session } from "./session";
 const CODE_SPACE = 100_000_000;
 // 2^32 아래에서 CODE_SPACE의 배수까지만 써서 나머지 연산의 치우침을 없앤다.
 const CODE_SAMPLE_LIMIT = Math.floor(2 ** 32 / CODE_SPACE) * CODE_SPACE;
-const CODE_ISSUE_ATTEMPTS = 5;
+export const CODE_ISSUE_ATTEMPTS = 5;
 
 type ParticipantRow = { id: string; name: string; role: ParticipantRole };
 
@@ -40,7 +40,7 @@ export async function createRoom(request: Request, env: Env): Promise<Response> 
     const code = issueRoomCode();
     try {
       await env.DB.batch([
-        ...(insertSession ? [insertSession] : []),
+        ...(insertSession ? [insertSession()] : []),
         env.DB.prepare("insert into rooms (id, code, created_at) values (?, ?, ?)").bind(roomId, code, now),
         ...(await insertParticipant(env.DB, { roomId, participantId, session, name, role: "owner", now })),
       ]);
@@ -48,7 +48,7 @@ export async function createRoom(request: Request, env: Env): Promise<Response> 
     } catch (error) {
       // 이미 쓰인 코드가 나오면 새 코드로 다시 시도한다. batch는 트랜잭션이라 앞 시도는 남지 않는다.
       // 개인 코드가 겹친 경우도 같다(insertParticipant가 시도마다 새 개인 코드를 만든다).
-      if (attempt < CODE_ISSUE_ATTEMPTS && (String(error).includes("rooms.code") || isPersonalCodeCollision(error))) continue;
+      if (attempt < CODE_ISSUE_ATTEMPTS && (isRoomCodeCollision(error) || isPersonalCodeCollision(error))) continue;
       throw error;
     }
   }
@@ -68,13 +68,14 @@ export async function joinRoom(request: Request, env: Env): Promise<Response> {
   const limit = await consume(env.DB, JOIN_RULE, clientIp(request));
   if (!limit.allowed) return tooManyAttempts(limit.retryAfterSeconds);
 
-  const room = await env.DB.prepare("select id from rooms where code = ?").bind(body.code).first<{ id: string }>();
+  const code = body.code;
+  const room = await env.DB.prepare("select id from rooms where code = ?").bind(code).first<{ id: string }>();
   if (!room) return apiError(404, "code_not_found");
   await limit.refund();
 
   const existingSession = await readSession(env.DB, request);
   if (existingSession) {
-    const state = await loadRoomState(env.DB, existingSession, room.id);
+    const state = await loadRoomState(env.DB, existingSession, room.id, code);
     if (state) return json({ ...state, rejoined: true } satisfies JoinResponse);
   }
 
@@ -83,24 +84,30 @@ export async function joinRoom(request: Request, env: Env): Promise<Response> {
 
   const now = new Date().toISOString();
   const { session, insert: insertSession, cookie } = await prepareSession(env.DB, request, existingSession, now);
+  const participantId = crypto.randomUUID();
   for (let attempt = 1; ; attempt++) {
     try {
-      await env.DB.batch([
-        ...(insertSession ? [insertSession] : []),
-        ...(await insertParticipant(env.DB, { roomId: room.id, participantId: crypto.randomUUID(), session, name, role: "member", now })),
+      const [participant, link] = await insertParticipant(env.DB, { roomId: room.id, participantId, session, name, role: "member", now }, code);
+      const [result] = await env.DB.batch([
+        participant,
+        ...(insertSession ? [insertSession({ sql: "select 1 from participants where id = ?", bindings: [participantId] })] : []),
+        link,
       ]);
+      if (!result?.meta.changes) return apiError(404, "code_not_found");
       break;
     } catch (error) {
       if (attempt < CODE_ISSUE_ATTEMPTS && isPersonalCodeCollision(error)) continue;
       // 같은 브라우저에서 동시에 두 번 들어오면 (session_id, room_id) 기본 키가 두 번째를 막는다. 먼저 만든 참여자로 잇는다.
-      const state = await loadRoomState(env.DB, session, room.id);
-      if (state) return json({ ...state, rejoined: true } satisfies JoinResponse);
+      if (String(error).includes("participant_sessions.session_id, participant_sessions.room_id")) {
+        const state = await loadRoomState(env.DB, session, room.id, code);
+        return state ? json({ ...state, rejoined: true } satisfies JoinResponse) : apiError(404, "code_not_found");
+      }
       throw error;
     }
   }
 
   const state = await loadRoomState(env.DB, session, room.id);
-  if (!state) throw new Error("입장 직후 방 상태를 읽지 못했습니다");
+  if (state?.me.id !== participantId) return apiError(404, "room_not_found");
   return json({ ...state, rejoined: false } satisfies JoinResponse, {
     status: 201,
     headers: cookie ? { "Set-Cookie": cookie } : undefined,
@@ -123,7 +130,7 @@ export async function listMyRooms(request: Request, env: Env): Promise<Response>
   const { results } = await env.DB.prepare(
     `select ps.room_id, p.id, p.name, p.role, p.joined_at
        from participant_sessions ps join participants p on p.id = ps.participant_id
-      where ps.session_id = ?
+      where ps.session_id = ? and p.removed_at is null
       order by p.joined_at desc`,
   )
     .bind(session.id)
@@ -133,29 +140,24 @@ export async function listMyRooms(request: Request, env: Env): Promise<Response>
   } satisfies MyRoomsResponse);
 }
 
-// 세션과 참여자 관계를 먼저 확인하고, 관계가 있을 때만 방과 참여자 목록을 읽는다.
-// 내보내기(#11)는 여기와 worker/reentry.ts에서 내보낸 참여자를 걸러 기존 세션과 개인 코드를 함께 무효로 만든다.
-export async function loadRoomState(db: D1Database, session: Session, roomId: string): Promise<RoomState | null> {
-  const me = await db
-    .prepare(
-      `select p.id, p.name, p.role
-         from participant_sessions ps join participants p on p.id = ps.participant_id
-        where ps.session_id = ? and ps.room_id = ?`,
-    )
-    .bind(session.id, roomId)
-    .first<ParticipantRow>();
-  if (!me) return null;
-
-  const [room, participants] = await db.batch<Record<string, unknown>>([
-    db.prepare("select id, code, created_at from rooms where id = ?").bind(roomId),
-    db.prepare("select id, name, role from participants where room_id = ? order by joined_at, id").bind(roomId),
-  ]);
-  const roomRow = room?.results[0] as { id: string; code: string; created_at: string } | undefined;
-  if (!roomRow) return null;
+// 권한, 초대 코드(코드로 들어올 때), 참여자 목록을 같은 스냅샷에서 읽는다.
+export async function loadRoomState(db: D1Database, session: Session, roomId: string, code?: string): Promise<RoomState | null> {
+  const { results } = await db.prepare(
+    `select r.code, r.created_at, ps.participant_id as me_id, p.id, p.name, p.role
+       from participant_sessions ps
+       join rooms r on r.id = ps.room_id
+       join participants p on p.room_id = r.id and p.removed_at is null
+      where ps.session_id = ? and ps.room_id = ? and (? is null or r.code = ?)
+      order by p.joined_at, p.id`,
+  ).bind(session.id, roomId, code ?? null, code ?? null)
+    .all<ParticipantRow & { code: string; created_at: string; me_id: string }>();
+  const room = results[0];
+  const me = results.find(({ id }) => id === room?.me_id);
+  if (!room || !me) return null;
   return {
-    room: { id: roomRow.id, code: roomRow.code, createdAt: roomRow.created_at },
+    room: { id: roomId, code: room.code, createdAt: room.created_at },
     me: toParticipant(me),
-    participants: (participants?.results as ParticipantRow[]).map(toParticipant),
+    participants: results.map(toParticipant),
   };
 }
 
@@ -163,18 +165,23 @@ export async function loadRoomState(db: D1Database, session: Session, roomId: st
 async function insertParticipant(
   db: D1Database,
   p: { roomId: string; participantId: string; session: Session; name: string; role: ParticipantRole; now: string },
-): Promise<D1PreparedStatement[]> {
+  inviteCode?: string,
+): Promise<[D1PreparedStatement, D1PreparedStatement]> {
   const personalCode = issuePersonalCode();
   const box = await sealPersonalCode({ session: p.session, roomId: p.roomId, participantId: p.participantId }, personalCode);
   return [
     db
-      .prepare("insert into participants (id, room_id, name, role, joined_at, personal_code_hash) values (?, ?, ?, ?, ?, ?)")
-      .bind(p.participantId, p.roomId, p.name, p.role, p.now, await personalCodeHash(personalCode)),
+      .prepare(
+        `insert into participants (id, room_id, name, role, joined_at, personal_code_hash)
+         select ?, id, ?, ?, ?, ? from rooms where id = ? and (? is null or code = ?)`,
+      )
+      .bind(p.participantId, p.name, p.role, p.now, await personalCodeHash(personalCode), p.roomId, inviteCode ?? null, inviteCode ?? null),
     db
       .prepare(
-        "insert into participant_sessions (session_id, room_id, participant_id, created_at, personal_code_box) values (?, ?, ?, ?, ?)",
+        `insert into participant_sessions (session_id, room_id, participant_id, created_at, personal_code_box)
+         select ?, room_id, id, ?, ? from participants where id = ?`,
       )
-      .bind(p.session.id, p.roomId, p.participantId, p.now, box),
+      .bind(p.session.id, p.now, box, p.participantId),
   ];
 }
 
@@ -186,6 +193,10 @@ export function issueRoomCode(): string {
     const value = buf[0]!;
     if (value < CODE_SAMPLE_LIMIT) return String(value % CODE_SPACE).padStart(8, "0");
   }
+}
+
+export function isRoomCodeCollision(error: unknown): boolean {
+  return String(error).includes("rooms.code");
 }
 
 async function rateLimited(db: D1Database, rule: RateLimitRule, request: Request): Promise<Response | null> {

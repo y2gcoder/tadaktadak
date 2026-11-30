@@ -31,7 +31,11 @@ export function openClockD1(clock, path = ":memory:") {
         const { changes } = statement.run(...args);
         return { results: [], success: true, meta: { changes } };
       },
-      exec: () => statement.all(...args).map(plain),
+      exec() {
+        if (statement.columns().length) return { results: statement.all(...args).map(plain), success: true, meta: {} };
+        const { changes } = statement.run(...args);
+        return { results: [], success: true, meta: { changes } };
+      },
     });
     return { ...bound([]), bind: (...args) => bound(args) };
   };
@@ -41,7 +45,7 @@ export function openClockD1(clock, path = ":memory:") {
     async batch(statements) {
       db.exec("begin");
       try {
-        const results = statements.map((statement) => ({ results: statement.exec(), success: true, meta: {} }));
+        const results = statements.map((statement) => statement.exec());
         db.exec("commit");
         return results;
       } catch (error) {

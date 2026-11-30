@@ -20,7 +20,8 @@ export async function reenterRoom(request: Request, env: Env): Promise<Response>
 
   const limit = await consume(env.DB, REENTER_RULE, clientIp(request));
   if (!limit.allowed) return tooManyAttempts(limit.retryAfterSeconds);
-  const participant = await findByPersonalCode(env.DB, personalCode);
+  const hash = await personalCodeHash(personalCode);
+  const participant = await findByPersonalCode(env.DB, hash);
   if (!participant) return apiError(404, "personal_code_not_found");
   await limit.refund();
   const roomId = participant.room_id;
@@ -29,19 +30,25 @@ export async function reenterRoom(request: Request, env: Env): Promise<Response>
   const existing = await readSession(env.DB, request);
   const { session, insert: insertSession, cookie } = await prepareSession(env.DB, request, existing, now);
   const box = await sealPersonalCode({ session, roomId, participantId: participant.id }, personalCode);
+  const activeParticipant = "from participants where id = ? and personal_code_hash = ? and removed_at is null";
   // 빈 자리면 잇고, 같은 참여자면 다시 보기용 상자만 새로 쓰고, 다른 참여자면 건드리지 않는다(where 절). 한 문장이라 동시 요청에도 안전하다.
-  await env.DB.batch([
-    ...(insertSession ? [insertSession] : []),
+  const results = await env.DB.batch([
+    ...(insertSession ? [insertSession({ sql: `select 1 ${activeParticipant}`, bindings: [participant.id, hash] })] : []),
     env.DB.prepare(
-      `insert into participant_sessions (session_id, room_id, participant_id, created_at, personal_code_box) values (?, ?, ?, ?, ?)
+      `insert into participant_sessions (session_id, room_id, participant_id, created_at, personal_code_box)
+       select ?, room_id, id, ?, ? ${activeParticipant}
        on conflict (session_id, room_id) do update set personal_code_box = excluded.personal_code_box
         where participant_sessions.participant_id = excluded.participant_id`,
-    ).bind(session.id, roomId, participant.id, now, box),
+    ).bind(session.id, now, box, participant.id, hash),
   ]);
 
+  if (!results.at(-1)?.meta.changes) {
+    return (await findByPersonalCode(env.DB, hash))
+      ? apiError(409, "personal_code_conflict")
+      : apiError(404, "personal_code_not_found");
+  }
   const state = await loadRoomState(env.DB, session, roomId);
-  if (!state) throw new Error("재입장 직후 방 상태를 읽지 못했습니다");
-  if (state.me.id !== participant.id) return apiError(409, "personal_code_conflict");
+  if (state?.me.id !== participant.id) return apiError(404, "personal_code_not_found");
   return json({ ...state, rejoined: true } satisfies JoinResponse, { headers: cookie ? { "Set-Cookie": cookie } : undefined });
 }
 
@@ -60,6 +67,7 @@ export async function getPersonalCode(request: Request, env: Env, roomId: string
     if (link.personal_code_box && link.personal_code_hash) {
       const code = await openPersonalCode(owner, link.personal_code_box);
       if (code && (await personalCodeHash(code)) === link.personal_code_hash) {
+        if (!(await readLink(env.DB, session, roomId, link.participant_id))) return apiError(404, "room_not_found");
         return json({ personalCode: formatPersonalCode(code) } satisfies PersonalCodeResponse);
       }
     }
@@ -70,7 +78,8 @@ export async function getPersonalCode(request: Request, env: Env, roomId: string
     const hash = await personalCodeHash(code);
     try {
       await env.DB.batch([
-        env.DB.prepare("update participants set personal_code_hash = ? where id = ? and room_id = ? and personal_code_hash is null").bind(
+        env.DB.prepare(`update participants set personal_code_hash = ?
+          where id = ? and room_id = ? and personal_code_hash is null and removed_at is null`).bind(
           hash,
           link.participant_id,
           roomId,
@@ -88,22 +97,20 @@ export async function getPersonalCode(request: Request, env: Env, roomId: string
   return apiError(409, "personal_code_unavailable");
 }
 
-// 개인 코드의 주인. 내보내기(#11)를 붙일 때 이 조회에서 내보낸 참여자를 거르면 그 개인 코드로는 재입장하지 못한다.
-function findByPersonalCode(db: D1Database, personalCode: string): Promise<{ id: string; room_id: string } | null> {
-  return personalCodeHash(personalCode).then((hash) =>
-    db.prepare("select id, room_id from participants where personal_code_hash = ?").bind(hash).first<{ id: string; room_id: string }>(),
-  );
+function findByPersonalCode(db: D1Database, hash: string): Promise<{ id: string; room_id: string } | null> {
+  return db.prepare("select id, room_id from participants where personal_code_hash = ? and removed_at is null")
+    .bind(hash).first<{ id: string; room_id: string }>();
 }
 
 type LinkRow = { participant_id: string; personal_code_box: string | null; personal_code_hash: string | null };
 
-function readLink(db: D1Database, session: Session, roomId: string): Promise<LinkRow | null> {
+function readLink(db: D1Database, session: Session, roomId: string, participantId?: string): Promise<LinkRow | null> {
   return db
     .prepare(
       `select ps.participant_id, ps.personal_code_box, p.personal_code_hash
          from participant_sessions ps join participants p on p.id = ps.participant_id
-        where ps.session_id = ? and ps.room_id = ?`,
+        where ps.session_id = ? and ps.room_id = ? and p.removed_at is null and (? is null or p.id = ?)`,
     )
-    .bind(session.id, roomId)
+    .bind(session.id, roomId, participantId ?? null, participantId ?? null)
     .first<LinkRow>();
 }

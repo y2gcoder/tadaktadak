@@ -5,6 +5,7 @@ import { listReceivedCards, readReceivedCard, sendCard } from "./cards";
 import { routeDecorations } from "./decorations";
 import { apiError } from "./http";
 import { getPersonalCode, reenterRoom } from "./reentry";
+import { routeRoomManagement } from "./room-management";
 import { createRoom, getRoom, joinRoom, listMyRooms } from "./rooms";
 
 const CARDS_PATH = /^\/api\/rooms\/([^/]+)\/cards$/;
@@ -41,6 +42,8 @@ export default {
       if (roomId !== undefined && isRoomId(roomId) && method === "GET") return await getRoom(request, env, roomId);
       const codeRoomId = PERSONAL_CODE_PATH.exec(pathname)?.[1];
       if (codeRoomId !== undefined && isRoomId(codeRoomId) && method === "GET") return await getPersonalCode(request, env, codeRoomId);
+      const management = await routeRoomManagement(request, env, pathname);
+      if (management) return management;
       const decorations = await routeDecorations(request, env, pathname);
       if (decorations) return decorations;
     } catch (error) {

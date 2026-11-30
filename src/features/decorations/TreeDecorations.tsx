@@ -45,14 +45,18 @@ export function useTreeDecorations({
   const { sync, snapshot } = useDecorationSync(roomId);
   const [editing, setEditing] = useState(false);
   const participantIds = participants.map((p) => p.id);
+  const visibleSnapshot = {
+    ...snapshot,
+    decorations: snapshot.decorations.filter((decoration) => participantIds.includes(decoration.participantId)),
+  };
 
   return {
-    layer: <SceneLayer snapshot={snapshot} participantIds={participantIds} />,
+    layer: <SceneLayer snapshot={visibleSnapshot} participantIds={participantIds} />,
     editor: (
       <TreeEditor
         open={editing}
         onClose={() => setEditing(false)}
-        snapshot={snapshot}
+        snapshot={visibleSnapshot}
         meId={meId}
         participantIds={participantIds}
         onAdd={(kind, x, y) => void sync.add(kind, x, y, meId)}
