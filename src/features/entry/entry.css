@@ -1,0 +1,142 @@
+/* 입장 화면 전용 스타일. 모든 규칙을 .entry 아래에 두어 방 화면·공용 스타일과 겹치지 않게 한다. */
+
+/* 제목 장면: 시안 B(픽셀 게임)의 팔레트와 계단식 그림자. 글꼴은 거실이 정의한 Galmuri11을 쓴다. */
+.entry .title-scene {
+  --scene-ink: #1a1220;
+  --scene-paper: #fff1e8;
+  --scene-gold: #ffec27;
+  --scene-red: #ff004d;
+  --scene-green: #008751;
+
+  position: relative;
+  display: grid;
+  align-items: center;
+  min-block-size: 7.25rem;
+  margin-block-end: 0.25rem;
+  overflow: hidden;
+  background: #1d2b53;
+  box-shadow:
+    0 -3px 0 var(--scene-paper),
+    0 3px 0 var(--scene-paper),
+    -3px 0 0 var(--scene-paper),
+    3px 0 0 var(--scene-paper);
+  font-family: Galmuri11, ui-monospace, monospace;
+}
+
+.entry .title-scene-art {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  image-rendering: pixelated;
+}
+
+.entry .title-scene-text {
+  position: relative;
+  justify-self: end;
+  box-sizing: border-box;
+  inline-size: 56%;
+  padding: 0.75rem 0.75rem 1.25rem 0;
+  text-align: center;
+}
+
+.entry .title-scene h1 {
+  font-family: inherit;
+  font-weight: 400;
+  font-size: 1.875rem;
+  line-height: 1.1;
+  color: var(--scene-paper);
+  text-shadow: 2px 2px 0 var(--scene-red);
+}
+
+.entry .title-scene .title-scene-count {
+  margin-block-start: 0.5rem;
+  color: var(--scene-gold);
+  font-size: 0.875rem;
+}
+
+.entry .snow-fall {
+  animation: scene-snow 5.6s steps(14) infinite;
+}
+
+.entry .twinkle-a {
+  animation: scene-twinkle 1.6s steps(1) infinite;
+}
+
+.entry .twinkle-b {
+  animation: scene-twinkle 1.6s steps(1) infinite 0.8s;
+}
+
+@keyframes scene-snow {
+  to {
+    transform: translateY(14px);
+  }
+}
+
+@keyframes scene-twinkle {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .entry .snow-fall,
+  .entry .twinkle-a,
+  .entry .twinkle-b {
+    animation: none;
+  }
+}
+
+/* 길 찾기 줄: 제목 아래에서 긴 화면의 구역으로 바로 간다. 3개면 한 줄, 4개(이어서 들어가기 포함)면 2×2로 맞춘다. */
+.entry .entry-jumps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry .entry-jumps[data-count="4"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.entry .entry-jumps a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2.75rem;
+  padding: 0 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 0.9375rem;
+  text-align: center;
+  text-decoration: none;
+}
+
+.entry .entry-jumps a:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 좁은 화면에서 한글이 낱말 중간에서 꺾이지 않게 한다. */
+.entry .hint {
+  word-break: keep-all;
+}
+
+.entry [id^="entry-"] {
+  scroll-margin-block-start: 0.75rem;
+}
+
+/* '이어서 들어가기' 아래 안내: 다른 기기용 경로로 가는 링크를 손가락으로 누르기 쉽게 한 줄을 다 쓴다. */
+.entry .entry-note {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.entry .entry-note a {
+  display: flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+}

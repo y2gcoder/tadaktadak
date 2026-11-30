@@ -6,16 +6,39 @@ import { describeFailure, type FailureMessage } from "../../lib/messages";
 import { navigate, roomPath } from "../../lib/router";
 import { FRESH_ENTRY } from "../reentry/fresh-entry";
 import { ReentryForm } from "../reentry/ReentryForm";
+import "./entry.css";
+import { christmasCountdown, TitleScene } from "./TitleScene";
 
 // 입장 화면: 이 브라우저가 이미 참여한 방으로 이어 들어가기, 입장 코드로 새로 들어가기, 다른 브라우저에서 개인 코드로 다시 들어가기, 새 방 만들기.
 export function EntryScreen() {
+  const rooms = useMyRooms();
+  // 방 화면에서 "처음 화면으로"로 돌아오면 이전 스크롤 위치가 남아 제목 장면과 '이어서 들어가기'가 화면 밖에 있다.
+  // 중괄호로 감싸 scrollTo의 반환값(최신 브라우저는 Promise)이 정리 함수로 오해되지 않게 한다.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
   return (
     <main className="shell entry">
-      <header className="entry-title">
-        <h1>타닥타닥</h1>
-        <p>{christmasCountdown()}</p>
-      </header>
-      <MyRooms />
+      <TitleScene countdown={christmasCountdown()} />
+      <nav aria-label="입장 방법 바로가기">
+        <ul className="entry-jumps" data-count={rooms.length > 0 ? 4 : 3}>
+          {rooms.length > 0 ? (
+            <li>
+              <JumpLink target="entry-my-rooms">이어서 들어가기</JumpLink>
+            </li>
+          ) : null}
+          <li>
+            <JumpLink target="entry-join">받은 코드로</JumpLink>
+          </li>
+          <li>
+            <JumpLink target="entry-reenter">개인 코드로</JumpLink>
+          </li>
+          <li>
+            <JumpLink target="entry-create">방 만들기</JumpLink>
+          </li>
+        </ul>
+      </nav>
+      <MyRooms rooms={rooms} />
       <JoinForm />
       <ReentryForm />
       <CreateForm />
@@ -23,24 +46,47 @@ export function EntryScreen() {
   );
 }
 
-function MyRooms() {
+// 같은 브라우저의 세션으로 이미 참여한 방 목록. 못 읽어도 코드로 들어갈 수 있으므로 화면을 막지 않는다.
+function useMyRooms() {
   const [rooms, setRooms] = useState<MyRoomsResponse["rooms"]>([]);
-
   useEffect(() => {
     const controller = new AbortController();
     api
       .myRooms(controller.signal)
       .then((res) => setRooms(res.rooms))
-      .catch(() => {
-        // 목록을 못 읽어도 코드로 들어갈 수 있으므로 화면을 막지 않는다.
-      });
+      .catch(() => {});
     return () => controller.abort();
   }, []);
+  return rooms;
+}
 
+// 같은 화면 안의 구역으로 옮긴다. 주소를 바꾸지 않고, 낭독기와 키보드 초점이 구역 제목으로 따라가게 한다.
+function JumpLink({ target, children }: { target: string; children: string }) {
+  return (
+    <a
+      href={`#${target}`}
+      onClick={(event) => {
+        event.preventDefault();
+        const section = document.getElementById(target);
+        const heading = section?.querySelector("h2");
+        if (!section || !(heading instanceof HTMLElement)) return;
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        section.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+function MyRooms({ rooms }: { rooms: MyRoomsResponse["rooms"] }) {
   if (rooms.length === 0) return null;
   return (
-    <section className="card" aria-labelledby="my-rooms-title">
+    <section id="entry-my-rooms" className="card" aria-labelledby="my-rooms-title">
       <h2 id="my-rooms-title">이어서 들어가기</h2>
+      <p className="hint">이 브라우저에서 전에 들어간 방이에요. 코드를 다시 넣지 않고 눌러서 바로 열 수 있어요.</p>
       <ul className="room-links">
         {rooms.map((room) => (
           <li key={room.id}>
@@ -57,6 +103,10 @@ function MyRooms() {
           </li>
         ))}
       </ul>
+      <div className="entry-note">
+        <p className="hint">다른 휴대폰이나 브라우저에서는 이 목록이 보이지 않아요. 그때는 개인 코드가 필요해요.</p>
+        <JumpLink target="entry-reenter">개인 코드로 다시 들어가기</JumpLink>
+      </div>
     </section>
   );
 }
@@ -88,7 +138,7 @@ function JoinForm() {
   }
 
   return (
-    <section className="card" aria-labelledby={`${id}-title`}>
+    <section id="entry-join" className="card" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>입장 코드로 들어가기</h2>
       <p className="hint">처음 들어가는 방이면 받은 입장 코드와 이름을 넣어 주세요.</p>
       <form onSubmit={submit}>
@@ -162,7 +212,7 @@ function CreateForm() {
   }
 
   return (
-    <section className="card" aria-labelledby={`${id}-title`}>
+    <section id="entry-create" className="card" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>새 방 만들기</h2>
       <p className="hint">방을 만들면 숫자 8자리 입장 코드가 나와요. 함께할 사람에게 보내 주세요.</p>
       <form onSubmit={submit}>
@@ -188,15 +238,6 @@ function CreateForm() {
       </form>
     </section>
   );
-}
-
-function christmasCountdown(now = Date.now()): string {
-  const kst = new Date(now + 9 * 60 * 60 * 1000);
-  const today = Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate());
-  const days = Math.round((Date.UTC(2026, 11, 25) - today) / (24 * 60 * 60 * 1000));
-  if (days > 0) return `크리스마스까지 ${days}일`;
-  if (days === 0) return "메리 크리스마스";
-  return "겨울 거실";
 }
 
 function formatJoinedAt(iso: string): string {

@@ -34,10 +34,10 @@ export function ReentryForm() {
   }
 
   return (
-    <section className="card" aria-labelledby={`${id}-title`}>
+    <section id="entry-reenter" className="card" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>개인 코드로 다시 들어가기</h2>
       <p className="hint">
-        다른 휴대폰이나 브라우저에서 전에 들어간 방의 내 양말을 찾아요. 처음 들어갈 때 받은 영문·숫자 개인 코드만 있으면 돼요.
+        다른 휴대폰이나 브라우저에서 전에 들어간 방의 내 양말을 찾아요. 처음 들어갈 때 받은 영문·숫자 개인 코드만 있으면 돼요. 코드는 원래 쓰던 브라우저의 방 화면 ‘내 개인 코드’에서 다시 볼 수 있어요.
       </p>
       <form onSubmit={submit}>
         <Field
