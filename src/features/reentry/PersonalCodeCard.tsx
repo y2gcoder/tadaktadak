@@ -1,18 +1,16 @@
 import { useEffect, useId, useState } from "react";
 import { api, ApiFailure } from "../../lib/api";
 import { CopyCodeButton } from "../room/CopyCodeButton";
-import { isFreshEntry } from "./fresh-entry";
 
 type Load = { state: "loading" } | { state: "ready"; code: string } | { state: "unavailable" } | { state: "error" };
 
-// 방 화면의 "내 개인 코드". 서버가 이 브라우저 세션이 방 참여자인지 확인한 뒤에만 코드를 준다.
+// 방 메뉴 "내 개인 코드" 대화창의 본문(제목은 RoomPanel이 단다). 서버가 이 브라우저 세션이 방 참여자인지 확인한 뒤에만 코드를 준다.
 // 화면 캡처나 옆 사람 눈에 띄지 않도록 처음에는 가려 두고, 보기를 눌렀을 때만 글자를 보여 준다. 복사는 가린 채로도 된다.
-export function PersonalCodeCard({ roomId }: { roomId: string }) {
+export function PersonalCodeCard({ roomId, fresh }: { roomId: string; fresh: boolean }) {
   const id = useId();
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [shown, setShown] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [fresh] = useState(() => isFreshEntry());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -28,8 +26,7 @@ export function PersonalCodeCard({ roomId }: { roomId: string }) {
   }, [roomId, attempt]);
 
   return (
-    <section className="card personal-code" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>내 개인 코드</h2>
+    <div className="personal-code">
       {fresh ? (
         <p className="notice">
           개인 코드를 받았어요. 다른 휴대폰이나 브라우저에서 내 양말을 찾을 때 필요하니 복사해서 나만 보는 곳에 적어 두세요.
@@ -69,6 +66,6 @@ export function PersonalCodeCard({ roomId }: { roomId: string }) {
           <CopyCodeButton code={load.code} label="개인 코드 복사" copiedText="개인 코드를 복사했어요." />
         </div>
       ) : null}
-    </section>
+    </div>
   );
 }

@@ -186,7 +186,12 @@ async function main() {
   await owner.tapButton("방 만들기", "main");
   const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
   await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
-  const code = await owner.eval(`document.querySelector(".room-code")?.textContent.replace(/\\D/g, "") ?? ""`);
+  // 입장 코드는 거실 방 메뉴의 "초대하기" 대화창에서 읽는다(#33).
+  await owner.tapButton("초대하기", ".room-menu");
+  await owner.waitFor(`document.querySelector(".room-panel--invite")?.open`);
+  const code = await owner.eval(`document.querySelector(".room-panel--invite .room-code")?.textContent.replace(/\\D/g, "") ?? ""`);
+  await owner.tapButton("닫기", ".room-panel--invite");
+  await owner.waitFor(`!document.querySelector(".room-panel")`);
   check("방장: 방 만들기 → 방 화면, 내 양말, 숫자 8자리 입장 코드", code.length === 8);
   await owner.eval(`scrollTo(0, 0)`);
   await owner.shot("02-owner-living-room.png");

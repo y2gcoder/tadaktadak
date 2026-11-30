@@ -11,9 +11,11 @@ import { GiftComposer } from "../gifts/GiftComposer";
 import { GiftShelf } from "../gifts/GiftShelf";
 import { useGifts } from "../gifts/useGifts";
 import { LivingRoom } from "../living-room/LivingRoom";
+import { isFreshEntry } from "../reentry/fresh-entry";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { CopyCodeButton } from "./CopyCodeButton";
 import { RoomManagementDialog, type ManagementAction } from "./RoomManagementDialog";
+import { RoomDoorLink, RoomMenu, RoomPanel, type RoomPanelKind } from "./RoomMenu";
 
 type Load = { state: "loading" } | { state: "ready"; room: RoomState } | { state: "denied" } | { state: "error" };
 const ROOM_POLL_MS = 3000;
@@ -105,6 +107,8 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
   const tree = useTreeDecorations({ roomId: room.id, meId: me.id, participants });
   const gifts = useGifts(room.id);
   const [giftView, setGiftView] = useState<"compose" | "shelf" | null>(null);
+  const [panel, setPanel] = useState<RoomPanelKind | null>(null);
+  const [freshEntry] = useState(() => isFreshEntry());
 
   function managementComplete(next: RoomState) {
     if (action?.type === "rotate") setCodeNotice("입장 코드를 바꿨어요.");
@@ -120,6 +124,8 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
     <main data-room-id={room.id}>
       <LivingRoom
         name="겨울 거실"
+        titleAside={<RoomDoorLink />}
+        menu={<RoomMenu participantCount={participants.length} freshEntry={freshEntry} onOpen={setPanel} />}
         participants={participants}
         currentParticipantId={me.id}
         onWriteCard={setRecipientId}
@@ -146,20 +152,11 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
       {recipient && <CardComposer roomId={room.id} recipient={recipient} onClose={() => setRecipientId(null)} />}
       {tree.editor}
       {readingCards && <CardInbox roomId={room.id} participants={participants} onClose={() => setReadingCards(false)} />}
-      {me.role === "owner" && action && (
-        <RoomManagementDialog state={state} action={action} onClose={() => setAction(null)} onComplete={managementComplete} />
-      )}
 
-      <div className="shell">
-        <header className="room-header">
-          <p>
-            <strong>{me.name}</strong> 이름으로 들어왔어요.
-          </p>
-        </header>
-
-        <section className="card" aria-labelledby="room-code-title">
-          <h2 id="room-code-title">방 입장 코드</h2>
-          <p className="hint">함께할 사람에게 보내는 숫자 8자리 코드예요. 이 코드를 아는 사람만 새로 들어올 수 있어요.</p>
+      {panel === "invite" && (
+        <RoomPanel kind="invite" title="초대하기" onClose={() => setPanel(null)}>
+          <p className="hint">함께할 사람에게 아래 방 입장 코드를 보내 주세요. 이 숫자 8자리 코드를 아는 사람만 새로 들어올 수 있어요.</p>
+          <p className="room-panel__label">방 입장 코드</p>
           <div className="code-row">
             <p className="room-code">{formatCode(room.code)}</p>
             <CopyCodeButton key={room.code} code={room.code} />
@@ -170,13 +167,22 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
               }}>코드 바꾸기</button>
             )}
           </div>
+          {me.role === "owner"
+            ? <p className="hint">코드를 바꾸면 이전 코드로는 새로 들어올 수 없어요. 이미 들어온 사람은 그대로예요.</p>
+            : <p className="hint">입장 코드는 방장만 바꿀 수 있어요.</p>}
           <p className="hint management-status" role="status">{codeNotice}</p>
-        </section>
-
-        <PersonalCodeCard roomId={room.id} />
-
-        <section className="card" aria-labelledby="participants-title">
-          <h2 id="participants-title" ref={participantsTitle} tabIndex={-1}>함께 있는 사람 {participants.length}명</h2>
+        </RoomPanel>
+      )}
+      {panel === "personal" && (
+        <RoomPanel kind="personal" title="내 개인 코드" onClose={() => setPanel(null)}>
+          <PersonalCodeCard roomId={room.id} fresh={freshEntry} />
+        </RoomPanel>
+      )}
+      {panel === "people" && (
+        <RoomPanel kind="people" title={`함께 있는 사람 ${participants.length}명`} titleRef={participantsTitle} onClose={() => setPanel(null)}>
+          <p className="hint">
+            <strong>{me.name}</strong> 이름으로 들어왔어요.{me.role === "owner" ? " 방장은 다른 참여자를 내보낼 수 있어요." : ""}
+          </p>
           <ul className="participants">
             {participants.map((p) => (
               <li key={p.id}>
@@ -201,10 +207,12 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
             ))}
           </ul>
           <p className="hint management-status" role="status">{participantNotice}</p>
-        </section>
-
-        <HomeLink />
-      </div>
+        </RoomPanel>
+      )}
+      {/* 확인 창은 방 메뉴 대화창 위에 열린다. */}
+      {me.role === "owner" && action && (
+        <RoomManagementDialog state={state} action={action} onClose={() => setAction(null)} onComplete={managementComplete} />
+      )}
     </main>
   );
 }

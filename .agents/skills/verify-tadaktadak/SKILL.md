@@ -22,6 +22,7 @@ H=.agents/skills/verify-tadaktadak/scripts/clock.sh
 | 화면에서 자정 전후(카드·선물) | `$H start` → 브라우저 → `$H clock` → `$H stop` | 시각 고정 서버 `scripts/clock-server.mjs`(127.0.0.1:5299, 임시 SQLite) |
 | 카드 두 브라우저 여정(입장 화면부터, 자동) | `node .agents/skills/verify-tadaktadak/scripts/card-browsers.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 선물 두 브라우저 여정(자동) | `node scripts/gift-browsers.mjs <base> <clock-file> <캡처-디렉터리>` | 위 시각 고정 서버 |
+| 거실 방 메뉴(초대·개인 코드·참여자·방문, 방장·일반, 두 화면 크기, 자동) | `node .agents/skills/verify-tadaktadak/scripts/room-menu-browsers.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 장식 두 브라우저 갱신 시각(자동) | `node scripts/decoration-browsers.mjs <base> <캡처-디렉터리>` | 위 시각 고정 서버(시각 파일은 비워 둔다) |
 
 `mise run dev`(5173)는 개발 DB `.wrangler/state`를 쓰므로 검증에 쓰지 않는다. 사용자가 띄워 둔 서버도 몰기 전에 묻는다.
@@ -80,7 +81,7 @@ $H clock "$run" 2026-12-24T14:59:59.999Z   # 임의 시각(밀리초까지 있�
 - 휴대폰 화면: 기본 390×844(터치), 작은 화면 320×568. chrome-devtools MCP는 `emulate`의 `viewport: "390x844x2,mobile,touch"`.
 - 요소는 접근성 이름으로 고른다. 스냅샷(`take_snapshot`)의 역할·이름이 기준이다. 좌표·탭 순서에 기대지 않는다. 주요 손잡이:
   - 입장 화면: 제목 `타닥타닥`, 구역 `새 방 만들기`·`입장 코드로 들어가기`·`개인 코드로 다시 들어가기`·`이어서 들어가기`, 입력 `방에서 쓸 이름`·`방 입장 코드 (숫자 8자리)`·`내 개인 코드 (영문·숫자 12자리)`, 버튼 `방 만들기`·`들어가기`·`내 양말 찾기`.
-  - 방 화면: 거실 물건 버튼 `창문`·`트리`·`벽난로`·`선물`(선물이 있으면 `선물 N개`), 양말 `<이름>의 양말`(내 것은 `<이름>의 양말 (나)`), 대화창 버튼 `카드 쓰기`·`받은 카드 보기`·`장식 달기`·`선물 남기기`·`선물 열어 보기`·`닫기`. 아래쪽 카드 `방 입장 코드`(버튼 `코드 복사`, 방장만 `코드 바꾸기`), `함께 있는 사람 N명`(방장만 `<이름> 님 내보내기`), `내 개인 코드`(`보기`/`가리기`, `개인 코드 복사`), 링크 `처음 화면으로`.
+  - 방 화면: 거실 물건 버튼 `창문`·`트리`·`벽난로`·`선물`(선물이 있으면 `선물 N개`), 양말 `<이름>의 양말`(내 것은 `<이름>의 양말 (나)`), 대화창 버튼 `카드 쓰기`·`받은 카드 보기`·`장식 달기`·`선물 남기기`·`선물 열어 보기`·`닫기`. 거실 제목 줄의 링크 `처음 화면으로`(방문), 제목 아래 `방 메뉴`의 버튼 `초대하기`·`내 개인 코드`·`참여자 N명`. 각 버튼은 같은 이름의 대화창(`참여자 N명`은 `함께 있는 사람 N명`)을 열고 맨 위에 `닫기`가 있다. `초대하기` 대화창: `방 입장 코드`, 버튼 `코드 복사`, 방장만 `코드 바꾸기`. `내 개인 코드` 대화창: `보기`/`가리기`, `개인 코드 복사`. `함께 있는 사람 N명` 대화창: 방장만 `<이름> 님 내보내기`.
 - 자동 스크립트(`scripts/card-browsers.mjs`, 저장소의 `gift-browsers.mjs`·`decoration-browsers.mjs`)는 헤드리스 Chrome을 임시 프로필로 직접 띄우고 끝나면 지운다. macOS: `export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`. 동시에 돌리면 `CDP_PORT`를 서로 다르게 준다(기본 9339·9338·9337). `card-browsers.mjs`는 입장 화면의 폼부터 화면으로 조작한다. `gift-browsers.mjs`·`decoration-browsers.mjs`는 방 만들기·입장을 페이지 안 `fetch`로 하므로 입장 화면 증명은 따로 한다.
 
 ### 서버 쪽 결과
@@ -106,7 +107,7 @@ $H db "$run"     # rooms·participants·decorations·cards·gifts·retired_room_
 - 보이는 화면과 부수 효과를 같이 확인한다: 저장은 `db` 행 수, 거절은 화면의 오류 문구와 행 수 그대로, 다른 참여자에게 보이는지는 그 참여자의 브라우저.
 - 숨김 판정(공개 전 카드 수·본문·보낸 사람)은 화면과 응답 둘 다 본다. 응답은 브라우저 네트워크 패널(chrome-devtools MCP `list_network_requests`/`get_network_request`)의 `/api/rooms/<id>/cards`·`/gifts` 본문.
 - 실패하면 그 순간의 스냅샷·캡처·`server.log`를 남기고 `FAIL`로 적는다. 여정을 줄이거나 판정을 바꿔 통과시키지 않는다.
-- 공개 GitHub(PR·이슈·커밋)에는 판정과 요약만 쓴다. 로컬 절대 경로, 사용자명, 쿠키, 방 입장 코드, 개인 코드를 쓰지 않는다. 방 화면 아래쪽 `방 입장 코드` 카드나 `보기`를 누른 `내 개인 코드`가 찍힌 캡처는 올리지 않는다(거실 부분만 자르거나 올리지 않는다).
+- 공개 GitHub(PR·이슈·커밋)에는 판정과 요약만 쓴다. 로컬 절대 경로, 사용자명, 쿠키, 방 입장 코드, 개인 코드를 쓰지 않는다. `초대하기` 대화창이나 `보기`를 누른 `내 개인 코드` 대화창이 찍힌 캡처는 코드 글자를 가리지 않았으면 올리지 않는다(`room-menu-browsers.mjs`는 찍기 전에 가린다).
 
 ## Cleanup
 
@@ -126,6 +127,7 @@ $H stop "$run"
 ## Helpers
 
 - `scripts/clock.sh` — `start [port]`, `doctor <run>`, `clock <run> pre|open|after|real|<ISO>`, `db <run>`, `stop <run>`. 인자 없이 실행하면 사용법을 출력한다. `mise`, `lsof`, `curl`, `ps`가 필요하다(macOS·일반 Linux에 있다). doctor·db·stop은 `server.pid`의 명령줄이 `scripts/clock-server.mjs <port> <run>/clock`인지 확인하고, 아니면 아무것도 끄지 않고 실패한다. 시각 파일은 임시 파일에 쓰고 rename으로 바꾼다.
+- `scripts/room-menu-browsers.mjs` — 거실 방 메뉴 여정. 사용법은 [features/room-menu.md](features/room-menu.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/card-browsers.mjs` — 카드 자정 두 브라우저 여정. 사용법은 [features/cards-midnight.md](features/cards-midnight.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - 저장소 스크립트는 그대로 쓴다: `scripts/clock-server.mjs`, `scripts/smoke.sh`, `scripts/*-flow.mjs`, `scripts/gift-browsers.mjs`, `scripts/decoration-browsers.mjs`. 판정 기준은 `AGENTS.md`의 "화면 검증" 절과 각 스크립트 머리 주석이 원본이다.
 
