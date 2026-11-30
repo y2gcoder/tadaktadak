@@ -2,8 +2,17 @@ import { useEffect, useRef, useState } from "react";
 
 type Result = "copied" | "failed" | null;
 
-// 입장 코드 복사 버튼. 결과는 버튼 밖의 role="status"에 써서 보이는 문구와 낭독 문구를 같게 한다.
-export function CopyCodeButton({ code }: { code: string }) {
+// 코드 복사 버튼. 결과는 버튼 밖의 role="status"에 써서 보이는 문구와 낭독 문구를 같게 한다.
+// 방 입장 코드가 기본이고, 개인 코드(src/features/reentry/)는 label과 copiedText를 바꿔 쓴다.
+export function CopyCodeButton({
+  code,
+  label = "코드 복사",
+  copiedText = "입장 코드를 복사했어요.",
+}: {
+  code: string;
+  label?: string;
+  copiedText?: string;
+}) {
   const [result, setResult] = useState<Result>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -19,10 +28,10 @@ export function CopyCodeButton({ code }: { code: string }) {
   return (
     <span className="copy">
       <button type="button" className="copy-button" onClick={copy} data-result={result ?? undefined}>
-        {result === "copied" ? "복사했어요" : "코드 복사"}
+        {result === "copied" ? "복사했어요" : label}
       </button>
       <span className="copy-status" role="status">
-        {result === "copied" ? "입장 코드를 복사했어요." : result === "failed" ? "복사하지 못했어요. 코드를 길게 눌러 직접 복사해 주세요." : ""}
+        {result === "copied" ? copiedText : result === "failed" ? "복사하지 못했어요. 코드를 길게 눌러 직접 복사해 주세요." : ""}
       </span>
     </span>
   );

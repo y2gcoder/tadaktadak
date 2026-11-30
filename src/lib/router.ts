@@ -17,9 +17,10 @@ export function matchRoomPath(pathname: string): string | null {
   return roomId !== undefined && isRoomId(roomId) ? roomId : null;
 }
 
-export function navigate(path: string): void {
+// state는 다음 화면에 넘길 일회성 표시다(예: 방에 처음 들어왔다는 것, src/features/reentry/PersonalCodeCard.tsx).
+export function navigate(path: string, state: unknown = null): void {
   if (path === location.pathname) return;
-  history.pushState(null, "", path);
+  history.pushState(state, "", path);
   dispatchEvent(new PopStateEvent("popstate"));
 }
 

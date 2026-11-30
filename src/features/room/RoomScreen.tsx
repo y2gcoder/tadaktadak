@@ -3,6 +3,7 @@ import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
 import { navigate } from "../../lib/router";
 import { LivingRoom } from "../living-room/LivingRoom";
+import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { CopyCodeButton } from "./CopyCodeButton";
 
 type Load = { state: "loading" } | { state: "ready"; room: RoomState } | { state: "denied" } | { state: "error" };
@@ -34,7 +35,10 @@ export function RoomScreen({ roomId }: { roomId: string }) {
     return (
       <main className="shell">
         <h1>들어갈 수 없는 방</h1>
-        <p>이 브라우저는 아직 이 방의 참여자가 아니에요. 받은 입장 코드로 들어와 주세요.</p>
+        <p>
+          이 브라우저는 아직 이 방의 참여자가 아니에요. 처음이면 받은 입장 코드로, 전에 들어갔던 방이면 처음 화면에서 개인 코드로 다시
+          들어와 주세요.
+        </p>
         <HomeLink />
       </main>
     );
@@ -65,13 +69,15 @@ function RoomView({ state }: { state: RoomState }) {
         </header>
 
         <section className="card" aria-labelledby="room-code-title">
-          <h2 id="room-code-title">입장 코드</h2>
-          <p className="hint">이 코드를 아는 사람만 들어올 수 있어요.</p>
+          <h2 id="room-code-title">방 입장 코드</h2>
+          <p className="hint">함께할 사람에게 보내는 숫자 8자리 코드예요. 이 코드를 아는 사람만 새로 들어올 수 있어요.</p>
           <div className="code-row">
             <p className="room-code">{formatCode(room.code)}</p>
             <CopyCodeButton code={room.code} />
           </div>
         </section>
+
+        <PersonalCodeCard roomId={room.id} />
 
         <section className="card" aria-labelledby="participants-title">
           <h2 id="participants-title">함께 있는 사람 {participants.length}명</h2>

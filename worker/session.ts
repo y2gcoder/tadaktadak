@@ -3,7 +3,8 @@ import { isSessionExpired, SESSION_MAX_AGE_SECONDS } from "./session-expiry";
 
 const COOKIE_NAME = "tadak_session";
 
-export type Session = { id: string };
+// token은 이 요청의 쿠키 원문이다. 메모리에서만 쓰고(개인 코드 상자의 키, worker/personal-code.ts) 저장하거나 응답에 넣지 않는다.
+export type Session = { id: string; token: string };
 
 // 쿠키의 토큰으로 서버에 저장된 세션을 찾는다. 토큰이 없거나 모르는 값이거나 유효기간(쿠키 Max-Age와 같다)이 지났으면
 // 세션이 없는 것으로 본다. 쿠키 만료는 브라우저가 지키는 것이라 서버에서 다시 확인한다.
@@ -15,7 +16,7 @@ export async function readSession(db: D1Database, request: Request, nowMs = Date
     .bind(await sha256Hex(token))
     .first<{ id: string; created_at: string }>();
   if (!row || isSessionExpired(row.created_at, nowMs)) return null;
-  return { id: row.id };
+  return { id: row.id, token };
 }
 
 // existing(readSession 결과)이 없으면 새 세션을 만들 준비를 한다. insert는 호출한 쪽이 방·참여자 쓰기와 같은 batch(트랜잭션)로 실행하고,
@@ -33,7 +34,7 @@ export async function prepareSession(
   const insert = db
     .prepare("insert into browser_sessions (id, token_hash, created_at) values (?, ?, ?)")
     .bind(id, await sha256Hex(token), now);
-  return { session: { id }, insert, cookie: sessionCookie(request, token) };
+  return { session: { id, token }, insert, cookie: sessionCookie(request, token) };
 }
 
 function sessionCookie(request: Request, token: string): string {

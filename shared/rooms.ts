@@ -26,11 +26,21 @@ export type MyRoomsResponse = {
   rooms: { id: string; me: Participant; joinedAt: string }[];
 };
 
+// POST /api/rooms/reenter 요청. 방 입장 코드(roomCode, 방 전체가 공유)와 개인 코드(personalCode, 참여자 한 명만 안다)를
+// 함께 받는다. 두 코드가 같은 방·같은 참여자를 가리킬 때만 이 브라우저를 그 참여자에 잇는다. 응답은 JoinResponse다.
+export type ReenterRequest = { roomCode: string; personalCode: string };
+
+// GET /api/rooms/:roomId/personal-code: 이 브라우저 세션의 참여자가 받은 개인 코드("XXXX-XXXX-XXXX").
+export type PersonalCodeResponse = { personalCode: string };
+
 export type ApiErrorCode =
   | "invalid_request"
   | "invalid_code"
   | "invalid_name"
   | "code_not_found"
+  | "invalid_personal_code"
+  | "personal_code_not_found"
+  | "personal_code_unavailable"
   | "room_not_found"
   | "too_many_attempts"
   | "not_found"

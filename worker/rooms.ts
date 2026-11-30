@@ -7,7 +7,9 @@ import {
   type ParticipantRole,
   type RoomState,
 } from "../shared/rooms";
+import { issuePersonalCode } from "../shared/personal-code";
 import { apiError, clientIp, json, readJsonBody } from "./http";
+import { personalCodeHash, sealPersonalCode } from "./personal-code";
 import { consume, CREATE_RULE, JOIN_RULE, type RateLimitRule } from "./rate-limit";
 import { prepareSession, readSession, type Session } from "./session";
 
@@ -40,7 +42,7 @@ export async function createRoom(request: Request, env: Env): Promise<Response> 
       await env.DB.batch([
         ...(insertSession ? [insertSession] : []),
         env.DB.prepare("insert into rooms (id, code, created_at) values (?, ?, ?)").bind(roomId, code, now),
-        ...insertParticipant(env.DB, { roomId, participantId, sessionId: session.id, name, role: "owner", now }),
+        ...(await insertParticipant(env.DB, { roomId, participantId, session, name, role: "owner", now })),
       ]);
       break;
     } catch (error) {
@@ -83,7 +85,7 @@ export async function joinRoom(request: Request, env: Env): Promise<Response> {
   try {
     await env.DB.batch([
       ...(insertSession ? [insertSession] : []),
-      ...insertParticipant(env.DB, { roomId: room.id, participantId: crypto.randomUUID(), sessionId: session.id, name, role: "member", now }),
+      ...(await insertParticipant(env.DB, { roomId: room.id, participantId: crypto.randomUUID(), session, name, role: "member", now })),
     ]);
   } catch (error) {
     // 같은 브라우저에서 동시에 두 번 들어오면 (session_id, room_id) 기본 키가 두 번째를 막는다. 먼저 만든 참여자로 잇는다.
@@ -127,7 +129,7 @@ export async function listMyRooms(request: Request, env: Env): Promise<Response>
 }
 
 // 세션과 참여자 관계를 먼저 확인하고, 관계가 있을 때만 방과 참여자 목록을 읽는다.
-async function loadRoomState(db: D1Database, session: Session, roomId: string): Promise<RoomState | null> {
+export async function loadRoomState(db: D1Database, session: Session, roomId: string): Promise<RoomState | null> {
   const me = await db
     .prepare(
       `select p.id, p.name, p.role
@@ -151,17 +153,22 @@ async function loadRoomState(db: D1Database, session: Session, roomId: string): 
   };
 }
 
-function insertParticipant(
+// 참여자를 만들 때 개인 재입장 코드를 함께 발급한다. 원문은 이 브라우저 세션의 상자로만 남는다(worker/personal-code.ts).
+async function insertParticipant(
   db: D1Database,
-  p: { roomId: string; participantId: string; sessionId: string; name: string; role: ParticipantRole; now: string },
-): D1PreparedStatement[] {
+  p: { roomId: string; participantId: string; session: Session; name: string; role: ParticipantRole; now: string },
+): Promise<D1PreparedStatement[]> {
+  const personalCode = issuePersonalCode();
+  const box = await sealPersonalCode({ session: p.session, roomId: p.roomId, participantId: p.participantId }, personalCode);
   return [
     db
-      .prepare("insert into participants (id, room_id, name, role, joined_at) values (?, ?, ?, ?, ?)")
-      .bind(p.participantId, p.roomId, p.name, p.role, p.now),
+      .prepare("insert into participants (id, room_id, name, role, joined_at, personal_code_hash) values (?, ?, ?, ?, ?, ?)")
+      .bind(p.participantId, p.roomId, p.name, p.role, p.now, await personalCodeHash(p.roomId, personalCode)),
     db
-      .prepare("insert into participant_sessions (session_id, room_id, participant_id, created_at) values (?, ?, ?, ?)")
-      .bind(p.sessionId, p.roomId, p.participantId, p.now),
+      .prepare(
+        "insert into participant_sessions (session_id, room_id, participant_id, created_at, personal_code_box) values (?, ?, ?, ?, ?)",
+      )
+      .bind(p.session.id, p.roomId, p.participantId, p.now, box),
   ];
 }
 
@@ -180,7 +187,7 @@ async function rateLimited(db: D1Database, rule: RateLimitRule, request: Request
   return result.allowed ? null : tooManyAttempts(result.retryAfterSeconds);
 }
 
-function tooManyAttempts(retryAfterSeconds: number): Response {
+export function tooManyAttempts(retryAfterSeconds: number): Response {
   return apiError(429, "too_many_attempts", { retryAfterSeconds }, { "Retry-After": String(retryAfterSeconds) });
 }
 

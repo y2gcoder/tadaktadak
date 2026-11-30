@@ -1,10 +1,13 @@
-import { useEffect, useId, useRef, useState, type ComponentProps, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { NAME_MAX_LENGTH, normalizeRoomCode, type MyRoomsResponse } from "../../../shared/rooms";
+import { Field } from "../../components/Field";
 import { api } from "../../lib/api";
 import { describeFailure, type FailureMessage } from "../../lib/messages";
 import { navigate, roomPath } from "../../lib/router";
+import { FRESH_ENTRY } from "../reentry/fresh-entry";
+import { ReentryForm } from "../reentry/ReentryForm";
 
-// 입장 화면: 코드로 들어가기, 새 방 만들기, 이 브라우저가 이미 참여한 방으로 이어 들어가기.
+// 입장 화면: 이 브라우저가 이미 참여한 방으로 이어 들어가기, 입장 코드로 새로 들어가기, 다른 브라우저에서 개인 코드로 다시 들어가기, 새 방 만들기.
 export function EntryScreen() {
   return (
     <main className="shell entry">
@@ -14,6 +17,7 @@ export function EntryScreen() {
       </header>
       <MyRooms />
       <JoinForm />
+      <ReentryForm />
       <CreateForm />
     </main>
   );
@@ -72,7 +76,7 @@ function JoinForm() {
     setFailure(null);
     try {
       const res = await api.joinRoom(code, name);
-      navigate(roomPath(res.room.id));
+      navigate(roomPath(res.room.id), res.rejoined ? null : FRESH_ENTRY);
     } catch (error) {
       const message = describeFailure(error);
       setFailure(message);
@@ -84,11 +88,12 @@ function JoinForm() {
 
   return (
     <section className="card" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>코드로 들어가기</h2>
+      <h2 id={`${id}-title`}>입장 코드로 들어가기</h2>
+      <p className="hint">처음 들어가는 방이면 받은 입장 코드와 이름을 넣어 주세요.</p>
       <form onSubmit={submit}>
         <Field
           id={`${id}-code`}
-          label="입장 코드 (숫자 8자리)"
+          label="방 입장 코드 (숫자 8자리)"
           error={failure?.field === "code" ? failure.text : null}
           ref={codeRef}
           className="code-input"
@@ -137,7 +142,7 @@ function CreateForm() {
     setFailure(null);
     try {
       const res = await api.createRoom(name);
-      navigate(roomPath(res.room.id));
+      navigate(roomPath(res.room.id), FRESH_ENTRY);
     } catch (error) {
       const message = describeFailure(error);
       setFailure(message);
@@ -172,22 +177,6 @@ function CreateForm() {
         </button>
       </form>
     </section>
-  );
-}
-
-// 라벨과 오류 문장을 입력란에 잇는다. 오류가 있을 때만 aria-describedby로 오류를 가리킨다.
-function Field({ id, label, error, ...inputProps }: { id: string; label: string; error: string | null } & ComponentProps<"input">) {
-  const errorId = `${id}-error`;
-  return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
-      <input {...inputProps} id={id} aria-invalid={error !== null} aria-describedby={error ? errorId : undefined} />
-      {error ? (
-        <p id={errorId} className="field-error">
-          {error}
-        </p>
-      ) : null}
-    </div>
   );
 }
 

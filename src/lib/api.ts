@@ -1,4 +1,12 @@
-import type { ApiError, ApiErrorCode, JoinResponse, MyRoomsResponse, RoomState } from "../../shared/rooms";
+import type {
+  ApiError,
+  ApiErrorCode,
+  JoinResponse,
+  MyRoomsResponse,
+  PersonalCodeResponse,
+  ReenterRequest,
+  RoomState,
+} from "../../shared/rooms";
 
 // 화면에서 부르는 방 API. 신원은 서버가 HttpOnly 세션 쿠키로 정하므로 화면은 참여자 ID를 보내지 않는다.
 export class ApiFailure extends Error {
@@ -42,4 +50,8 @@ export const api = {
   getRoom: (roomId: string, signal?: AbortSignal) =>
     request<RoomState>("GET", `/api/rooms/${roomId}`, undefined, signal),
   myRooms: (signal?: AbortSignal) => request<MyRoomsResponse>("GET", "/api/me/rooms", undefined, signal),
+  // 다른 브라우저에서 방 입장 코드 + 개인 코드로 기존 참여자에 잇는다.
+  reenterRoom: (body: ReenterRequest) => request<JoinResponse>("POST", "/api/rooms/reenter", body),
+  personalCode: (roomId: string, signal?: AbortSignal) =>
+    request<PersonalCodeResponse>("GET", `/api/rooms/${roomId}/personal-code`, undefined, signal),
 };
