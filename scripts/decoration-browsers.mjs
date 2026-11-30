@@ -1,23 +1,43 @@
 #!/usr/bin/env node
 // 두 브라우저 트리 장식 여정과 실제 갱신 시각(#8): node scripts/decoration-browsers.mjs <base-url> [캡처-디렉터리]
-// 로컬 Chrome(CHROME_PATH, 기본은 macOS 경로)을 헤드리스로 띄우고 CDP로 쿠키 저장소가 분리된 두 브라우저 컨텍스트를 조종한다.
+// Chrome·Chromium(CHROME_PATH, 없으면 PATH의 google-chrome·chromium 등)을 헤드리스로 띄우고 CDP로 쿠키 저장소가 분리된
+// 브라우저 컨텍스트를 조종한다.
 //   A: 390×844 휴대폰, 터치 입력(탭·끌기)   B: 320×568 휴대폰, 키보드 입력만(Tab·방향키·Enter·Delete)
+//   C: 390×844, A와 같은 참여자로 개인 코드 재입장한 다른 기기(A는 끝에서 기기 시계를 7일 앞당긴다)
 // 시각은 같은 기기의 Date.now()다. 한쪽이 저장 응답을 받은 시각부터 다른 쪽 거실 장식 레이어에 DOM 변화가 생긴 시각(MutationObserver)까지를 잰다.
 // 네트워크 끊김은 CDP 오프라인 흉내, 응답 유실·무응답은 CDP Fetch로 응답(서버 저장 뒤)이나 요청(서버 도착 전)을 붙잡아 만든다.
 // 판정: 모든 항목이 ok면 종료 코드 0, 하나라도 어긋나면 1. 측정값은 마지막에 JSON으로 출력한다.
 // 대상 서버는 먼저 띄워 둔다(예: 임시 D1로 vite preview 또는 mise run dev). 실제 Cloudflare 리소스는 쓰지 않는다.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 const [base, shots] = process.argv.slice(2);
 if (!base) {
   console.error("사용법: node scripts/decoration-browsers.mjs <base-url> [캡처-디렉터리]");
   process.exit(2);
 }
-const CHROME = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME = process.env.CHROME_PATH || findOnPath(["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"]);
+if (!CHROME) {
+  console.error("Chrome을 찾지 못했습니다. CHROME_PATH에 Chrome·Chromium 실행 파일 경로를 지정하거나 PATH에 google-chrome·chromium을 두세요.");
+  process.exit(2);
+}
+
+function findOnPath(names) {
+  for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
+    for (const name of names) {
+      try {
+        accessSync(join(dir, name), constants.X_OK);
+        return join(dir, name);
+      } catch {
+        // 다음 후보
+      }
+    }
+  }
+  return null;
+}
 const PORT = Number(process.env.CDP_PORT ?? 9337);
 const POLL_LIMIT_MS = 4000; // 3초 재조회 + 요청·그리기 여유("수 초 안에")
 const WRITE_TIMEOUT_MS = 10_000;
@@ -335,7 +355,7 @@ async function main() {
   check("키보드: Delete로 떼면(204) A에서 4초 안에 사라짐", kDel.status === 204 && kRemovedOnA - kDel.end <= POLL_LIMIT_MS, results.timings.keyboardRemoveBtoA);
 
   // 3. 소유권: B 브라우저에서 A 장식을 바꾸는 요청은 거절
-  const stolen = await B.eval(`fetch("/api/rooms/${roomId}/decorations/${aIds[0]}", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ x: 100, y: 90, seq: Date.now() }) }).then(async (r) => ({ status: r.status, body: await r.json() }))`);
+  const stolen = await B.eval(`fetch("/api/rooms/${roomId}/decorations/${aIds[0]}", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ x: 100, y: 90, version: 2 }) }).then(async (r) => ({ status: r.status, body: await r.json() }))`);
   const stolenDel = await B.eval(`fetch("/api/rooms/${roomId}/decorations/${aIds[0]}", { method: "DELETE" }).then((r) => r.status)`);
   check("B에서 A 장식 옮기기 → 403 not_owner, 떼기 → 403", stolen.status === 403 && stolen.body.error === "not_owner" && stolenDel === 403, [stolen.status, stolenDel]);
 
@@ -410,7 +430,7 @@ async function main() {
   );
 
   // 6. 무응답(요청이 서버에 닿기 전 멈춤): A의 옮기기 → 10초에 끊고 원래 자리로 되돌린 뒤 서버 위치로 맞춘다.
-  //    끊긴 옛 요청이 늦게 도착하는 경우는 decoration-flow.mjs의 seq 확인이 맡는다.
+  //    붙잡았다가 늦게 풀어 준 옛 이동은 9번에서 확인한다.
   await A.send("Fetch.enable", { patterns: [{ urlPattern: "*/decorations/*", requestStage: "Request" }] });
   const heldRequests = [];
   const offHang = cdp.on((m) => {
@@ -434,6 +454,62 @@ async function main() {
     hung.error && hung.end - hangAt >= WRITE_TIMEOUT_MS - 200 && afterHang.x === 92 && afterHang.y === 82 && shownAfterHang === true,
     results.timings.writeHang,
   );
+
+  // 6-1. B(키보드) 응답 유실 → 목록 재조회 지연 → 같은 자리에서 다시 Enter: 같은 장식 ID로 보내 한 번만 저장된다
+  await B.send("Fetch.enable", { patterns: [{ urlPattern: "*/decorations", requestStage: "Response" }] });
+  const bHold = { firstPost: true, gets: true, heldGets: [], postIds: [] };
+  const offRetry = cdp.on((m) => {
+    if (m.sessionId !== B.s || m.method !== "Fetch.requestPaused") return;
+    const { requestId, request } = m.params;
+    if (request.method === "POST") {
+      bHold.postIds.push(JSON.parse(request.postData ?? "{}").id);
+      if (bHold.firstPost) {
+        bHold.firstPost = false; // 서버는 저장했지만 응답을 돌려주지 않는다
+        return;
+      }
+    } else if (request.method === "GET" && bHold.gets) {
+      bHold.heldGets.push(requestId); // 목록 재조회가 늦어진다
+      return;
+    }
+    void B.send("Fetch.continueRequest", { requestId }).catch(() => {});
+  });
+  await B.press("ArrowLeft", 6); // (102,71)
+  const retryAt = Date.now();
+  await B.press("Enter");
+  await B.waitFor(`document.querySelector(".tree-editor__status").textContent.includes("응답을 받지 못했어요")`, WRITE_TIMEOUT_MS + 3000);
+  const firstTry = await lastWrite(B, "POST", retryAt);
+  const shownBeforeRetry = (await layerIds(B)).filter((id) => id === bHold.postIds[0]).length;
+  await B.press("Enter");
+  await B.waitFor(`window.__log.filter((l) => l.method === "POST" && l.start >= ${retryAt}).length >= 2 && !!window.__log.findLast((l) => l.method === "POST").end`);
+  const secondTry = await B.eval(`window.__log.filter((l) => l.method === "POST" && l.start >= ${retryAt}).at(-1)`);
+  await B.shot("08-b-retry-same-id.png");
+  bHold.gets = false;
+  for (const requestId of bHold.heldGets) await B.send("Fetch.continueRequest", { requestId }).catch(() => {});
+  await B.send("Fetch.disable");
+  offRetry();
+  await sleep(POLL_LIMIT_MS);
+  const atSpot = (await serverList(B)).filter((d) => d.participantId === joined.me.id && d.x === 102 && d.y === 71);
+  const retryShown = (await layerIds(B)).filter((id) => id === bHold.postIds[0]).length;
+  results.timings.retryAfterLostResponse = {
+    firstPost: firstTry.error ? "aborted" : firstTry.status,
+    shownBeforeRetry,
+    secondPost: secondTry.status,
+    sameId: bHold.postIds[0] === bHold.postIds[1],
+    rowsAtSpot: atSpot.length,
+    shownAfter: retryShown,
+  };
+  check(
+    "키보드 응답 유실 → 목록 지연 중 같은 자리 Enter: 같은 장식 ID로 다시 보내 200, 서버·화면 모두 하나",
+    firstTry.error && shownBeforeRetry === 0 && bHold.postIds.length === 2 && bHold.postIds[0] && bHold.postIds[0] === bHold.postIds[1] &&
+      secondTry.status === 200 && atSpot.length === 1 && atSpot[0].id === bHold.postIds[0] && retryShown === 1,
+    results.timings.retryAfterLostResponse,
+  );
+  await B.press("ArrowDown", 3); // (102,74): 확인된 뒤 이어 달기는 새 장식
+  const nextAt = Date.now();
+  await B.press("Enter");
+  const nextPost = await lastWrite(B, "POST", nextAt);
+  const nextList = await serverList(B);
+  check("이어서 다른 자리에 달면 새 장식(201)으로 저장된다", nextPost.status === 201 && nextList.some((d) => d.x === 102 && d.y === 74 && d.id !== bHold.postIds[0]), nextPost.status);
 
   // 7. B 네트워크 끊김과 복구, A 끊긴 채 저장
   const clear = await A.eval(`(() => { const b = [...document.querySelectorAll(".tree-editor__actions button")].find((b) => b.textContent === "선택 해제"); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
@@ -476,6 +552,68 @@ async function main() {
   const intervals = steady.slice(1).map((g, i) => g.start - steady[i].start);
   results.timings.steadyPoll = { intervals, statuses: steady.map((g) => g.status) };
   check("변화가 없을 때 약 3초마다 다시 읽고 304", intervals.every((d) => d >= 2900 && d <= 3600) && steady.slice(1).every((g) => g.status === 304), results.timings.steadyPoll);
+
+  // 9. 순서는 서버 버전으로만 정한다: A의 기기 시계를 7일 앞당겨 옮긴 뒤, 같은 참여자로 개인 코드 재입장한 C(정상 시계)가 옮긴다
+  await A.eval(`(() => { const real = Date.now.bind(Date); Date.now = () => real() + 7 * 24 * 60 * 60 * 1000; return true; })()`);
+  const skewAt = await A.eval("Date.now()");
+  const skewFrom = await A.rect(`.tree-editor__item--own[data-decoration-id="${aIds[0]}"]`);
+  await A.drag({ x: skewFrom.x, y: skewFrom.y }, await canvasPoint(A, 100, 60));
+  const skewPatch = await lastWrite(A, "PATCH", skewAt);
+  const afterSkew = (await serverList(A)).find((d) => d.id === aIds[0]);
+  check("시계가 7일 앞선 A의 옮기기 → 200, 서버 (100,60)", skewPatch.status === 200 && afterSkew.x === 100 && afterSkew.y === 60, { status: skewPatch.status, at: [afterSkew.x, afterSkew.y], version: afterSkew.version });
+
+  const C = await open("C(A의 다른 기기·터치 390×844)", 390, 844, true);
+  const { personalCode } = await A.eval(`fetch("/api/rooms/${roomId}/personal-code").then((r) => r.json())`);
+  await C.goto(base + "/");
+  const reentered = await C.eval(`fetch("/api/rooms/reenter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ personalCode: "${personalCode}" }) }).then((r) => r.json())`);
+  await C.goto(roomUrl);
+  await C.waitFor(`!!document.querySelector(".tree-decorations")?.dataset.syncedAt`);
+  await openEditorByTouch(C);
+  const cFrom = await C.rect(`.tree-editor__item--own[data-decoration-id="${aIds[0]}"]`);
+  const cAt = Date.now();
+  await C.drag({ x: cFrom.x, y: cFrom.y }, await canvasPoint(C, 104, 88));
+  const cPatch = await lastWrite(C, "PATCH", cAt);
+  const afterC = (await serverList(C)).find((d) => d.id === aIds[0]);
+  const cShownOnB = await seen(B, aIds[0], "moved", cPatch.end - 50);
+  results.timings.reentryMove = { reenteredAs: reentered.me?.id === room.me.id, status: cPatch.status, position: [afterC.x, afterC.y], version: afterC.version, savedToShownOnB: cShownOnB - cPatch.end };
+  check(
+    "정상 시계 C가 개인 코드로 같은 참여자에 재입장해 옮기기 → 200, 실제 좌표 (104,88), B에 4초 안에 반영",
+    reentered.me?.id === room.me.id && cPatch.status === 200 && afterC.x === 104 && afterC.y === 88 && afterC.version === afterSkew.version + 1 && cShownOnB - cPatch.end <= POLL_LIMIT_MS,
+    results.timings.reentryMove,
+  );
+
+  // 9-1. 늦게 도착한 옛 이동: A의 옮기기 요청을 서버에 닿기 전에 붙잡은 사이 C가 먼저 옮기고, 그 뒤 A 요청을 풀어 준다
+  await A.waitFor(`(() => { const e = document.querySelector('.tree-editor__item[data-decoration-id="${aIds[0]}"]'); return Math.abs(parseFloat(e?.style.left) - ((104 + 0.5 - 3.5 - 72) / 56) * 100) < 0.01; })()`, POLL_LIMIT_MS + 2000);
+  await A.send("Fetch.enable", { patterns: [{ urlPattern: "*/decorations/*", requestStage: "Request" }] });
+  const heldMoves = [];
+  const offLate = cdp.on((m) => {
+    if (m.sessionId !== A.s || m.method !== "Fetch.requestPaused") return;
+    if (m.params.request.method === "PATCH") heldMoves.push(m.params.requestId);
+    else void A.send("Fetch.continueRequest", { requestId: m.params.requestId }).catch(() => {});
+  });
+  const lateAt = await A.eval("Date.now()");
+  const lateFrom = await A.rect(`.tree-editor__item--own[data-decoration-id="${aIds[0]}"]`);
+  await A.drag({ x: lateFrom.x, y: lateFrom.y }, await canvasPoint(A, 96, 96));
+  for (let i = 0; i < 40 && heldMoves.length === 0; i++) await sleep(50);
+  const cFrom2 = await C.rect(`.tree-editor__item--own[data-decoration-id="${aIds[0]}"]`);
+  const c2At = Date.now();
+  await C.drag({ x: cFrom2.x, y: cFrom2.y }, await canvasPoint(C, 100, 70));
+  const c2Patch = await lastWrite(C, "PATCH", c2At);
+  for (const requestId of heldMoves) await A.send("Fetch.continueRequest", { requestId });
+  await A.send("Fetch.disable");
+  offLate();
+  const latePatch = await lastWrite(A, "PATCH", lateAt);
+  const conflictSaid = await A.waitFor(`document.querySelector(".tree-editor__status").textContent.includes("다른 곳에서 먼저 옮긴") && document.querySelector(".tree-editor__status").textContent`);
+  await A.shot("09-a-late-move-conflict.png");
+  await sleep(1500);
+  const finalPos = (await serverList(A)).find((d) => d.id === aIds[0]);
+  const aShowsFinal = await A.eval(`(() => { const e = document.querySelector('.tree-editor__item[data-decoration-id="${aIds[0]}"]'); return Math.abs(parseFloat(e?.style.left) - ((100 + 0.5 - 3.5 - 72) / 56) * 100) < 0.01 && Math.abs(parseFloat(e?.style.top) - ((70 + 0.5 - 3.5 - 30) / 76) * 100) < 0.01; })()`);
+  results.timings.lateOldMove = { cMove: c2Patch.status, lateMove: latePatch.status, serverPosition: [finalPos.x, finalPos.y], aShowsServer: aShowsFinal, said: conflictSaid };
+  check(
+    "늦게 도착한 A의 옛 이동 → 409, 서버는 C의 새 이동 (100,70) 유지, A 화면은 안내 후 서버 위치로 맞춤",
+    heldMoves.length === 1 && c2Patch.status === 200 && latePatch.status === 409 && finalPos.x === 100 && finalPos.y === 70 && aShowsFinal,
+    results.timings.lateOldMove,
+  );
 
   await A.eval(`document.querySelector(".tree-editor").close()`);
   await sleep(300);

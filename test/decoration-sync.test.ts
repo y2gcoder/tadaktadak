@@ -61,7 +61,7 @@ type ListResult = Awaited<ReturnType<DecorationApi["list"]>>;
 class FakeApi implements DecorationApi {
   lists: { etag: string | null; signal: AbortSignal; reply: Deferred<ListResult> }[] = [];
   adds: { input: { id: string; kind: DecorationKind; x: number; y: number }; signal: AbortSignal; reply: Deferred<Decoration> }[] = [];
-  moves: { id: string; input: { x: number; y: number; seq: number }; signal: AbortSignal; reply: Deferred<Decoration> }[] = [];
+  moves: { id: string; input: { x: number; y: number; version: number }; signal: AbortSignal; reply: Deferred<Decoration> }[] = [];
   removes: { id: string; signal: AbortSignal; reply: Deferred<void> }[] = [];
   list(_roomId: string, etag: string | null, signal: AbortSignal) {
     const reply = deferred<ListResult>(signal);
@@ -73,7 +73,7 @@ class FakeApi implements DecorationApi {
     this.adds.push({ input, signal, reply });
     return reply.promise;
   }
-  move(_roomId: string, id: string, input: { x: number; y: number; seq: number }, signal: AbortSignal) {
+  move(_roomId: string, id: string, input: { x: number; y: number; version: number }, signal: AbortSignal) {
     const reply = deferred<Decoration>(signal);
     this.moves.push({ id, input, signal, reply });
     return reply.promise;
@@ -85,8 +85,8 @@ class FakeApi implements DecorationApi {
   }
 }
 
-function deco(id: string, participantId: string, x = 100, y = 80, kind: DecorationKind = "ball"): Decoration {
-  return { id, participantId, kind, x, y, updatedAt: "2026-11-30T00:00:00.000Z" };
+function deco(id: string, participantId: string, x = 100, y = 80, kind: DecorationKind = "ball", version = 1): Decoration {
+  return { id, participantId, kind, x, y, version, updatedAt: "2026-11-30T00:00:00.000Z" };
 }
 
 function setup() {
@@ -282,7 +282,7 @@ test("응답을 잃은 달기(연결 끊김)는 서버에 없으면 그대로 �
   assert.notEqual(api.adds[1]!.input.id, first);
 });
 
-test("같은 장식의 쓰기는 차례로 보낸다: 달기 → 옮기기 → 떼기, 옮기기 seq는 늘어난다", async () => {
+test("같은 장식의 쓰기는 차례로 보낸다: 달기 → 옮기기 → 떼기, 옮기기는 앞선 저장이 돌려준 서버 버전을 쓴다", async () => {
   const { timers, api, sync } = await startReady();
   const added = sync.add("ball", 100, 80, "me");
   await flush();
@@ -298,12 +298,13 @@ test("같은 장식의 쓰기는 차례로 보낸다: 달기 → 옮기기 → �
   await flush();
   assert.equal(api.moves.length, 1);
   assert.equal(api.removes.length, 0);
-  api.moves[0]!.reply.resolve(deco(id, "me", 96, 84));
+  assert.equal(api.moves[0]!.input.version, 1, "달기 응답의 버전");
+  api.moves[0]!.reply.resolve(deco(id, "me", 96, 84, "ball", 2));
   await flush();
   assert.equal(api.moves.length, 2);
-  assert.ok(api.moves[1]!.input.seq > api.moves[0]!.input.seq);
+  assert.equal(api.moves[1]!.input.version, 2, "첫 옮기기 응답의 버전");
   assert.equal(api.removes.length, 0, "두 번째 옮기기가 끝나기 전에는 떼기를 보내지 않는다");
-  api.moves[1]!.reply.resolve(deco(id, "me", 104, 90));
+  api.moves[1]!.reply.resolve(deco(id, "me", 104, 90, "ball", 3));
   await flush();
   assert.equal(api.removes.length, 1);
   assert.deepEqual(ids(sync), [], "늦게 끝난 옮기기가 뗀 장식을 되살리지 않는다");
@@ -401,6 +402,80 @@ test("두 참여자의 쓰기가 섞여도 각자 자기 장식만 바뀐다(목
     me.sync.getSnapshot().decorations.map((d) => [d.id, d.x, d.y]),
     [["mine", 96, 90], ["theirs", 104, 70]],
   );
+});
+
+test("옮기기는 목록의 서버 버전으로 보내고, 기기 시계와 상관없다", async () => {
+  const { timers, api, sync } = await startReady([deco("a", "me", 100, 80, "ball", 7)]);
+  timers.now += 7 * 24 * 60 * 60 * 1000; // 기기 시계가 7일 앞서도
+  const moved = sync.move("a", 96, 90);
+  await flush();
+  assert.equal(api.moves[0]!.input.version, 7);
+  api.moves[0]!.reply.resolve(deco("a", "me", 96, 90, "ball", 8));
+  assert.equal(await moved, true);
+  timers.now -= 14 * 24 * 60 * 60 * 1000; // 뒤처져도 다음 옮기기는 서버 버전 8로 보낸다
+  void sync.move("a", 104, 70);
+  await flush();
+  assert.equal(api.moves[1]!.input.version, 8);
+});
+
+test("다른 곳에서 먼저 옮겨 버전이 다르면(409) 되돌리고 알린 뒤 서버 목록으로 맞춘다", async () => {
+  const { api, sync } = await startReady([deco("a", "me", 100, 80, "ball", 3)]);
+  const moved = sync.move("a", 96, 90);
+  await flush();
+  api.moves[0]!.reply.reject(new ApiFailure(409, "decoration_conflict"));
+  assert.equal(await moved, false);
+  assert.equal(sync.getSnapshot().notice?.kind, "conflict");
+  assert.deepEqual([sync.getSnapshot().decorations[0]!.x, sync.getSnapshot().decorations[0]!.y], [100, 80]);
+  const after = api.lists.at(-1)!;
+  assert.equal(after.etag, null);
+  after.reply.resolve({ decorations: [deco("a", "me", 104, 70, "ball", 4)], etag: '"v2"' });
+  await flush();
+  assert.deepEqual([sync.getSnapshot().decorations[0]!.x, sync.getSnapshot().decorations[0]!.y], [104, 70]);
+  void sync.move("a", 100, 60);
+  await flush();
+  assert.equal(api.moves[1]!.input.version, 4, "다시 옮길 때는 새로 읽은 버전");
+});
+
+test("저장 여부를 모르는 달기를 목록 확인 전에 같은 자리에서 다시 달면 같은 ID로 보낸다", async () => {
+  const { timers, api, sync } = await startReady();
+  void sync.add("ball", 100, 80, "me");
+  await flush();
+  const first = api.adds[0]!.input.id;
+  await timers.advance(TIMEOUT); // 응답 유실
+  assert.equal(sync.getSnapshot().notice?.kind, "unconfirmed");
+  const slowList = api.lists.at(-1)!; // 목록 재조회가 늦어지는 동안
+
+  const retried = sync.add("ball", 100, 80, "me");
+  await flush();
+  assert.equal(api.adds[1]!.input.id, first, "같은 모양·같은 자리는 같은 ID");
+  api.adds[1]!.reply.resolve(deco(first, "me")); // 서버는 이미 있던 장식을 200으로 돌려준다
+  assert.equal(await retried, true);
+  assert.deepEqual(ids(sync), [first]);
+
+  // 다른 자리나 다른 모양은 새 장식이다.
+  void sync.add("ball", 96, 84, "me");
+  void sync.add("star", 100, 80, "me");
+  await flush();
+  assert.notEqual(api.adds[2]!.input.id, first);
+  assert.notEqual(api.adds[3]!.input.id, first);
+  assert.notEqual(api.adds[2]!.input.id, api.adds[3]!.input.id);
+  slowList.reply.resolve({ decorations: [], etag: '"stale"' });
+  await flush();
+  assert.ok(ids(sync).includes(first), "늦게 온 낡은 목록이 확인된 장식을 지우지 않는다");
+});
+
+test("서버 목록으로 확인된 뒤 같은 자리에 다시 달면 새 장식이다", async () => {
+  const { timers, api, sync } = await startReady();
+  void sync.add("ball", 100, 80, "me");
+  await flush();
+  const first = api.adds[0]!.input.id;
+  await timers.advance(TIMEOUT);
+  api.lists.at(-1)!.reply.resolve({ decorations: [deco(first, "me")], etag: '"v2"' }); // 저장돼 있었다
+  await flush();
+  assert.deepEqual(ids(sync), [first]);
+  void sync.add("ball", 100, 80, "me");
+  await flush();
+  assert.notEqual(api.adds[1]!.input.id, first);
 });
 
 test("멈추면 진행 중인 요청을 끊고 더 읽지 않는다", async () => {

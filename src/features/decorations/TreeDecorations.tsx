@@ -109,6 +109,7 @@ const NOTICE_TEXT: Record<NoticeKind, string> = {
   gone: "이미 떼어진 장식이에요.",
   off_tree: "트리 위에만 달 수 있어요.",
   unconfirmed: "저장 응답을 받지 못했어요. 서버에 저장된 상태로 다시 맞출게요.",
+  conflict: "다른 곳에서 먼저 옮긴 장식이라 옮기지 않았어요. 지금 위치로 다시 맞출게요.",
 };
 
 // 키보드로 위치를 고르는 표시의 처음 자리(트리 가운데쯤).

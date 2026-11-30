@@ -2,7 +2,7 @@
 import {
   isDecorationId,
   isDecorationKind,
-  isMoveSeq,
+  isDecorationVersion,
   readPosition,
   type Decoration,
   type DecorationKind,
@@ -15,9 +15,9 @@ import { readSession } from "./session";
 
 const DECORATIONS_PATH = /^\/api\/rooms\/([^/]+)\/decorations(?:\/([^/]+))?$/;
 
-type DecorationRow = { id: string; participant_id: string; kind: DecorationKind; x: number; y: number; updated_at: string };
+type DecorationRow = { id: string; participant_id: string; kind: DecorationKind; x: number; y: number; version: number; updated_at: string };
 
-const SELECT_COLUMNS = "id, participant_id, kind, x, y, updated_at";
+const SELECT_COLUMNS = "id, participant_id, kind, x, y, version, updated_at";
 
 // /api/rooms/:roomId/decorations[/:decorationId] 요청이면 응답을, 아니면 null을 돌려준다(index.ts가 404로 처리).
 export async function routeDecorations(request: Request, env: Env, pathname: string): Promise<Response | null> {
@@ -90,30 +90,30 @@ async function addDecoration(request: Request, db: D1Database, roomId: string): 
   return json({ decoration: toDecoration(row) } satisfies DecorationResponse, { status: inserted?.meta.changes ? 201 : 200 });
 }
 
-// PATCH {x, y, seq} → 내 장식만 옮긴다. 다른 사람 장식이면 403, 이 방에 없는 장식이면 404.
-// 저장된 move_seq보다 큰 seq만 반영한다. 늦게 도착한 옛 이동이면 바꾸지 않고 지금 위치를 돌려준다.
+// PATCH {x, y, version} → 내 장식만 옮긴다. 다른 사람 장식이면 403, 이 방에 없는 장식이면 404.
+// 저장된 version과 같을 때만 옮기고 version을 올린다. 다르면 그 사이 다른 곳에서 바뀐 것이라 409로 답한다.
 async function moveDecoration(request: Request, db: D1Database, roomId: string, decorationId: string): Promise<Response> {
   const body = await readJsonBody(request);
   if (body instanceof Response) return body;
   const participantId = await currentParticipantId(db, request, roomId);
   if (!participantId) return apiError(404, "room_not_found");
   const position = readPosition(body);
-  if (!position || !isMoveSeq(body.seq)) return apiError(400, "invalid_decoration");
+  if (!position || !isDecorationVersion(body.version)) return apiError(400, "invalid_decoration");
 
   const moved = await db
     .prepare(
-      `update decorations set x = ?, y = ?, move_seq = ?, updated_at = ?
-        where id = ? and room_id = ? and participant_id = ? and move_seq < ?
+      `update decorations set x = ?, y = ?, version = version + 1, updated_at = ?
+        where id = ? and room_id = ? and participant_id = ? and version = ?
        returning ${SELECT_COLUMNS}`,
     )
-    .bind(position.x, position.y, body.seq, new Date().toISOString(), decorationId, roomId, participantId, body.seq)
+    .bind(position.x, position.y, new Date().toISOString(), decorationId, roomId, participantId, body.version)
     .first<DecorationRow>();
   if (moved) return json({ decoration: toDecoration(moved) } satisfies DecorationResponse);
   const current = await db
-    .prepare(`select ${SELECT_COLUMNS} from decorations where id = ? and room_id = ? and participant_id = ?`)
+    .prepare("select 1 as one from decorations where id = ? and room_id = ? and participant_id = ?")
     .bind(decorationId, roomId, participantId)
-    .first<DecorationRow>();
-  if (current) return json({ decoration: toDecoration(current) } satisfies DecorationResponse);
+    .first<{ one: number }>();
+  if (current) return apiError(409, "decoration_conflict");
   return notMine(db, roomId, decorationId);
 }
 
@@ -141,5 +141,5 @@ async function notMine(db: D1Database, roomId: string, decorationId: string): Pr
 }
 
 function toDecoration(row: DecorationRow): Decoration {
-  return { id: row.id, participantId: row.participant_id, kind: row.kind, x: row.x, y: row.y, updatedAt: row.updated_at };
+  return { id: row.id, participantId: row.participant_id, kind: row.kind, x: row.x, y: row.y, version: row.version, updatedAt: row.updated_at };
 }

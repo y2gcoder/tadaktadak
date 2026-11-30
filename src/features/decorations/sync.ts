@@ -6,21 +6,24 @@
 // - 변경이 진행 중이거나 목록 요청이 출발한 뒤 변경이 끝났으면 그 목록은 버린다. 낡은 목록이 방금 단 장식을 지우지 않게 한다.
 // - 읽기와 쓰기 모두 requestTimeoutMs 안에 끝낸다. 쓰기의 응답을 못 받으면(시간 초과·연결 끊김·5xx) 저장됐는지 모르므로
 //   화면 변경을 되돌리고 서버 목록을 다시 읽어 실제 상태로 맞춘다. 연결이 돌아오면(reconnect) 기다리던 쓰기를 끊고 바로 읽는다.
-// - 달기는 화면이 만든 장식 ID로 보낸다. 서버는 같은 ID를 한 번만 저장하므로 응답만 잃은 추가를 다시 보내도 중복이 없다.
-// - 같은 장식의 쓰기는 하나씩 차례로 보낸다(달기 → 옮기기 → 떼기 순서 유지). 옮기기에는 늘어나는 seq를 붙여, 끊어 둔 옛 요청이
-//   서버에 늦게 도착해도 새 위치를 덮지 못한다.
+// - 달기는 화면이 만든 장식 ID로 보낸다. 서버는 같은 ID를 한 번만 저장한다. 저장됐는지 모르는 달기가 있으면, 서버 목록으로
+//   확인되기 전까지 같은 모양·같은 자리의 달기는 그 ID를 다시 써서 두 번 저장되지 않게 한다.
+// - 같은 장식의 쓰기는 하나씩 차례로 보낸다(달기 → 옮기기 → 떼기 순서 유지). 옮기기에는 화면이 마지막으로 본 서버 버전을 붙인다.
+//   서버는 버전이 같을 때만 옮기므로, 끊어 둔 옛 요청이 늦게 도착하거나 다른 기기가 먼저 옮겼으면 409로 거절하고
+//   화면은 서버 목록으로 맞춘다. 순서에 기기 시계를 쓰지 않는다.
 import type { Decoration, DecorationKind } from "../../../shared/decorations.ts";
 import { ApiFailure } from "../../lib/api.ts";
 
 export type DecorationApi = {
   list(roomId: string, etag: string | null, signal: AbortSignal): Promise<{ decorations: Decoration[]; etag: string | null } | "not-modified">;
   add(roomId: string, input: { id: string; kind: DecorationKind; x: number; y: number }, signal: AbortSignal): Promise<Decoration>;
-  move(roomId: string, id: string, input: { x: number; y: number; seq: number }, signal: AbortSignal): Promise<Decoration>;
+  move(roomId: string, id: string, input: { x: number; y: number; version: number }, signal: AbortSignal): Promise<Decoration>;
   remove(roomId: string, id: string, signal: AbortSignal): Promise<void>;
 };
 
 // unconfirmed: 응답을 못 받아 저장됐는지 모른다(서버 목록으로 다시 맞춘다).
-export type NoticeKind = "not_owner" | "gone" | "off_tree" | "unconfirmed";
+// conflict: 그 사이 다른 곳에서 먼저 바뀌어 옮기지 않았다(서버 목록으로 다시 맞춘다).
+export type NoticeKind = "not_owner" | "gone" | "off_tree" | "unconfirmed" | "conflict";
 
 export type SyncSnapshot = {
   decorations: readonly Decoration[];
@@ -82,7 +85,10 @@ export class DecorationSync {
   #epoch = 0;
   #inFlight = 0;
   #noticeIds = 0;
-  #lastSeq = 0;
+  // 장식마다 마지막으로 본 서버 버전(목록·저장 응답으로 갱신).
+  readonly #versions = new Map<string, number>();
+  // 저장됐는지 모르는 달기. 서버 목록을 받아 확인되기 전까지 같은 모양·자리의 달기는 이 ID를 다시 쓴다.
+  readonly #unconfirmedAdds = new Map<string, { kind: DecorationKind; x: number; y: number }>();
   // 장식마다 차례를 기다리는 쓰기 사슬과, 지금 보내는 쓰기 요청들.
   readonly #queues = new Map<string, Promise<void>>();
   readonly #writing = new Set<AbortController>();
@@ -157,9 +163,14 @@ export class DecorationSync {
         // 낡았을 수 있는 목록. 변경이 모두 끝나면 다시 읽는다(변경이 끝날 때 refresh를 부른다).
         this.#update({ connection: "ok" });
       } else if (result === "not-modified") {
+        this.#unconfirmedAdds.clear();
         this.#update({ connection: "ok", phase: "ready", lastSyncedAt: this.#now() });
       } else {
         this.#etag = result.etag;
+        // 쓰기가 모두 끝난 뒤 출발한 목록이라 서버 상태 그대로다. 저장 여부를 모르던 달기도 여기서 확인된다.
+        this.#unconfirmedAdds.clear();
+        this.#versions.clear();
+        for (const d of result.decorations) this.#versions.set(d.id, d.version);
         this.#update({ decorations: result.decorations, connection: "ok", phase: "ready", lastSyncedAt: this.#now() });
       }
     } catch (error) {
@@ -193,19 +204,28 @@ export class DecorationSync {
 
   // 새 장식을 단다. 저장이 확인되면 true.
   add(kind: DecorationKind, x: number, y: number, participantId: string): Promise<boolean> {
-    const id = this.#newId();
-    const draft: Decoration = { id, participantId, kind, x, y, updatedAt: new Date(this.#now()).toISOString() };
+    // 저장됐는지 모르는 같은 모양·같은 자리의 달기가 있으면 다시 누른 것으로 보고 그 ID를 쓴다(서버가 한 번만 저장한다).
+    const retry = [...this.#unconfirmedAdds].find(([, a]) => a.kind === kind && a.x === x && a.y === y)?.[0];
+    if (retry !== undefined && (this.#queues.has(retry) || this.#snapshot.decorations.some((d) => d.id === retry))) {
+      return Promise.resolve(false); // 아직 보내는 중이거나 이미 보이면 다시 보내지 않는다
+    }
+    const id = retry ?? this.#newId();
+    this.#unconfirmedAdds.delete(id);
+    const draft: Decoration = { id, participantId, kind, x, y, version: 0, updatedAt: new Date(this.#now()).toISOString() };
     this.#apply((items) => [...items, draft]);
     return this.#enqueue(id, async (signal) => {
       try {
         const saved = await this.#api.add(this.#roomId, { id, kind, x, y }, signal);
+        this.#versions.set(id, saved.version);
         this.#apply((items) => items.map((d) => (d.id === id ? { ...saved, x: d.x, y: d.y } : d)));
         return "ok";
       } catch (error) {
         // 거절됐거나 저장됐는지 모른다. 화면에서 빼고, 저장됐다면 다음 목록에 같은 ID로 다시 나타난다.
         this.#dropped.add(id);
         this.#apply((items) => items.filter((d) => d.id !== id));
-        return this.#fail(error);
+        const outcome = this.#fail(error);
+        if (outcome === "unconfirmed") this.#unconfirmedAdds.set(id, { kind, x, y });
+        return outcome;
       }
     });
   }
@@ -214,13 +234,18 @@ export class DecorationSync {
     const before = this.#snapshot.decorations.find((d) => d.id === id);
     if (!before) return Promise.resolve(false);
     if (before.x === x && before.y === y) return Promise.resolve(true);
-    const seq = (this.#lastSeq = Math.max(this.#now(), this.#lastSeq + 1));
     this.#apply((items) => items.map((d) => (d.id === id ? { ...d, x, y } : d)));
     return this.#enqueue(id, async (signal) => {
+      // 앞선 쓰기(달기·옮기기)가 끝난 뒤의 버전을 쓴다.
+      const version = this.#versions.get(id);
       try {
-        const saved = await this.#api.move(this.#roomId, id, { x, y, seq }, signal);
-        // 뒤에 줄 선 이동이 있으면 화면 위치는 그 이동의 것을 남긴다.
-        this.#apply((items) => items.map((d) => (d.id === id && d.x === x && d.y === y ? saved : d)));
+        if (version === undefined) throw new ApiFailure(409, "decoration_conflict");
+        const saved = await this.#api.move(this.#roomId, id, { x, y, version }, signal);
+        this.#versions.set(id, saved.version);
+        // 뒤에 줄 선 이동이 있으면 화면 위치는 그 이동의 것을 남기고 버전만 맞춘다.
+        this.#apply((items) =>
+          items.map((d) => (d.id !== id ? d : d.x === x && d.y === y ? saved : { ...d, version: saved.version, updatedAt: saved.updatedAt })),
+        );
         return "ok";
       } catch (error) {
         const gone = error instanceof ApiFailure && error.code === "decoration_not_found";
@@ -346,6 +371,8 @@ function noticeKind(error: unknown): NoticeKind {
       return "gone";
     case "invalid_decoration":
       return "off_tree";
+    case "decoration_conflict":
+      return "conflict";
     default:
       return "unconfirmed";
   }

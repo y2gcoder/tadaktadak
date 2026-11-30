@@ -13,6 +13,8 @@ export type Decoration = {
   kind: DecorationKind;
   x: number;
   y: number;
+  // 서버가 저장할 때마다 1씩 올리는 번호(처음 1). 옮기기는 이 번호를 보고 조건부로 바꾼다.
+  version: number;
   updatedAt: string;
 };
 
@@ -20,20 +22,20 @@ export type Decoration = {
 export type DecorationsResponse = { decorations: Decoration[] };
 // POST /api/rooms/:roomId/decorations {id, kind, x, y}
 //   id는 화면이 만든 UUID다. 응답을 못 받아 같은 id로 다시 보내도 장식이 하나만 생긴다(처음 저장이면 201, 이미 있으면 200).
-// PATCH /api/rooms/:roomId/decorations/:id {x, y, seq}
-//   seq는 화면이 옮길 때마다 늘리는 번호다. 서버는 저장된 seq보다 큰 요청만 반영하므로 늦게 도착한 옛 이동이 새 위치를 덮지 않는다.
-//   더 작은 seq면 바꾸지 않고 지금 저장된 장식을 200으로 돌려준다.
+// PATCH /api/rooms/:roomId/decorations/:id {x, y, version}
+//   version은 화면이 마지막으로 본 그 장식의 서버 번호다. 서버의 번호와 같을 때만 옮기고 번호를 올린다.
+//   다르면(그 사이 다른 탭·기기에서 옮겼거나, 늦게 도착한 옛 요청) 바꾸지 않고 409 decoration_conflict로 답한다.
+//   순서는 서버 번호로만 정하므로 기기 시계가 틀려도 영향이 없다.
 export type DecorationResponse = { decoration: Decoration };
 
-export type DecorationErrorCode = "invalid_decoration" | "decoration_not_found" | "not_owner";
+export type DecorationErrorCode = "invalid_decoration" | "decoration_not_found" | "decoration_conflict" | "not_owner";
 
 // 장식 ID는 소문자 UUID다(서버 경로와 화면이 같은 규칙으로 거른다).
 export function isDecorationId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 }
 
-// 이동 순서 번호. 화면은 Date.now() 이상의 단조 증가 정수를 쓴다.
-export function isMoveSeq(value: unknown): value is number {
+export function isDecorationVersion(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 

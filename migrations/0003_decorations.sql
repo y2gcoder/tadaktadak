@@ -9,8 +9,8 @@ create table decorations (
   kind text not null check (kind in ('ball', 'star', 'bell', 'heart')),
   x integer not null check (x between 0 and 127),
   y integer not null check (y between 0 and 143),
-  -- 마지막으로 반영한 이동의 순서 번호(화면이 보낸 seq). 이보다 작은 이동은 늦게 도착한 옛 요청이라 반영하지 않는다.
-  move_seq integer not null default 0,
+  -- 서버가 옮길 때마다 1씩 올리는 번호. 옮기기는 화면이 본 번호와 같을 때만 반영한다(기기 시계와 무관한 순서).
+  version integer not null default 1 check (version >= 1),
   created_at text not null,
   updated_at text not null,
   foreign key (participant_id, room_id) references participants (id, room_id)

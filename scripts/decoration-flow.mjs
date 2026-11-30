@@ -12,9 +12,6 @@ if (!base) {
   process.exit(2);
 }
 
-let lastSeq = 0;
-const nextSeq = () => (lastSeq = Math.max(Date.now(), lastSeq + 1));
-
 function fakeIp() {
   const hex = randomBytes(8).toString("hex").match(/.{4}/g);
   return `2001:db8:${hex.slice(0, 6).join(":")}`;
@@ -62,9 +59,10 @@ class Browser {
   add(roomId, body, headers) {
     return this.request("POST", `/api/rooms/${roomId}/decorations`, { body: { id: randomUUID(), ...body }, headers });
   }
-  // 화면처럼 늘어나는 seq를 붙인다(본문에 seq가 있으면 그대로).
-  move(roomId, id, body) {
-    return this.request("PATCH", `/api/rooms/${roomId}/decorations/${id}`, { body: { seq: nextSeq(), ...body } });
+  // 화면처럼 마지막으로 본 서버 버전을 붙인다(본문에 version이 있으면 그대로, 목록을 못 읽으면 1).
+  async move(roomId, id, body) {
+    const version = "version" in body ? body.version : ((await this.list(roomId)).json?.decorations?.find((d) => d.id === id)?.version ?? 1);
+    return this.request("PATCH", `/api/rooms/${roomId}/decorations/${id}`, { body: { version, ...body } });
   }
   remove(roomId, id, headers) {
     return this.request("DELETE", `/api/rooms/${roomId}/decorations/${id}`, { headers });
@@ -217,23 +215,42 @@ check("다른 방에서 이 방 장식 ID로 달기 → 400(있다는 것도 알
 const noId = await guest.request("POST", `/api/rooms/${roomId}/decorations`, { body: { kind: "ball", x: 100, y: 80 } });
 check("장식 ID 없는 달기 → 400", noId.status === 400 && noId.json?.error === "invalid_decoration", noId.text);
 
-// 8-2. 늦게 도착한 옛 이동(seq가 작은 요청)은 새 위치를 덮지 않는다
-const newer = await guest.move(roomId, retryId, { x: 96, y: 90, seq: 2000 });
-const older = await guest.move(roomId, retryId, { x: 104, y: 70, seq: 1000 });
-const sameSeq = await guest.move(roomId, retryId, { x: 104, y: 70, seq: 2000 });
+// 8-2. 옮기기는 서버 버전이 같을 때만 반영한다: 늦게 도착한 옛 이동(낡은 버전)은 새 이동을 덮지 않는다
+const v1 = find(await guest.list(roomId), retryId)?.version;
+const newer = await guest.move(roomId, retryId, { x: 96, y: 90, version: v1 });
+const older = await guest.move(roomId, retryId, { x: 104, y: 70, version: v1 });
 check(
-  "seq 2000 이동 뒤 늦게 온 seq 1000·같은 seq 이동 → 200이지만 위치는 seq 2000 그대로",
-  newer.status === 200 && older.status === 200 && sameSeq.status === 200 &&
-    older.json?.decoration?.x === 96 && older.json?.decoration?.y === 90 && find(await guest.list(roomId), retryId)?.x === 96,
-  [newer.json?.decoration, older.json?.decoration],
+  "버전 v로 옮긴 뒤 늦게 온 같은 버전 v의 옛 이동 → 409 decoration_conflict, 위치는 새 이동 그대로",
+  v1 === 1 && newer.status === 200 && newer.json?.decoration?.version === v1 + 1 &&
+    older.status === 409 && older.json?.error === "decoration_conflict" && noDecorationData(older) &&
+    find(await guest.list(roomId), retryId)?.x === 96,
+  [v1, newer.json?.decoration, older.status],
 );
-const noSeq = await guest.request("PATCH", `/api/rooms/${roomId}/decorations/${retryId}`, { body: { x: 100, y: 80 } });
-check("seq 없는 이동 → 400", noSeq.status === 400 && noSeq.json?.error === "invalid_decoration", noSeq.text);
+const future = await guest.move(roomId, retryId, { x: 104, y: 70, version: 999 });
+check("서버보다 앞선 버전의 이동도 409(기기 시계·번호를 믿지 않는다)", future.status === 409, future.text);
+const noVersion = await guest.request("PATCH", `/api/rooms/${roomId}/decorations/${retryId}`, { body: { x: 100, y: 80 } });
+check("버전 없는 이동 → 400", noVersion.status === 400 && noVersion.json?.error === "invalid_decoration", noVersion.text);
+
+// 8-3. 경쟁 없는 재입장 뒤 정상 이동: 개인 코드로 다른 브라우저에서 같은 참여자로 들어와 목록의 버전으로 옮긴다
+const personal = await guest.request("GET", `/api/rooms/${roomId}/personal-code`);
+const otherDevice = new Browser("친구의 다른 기기");
+const reentered = await otherDevice.request("POST", "/api/rooms/reenter", { body: { personalCode: personal.json?.personalCode } });
+const seenThere = find(await otherDevice.list(roomId), retryId);
+const movedThere = await otherDevice.move(roomId, retryId, { x: 100, y: 70, version: seenThere?.version });
+const backHere = find(await guest.list(roomId), retryId);
+check(
+  "개인 코드로 재입장한 다른 기기에서 같은 참여자로 옮기기 → 200, 실제 좌표가 바뀌고 원래 기기 목록에도 보인다",
+  reentered.json?.me?.id === guestId && movedThere.status === 200 && backHere?.x === 100 && backHere?.y === 70 && backHere?.version === seenThere?.version + 1,
+  [reentered.status, movedThere.status, backHere],
+);
+const staleOriginal = await guest.move(roomId, retryId, { x: 92, y: 90, version: seenThere?.version });
+check("원래 기기가 낡은 버전으로 옮기면 409, 다른 기기의 이동이 남는다", staleOriginal.status === 409 && find(await guest.list(roomId), retryId)?.x === 100, staleOriginal.text);
+
 const removedFirst = await guest.remove(roomId, retryId);
-const lateMove = await guest.move(roomId, retryId, { x: 100, y: 80, seq: 9_000_000_000_000 });
+const lateMove = await guest.move(roomId, retryId, { x: 100, y: 80, version: backHere?.version });
 check("뗀 뒤 늦게 도착한 이동 → 404, 장식은 되살아나지 않는다", removedFirst.status === 204 && lateMove.status === 404 && !ids(await guest.list(roomId)).includes(retryId), lateMove.text);
 
-// 8-3. 두 참여자가 같은 순간 달고 옮기기를 여러 번 반복해도 서로의 장식이 남는다
+// 8-4. 두 참여자가 같은 순간 달고 옮기기를 여러 번 반복해도 서로의 장식이 남는다
 let rounds = 0;
 const roundFailures = [];
 for (let round = 0; round < 5; round++) {
