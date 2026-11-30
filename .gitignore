@@ -19,3 +19,4 @@ gitleaks-report*
 .vscode/
 
 # 빌드 산출물은 스택에 맞춰 추가한다.
+prototype/style-variants/style-variants.html

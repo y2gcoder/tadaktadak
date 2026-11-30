@@ -1,0 +1,931 @@
+<title>겨울방 스타일 시안</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<!-- PROTOTYPE (버리는 코드): 크리스마스 방 웹앱의 시각 스타일 시안 3개. #a #b #c 로 전환. 예시 데이터만 쓰고 저장하지 않는다. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding:wght@400;700&display=swap">
+<style>
+/* Galmuri — SIL Open Font License 1.1, (c) Lee Minseo. https://github.com/quiple/galmuri */
+@font-face{font-family:'Galmuri11';src:url(data:font/woff2;base64,__G11__) format('woff2');font-display:swap}
+@font-face{font-family:'Galmuri11 Bold';src:url(data:font/woff2;base64,__G11B__) format('woff2');font-display:swap}
+
+/* 레이아웃: 시안마다 한 화면 앱. 아래 고정 막대로 A/B/C 전환. 시안마다 자기 세계(단일 테마)를 고정한다. */
+:root{
+  --proto-bg:#ffffff; --proto-fg:#111111; --proto-dim:#5a5a5a; --proto-soft:#ededed;
+  /* A 터미널: 호박색 CRT */
+  --a-bg:#120c06; --a-fg:#f2b45a; --a-dim:#8c6a3c; --a-err:#ff6a55; --a-br:#7cc46e; --a-trunk:#b07a45; --a-star:#ffe27a;
+  /* B 픽셀 게임 */
+  --b-bg:#16101c; --b-ink:#1a1220; --b-paper:#fff1e8; --b-gold:#ffec27; --b-gold-d:#a88a00; --b-red:#ff004d; --b-green:#008751; --b-dim:#b3a8c2;
+  /* C 픽셀 틀 + 문자 타일 */
+  --c-bg:#d3dfe7; --c-panel:#fbfaf6; --c-ink:#1d2340; --c-map:#121829; --c-red:#c8372f; --c-dim:#646c8a; --c-gold:#f2c14e; --c-tile-wall:#5a6282; --c-tile-floor:#2e3656; --c-tile-tree:#46c26f; --c-tile-trunk:#b07a45; --c-tile-win:#9fd8ff; --c-tile-fire:#ff8a3d;
+  --f-term:'Nanum Gothic Coding', ui-monospace, Menlo, monospace;
+  --f-pix:'Galmuri11', 'Nanum Gothic Coding', ui-monospace, monospace;
+  --f-pixb:'Galmuri11 Bold', 'Galmuri11', ui-monospace, monospace;
+  --f-ui:system-ui, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  color-scheme:dark;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--a-bg);color:var(--a-fg)}
+body[data-v="b"]{background:var(--b-bg)}
+body[data-v="c"]{background:var(--c-bg);color-scheme:light}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px dashed currentColor;outline-offset:2px}
+
+.v{position:relative;min-height:100%;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));
+  padding-right:max(16px, env(safe-area-inset-right, 0px));
+  padding-block:16px calc(132px + env(safe-area-inset-bottom, 0px));}
+
+/* ───────── A 터미널 ───────── */
+.v-a{height:100%;display:flex;flex-direction:column;color:var(--a-fg);font-family:var(--f-term);
+  font-size:clamp(12px, calc((100vw - 32px) / 21), 16px);line-height:1.45;text-shadow:0 0 6px rgba(242,180,90,.35)}
+.v-a::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:2;
+  background:repeating-linear-gradient(to bottom, rgba(0,0,0,.22) 0 1px, transparent 1px 3px)}
+.a-snow{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+.a-screen{position:relative;z-index:1;flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;max-width:42em;width:100%;margin:0 auto}
+.a-head{display:flex;justify-content:space-between;gap:1em;color:var(--a-dim);border-bottom:1px dashed var(--a-dim);padding-bottom:6px}
+.a-out{flex:1;min-height:0;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin}
+.a-line{min-height:1.45em}
+.a-dim{color:var(--a-dim)}
+.a-err{color:var(--a-err)}
+.a-ok{color:var(--a-br)}
+.a-ps{color:var(--a-dim)}
+.a-tree{white-space:pre}
+.a-br{color:var(--a-br)} .a-dot{color:#3e5a33} .a-trunk{color:var(--a-trunk)}
+.a-star{color:var(--a-star);animation:a-blink 1.2s steps(1) infinite}
+.a-light{color:var(--c);font-weight:700;text-shadow:0 0 8px var(--c);animation:a-blink 1.6s steps(1) infinite;animation-delay:var(--d)}
+@keyframes a-blink{50%{opacity:.3}}
+.a-prompt{display:flex;gap:.5em;align-items:center}
+.a-prompt label{color:var(--a-dim);white-space:nowrap}
+.a-prompt input{flex:1;min-width:0;background:transparent;border:0;color:var(--a-fg);font:inherit;caret-color:var(--a-fg);padding:4px 0;text-shadow:inherit}
+.a-prompt input:focus{outline:none}
+.a-prompt:focus-within{box-shadow:0 1px 0 var(--a-dim)}
+.a-chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.a-chips button{flex:none;background:transparent;border:1px solid var(--a-dim);color:var(--a-fg);padding:6px 10px;font-size:.85em;cursor:pointer;text-shadow:inherit}
+.a-chips button:active{background:var(--a-fg);color:var(--a-bg)}
+
+/* ───────── B 픽셀 게임 ───────── */
+.v-b{color:var(--b-paper);font-family:var(--f-pix);font-size:16.5px;line-height:1.6}
+.b-wrap{max-width:448px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.b-title{position:relative;min-height:min(560px, 72vh);display:grid;place-items:center;text-align:center}
+.b-title canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.b-title-inner{position:relative;display:grid;gap:14px;justify-items:center}
+.b-eyebrow{margin:0;color:var(--b-gold);letter-spacing:.08em}
+.b-logo{margin:0;font-family:var(--f-pixb);font-weight:400;font-size:66px;line-height:1;color:var(--b-paper);
+  text-shadow:4px 4px 0 var(--b-red), 8px 8px 0 var(--b-green)}
+.b-logo small{display:block;font-size:16.5px;color:var(--b-dim);text-shadow:none;margin-top:14px;font-family:var(--f-pix)}
+.b-sub{margin:0;color:var(--b-dim)}
+.b-code{display:grid;gap:12px;justify-items:center;margin-top:8px}
+.b-label{font-size:13.75px;color:var(--b-dim)}
+.b-slotwrap{position:relative}
+.b-slots{display:grid;grid-template-columns:repeat(6, 42px);gap:6px}
+.b-slots span{height:52px;display:grid;place-items:center;font-family:var(--f-pixb);font-size:33px;background:var(--b-ink);
+  box-shadow:0 -3px 0 var(--b-paper),0 3px 0 var(--b-paper),-3px 0 0 var(--b-paper),3px 0 0 var(--b-paper)}
+.b-slots span.cur::after{content:"_";animation:a-blink 1s steps(1) infinite;color:var(--b-gold)}
+.b-slotwrap input{position:absolute;inset:0;width:100%;opacity:0;font-size:16px;border:0}
+.b-slotwrap:focus-within .b-slots span{box-shadow:0 -3px 0 var(--b-gold),0 3px 0 var(--b-gold),-3px 0 0 var(--b-gold),3px 0 0 var(--b-gold)}
+.b-hint{margin:0;font-size:13.75px;color:var(--b-dim)}
+.b-link{background:none;border:0;color:var(--b-gold);text-decoration:underline;cursor:pointer;padding:0}
+.b-err{margin:0;min-height:1.6em;color:var(--b-red)}
+.b-btn{background:var(--b-gold);color:var(--b-ink);border:0;padding:10px 14px;cursor:pointer;font-family:var(--f-pixb);
+  box-shadow:0 4px 0 var(--b-gold-d);min-height:44px}
+.b-btn:active,.b-btn[aria-pressed="true"]{transform:translateY(3px);box-shadow:0 1px 0 var(--b-gold-d)}
+.b-btn[aria-pressed="true"]{background:var(--b-paper)}
+.b-start{animation:a-blink 1.4s steps(1) infinite}
+.b-start:focus,.b-start:hover{animation:none}
+.b-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.b-roomname{font-family:var(--f-pixb)}
+.b-members{font-size:13.75px;color:var(--b-dim)}
+#b-cv{display:block;width:100%;aspect-ratio:112/96;image-rendering:pixelated;cursor:pointer;touch-action:manipulation;
+  box-shadow:0 -4px 0 var(--b-paper),0 4px 0 var(--b-paper),-4px 0 0 var(--b-paper),4px 0 0 var(--b-paper)}
+.b-dlg{position:relative;margin-top:8px;background:var(--b-ink);padding:14px 16px 26px;min-height:7.4em;cursor:pointer;
+  box-shadow:0 -4px 0 var(--b-paper),0 4px 0 var(--b-paper),-4px 0 0 var(--b-paper),4px 0 0 var(--b-paper)}
+.b-dlg-text{margin:0;white-space:pre-wrap}
+.b-more{position:absolute;right:12px;bottom:6px;color:var(--b-gold);animation:a-blink 1s steps(1) infinite}
+.b-menu{display:grid;gap:2px;margin-top:8px}
+.b-menu button{background:none;border:0;text-align:left;padding:6px 4px 6px 22px;cursor:pointer;position:relative;color:var(--b-paper)}
+.b-menu button::before{content:"▶";position:absolute;left:2px;color:var(--b-gold);opacity:0}
+.b-menu button:hover::before,.b-menu button:focus-visible::before,.b-menu button:first-child::before{opacity:1}
+.b-actions{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:4px}
+.b-letter{position:fixed;inset:0;z-index:40;background:rgba(10,6,14,.82);display:grid;place-items:center;
+  padding:24px max(16px, env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px))}
+.b-paper{width:min(100%, 400px);background:var(--b-paper);color:var(--b-ink);padding:22px 20px;display:grid;gap:14px;
+  box-shadow:0 -4px 0 var(--b-ink),0 4px 0 var(--b-ink),-4px 0 0 var(--b-ink),4px 0 0 var(--b-ink),0 0 0 8px var(--b-red)}
+.b-pfrom{margin:0;font-family:var(--f-pixb);color:var(--b-red)}
+.b-pbody p{margin:0 0 6px}
+.b-big{font-family:var(--f-pixb);font-size:33px;line-height:1.2;margin:4px 0}
+
+/* ───────── C 픽셀 틀 + 문자 타일 ───────── */
+.v-c{color:var(--c-ink);font-family:var(--f-pix);font-size:16.5px;line-height:1.55}
+.c-snow{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+.c-wrap{position:relative;z-index:1;max-width:460px;margin:0 auto;display:grid;gap:20px}
+.c-win{background:var(--c-panel);border:3px solid var(--c-ink);box-shadow:6px 6px 0 var(--c-ink)}
+.c-bar{background:var(--c-ink);color:var(--c-panel);display:flex;justify-content:space-between;gap:10px;padding:6px 10px;font-family:var(--f-pixb)}
+.c-bar .c-code{color:var(--c-gold);letter-spacing:.1em}
+.c-body{padding:18px 16px;display:grid;gap:12px}
+.c-big{margin:0 0 6px;font-family:var(--f-pixb);font-size:44px;line-height:1}
+.c-big small{font-family:var(--f-pix);font-size:13.75px;color:var(--c-dim);margin-left:8px}
+.c-entry{margin-top:min(14vh, 96px)}
+.c-input{font-family:var(--f-pixb);font-size:27.5px;letter-spacing:.3em;text-transform:uppercase;padding:10px 12px;border:3px solid var(--c-ink);background:#fff;color:var(--c-ink);width:100%}
+.c-btn{background:var(--c-red);color:#fff;border:3px solid var(--c-ink);padding:9px 14px;cursor:pointer;font-family:var(--f-pixb);box-shadow:3px 3px 0 var(--c-ink);min-height:44px}
+.c-btn:active{transform:translate(3px,3px);box-shadow:none}
+.c-ghost{background:var(--c-panel);color:var(--c-ink)}
+.c-hint{margin:0;font-size:13.75px;color:var(--c-dim)}
+.c-link{background:none;border:0;padding:0;color:var(--c-red);text-decoration:underline;cursor:pointer}
+.c-err{margin:0;min-height:1.5em;color:var(--c-red)}
+.c-members{display:flex;flex-wrap:wrap;gap:6px 14px;padding:8px 10px;font-size:13.75px;border-bottom:3px solid var(--c-ink)}
+.c-members .off{color:var(--c-dim)}
+.c-map{container-type:inline-size;background:var(--c-map);display:grid;grid-template-columns:repeat(20, 1fr);padding:6px}
+.c-cell{aspect-ratio:1;display:grid;place-items:center;font-size:4.4cqw;line-height:1;cursor:pointer;user-select:none;-webkit-user-select:none}
+.c-cell.sel{outline:1px solid #ffffff;outline-offset:-1px}
+.c-cell.ok{background:rgba(255,255,255,.08)}
+.g-wall{color:var(--c-tile-wall)} .g-floor{color:var(--c-tile-floor)} .g-tree{color:var(--c-tile-tree)}
+.g-trunk{color:var(--c-tile-trunk)} .g-win{color:var(--c-tile-win)} .g-star{color:var(--c-gold);animation:a-blink 1.2s steps(1) infinite}
+.g-fire{color:var(--c-tile-fire);animation:c-flick .7s steps(1) infinite}
+.g-ent{font-family:var(--f-pixb);text-shadow:0 0 6px currentColor}
+.g-sealed{text-shadow:none;opacity:.75}
+@keyframes c-flick{50%{color:#ffd24a}}
+.c-legend{display:flex;flex-wrap:wrap;gap:4px 12px;padding:8px 10px;font-size:13.75px;color:var(--c-dim);border-top:3px solid var(--c-ink)}
+.c-legend b{color:var(--c-ink);font-family:var(--f-pixb);font-weight:400}
+.c-log{padding:10px 12px;min-height:7.2em;display:grid;align-content:end;gap:4px;font-size:15px}
+.c-log p{margin:0;color:var(--c-dim)}
+.c-log p:last-child{color:var(--c-ink)}
+.c-log .c-act{margin-left:8px;min-height:32px;padding:3px 10px;font-size:13.75px}
+.c-tools{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;padding:0 12px 14px}
+.c-tool{background:var(--c-panel);color:var(--c-ink);border:3px solid var(--c-ink);padding:8px;cursor:pointer;min-height:44px;box-shadow:3px 3px 0 var(--c-ink)}
+.c-tool[aria-pressed="true"]{background:var(--c-ink);color:var(--c-panel);transform:translate(3px,3px);box-shadow:none}
+.c-modal{position:fixed;inset:0;z-index:40;background:rgba(29,35,64,.55);display:grid;place-items:center;
+  padding:24px max(16px, env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px))}
+.c-modal .c-win{width:min(100%, 420px)}
+.c-modal textarea{width:100%;font:inherit;padding:10px;border:3px solid var(--c-ink);background:#fff;color:var(--c-ink);resize:vertical}
+.c-field{border:3px solid var(--c-ink);margin:0;padding:8px 12px 12px;display:grid;gap:6px}
+.c-field legend{padding:0 6px;font-size:13.75px}
+.c-row{display:flex;justify-content:flex-end;gap:10px}
+.c-letter p{margin:0 0 6px}
+
+/* ───────── 시안 전환 막대 (디자인의 일부 아님) ───────── */
+.proto{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom, 0px));z-index:60;
+  width:min(calc(100% - 24px), 460px);background:var(--proto-bg);color:var(--proto-fg);border:2px solid var(--proto-fg);
+  border-radius:16px;box-shadow:0 8px 28px rgba(0,0,0,.4);font-family:var(--f-ui);padding:8px;
+  display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px 8px;align-items:center;text-shadow:none}
+.proto button{border:0;background:var(--proto-soft);color:var(--proto-fg);border-radius:10px;cursor:pointer;min-height:40px;font-family:var(--f-ui)}
+.p-arrow{font-size:22px;line-height:1}
+.p-mid{text-align:center;min-width:0}
+.p-mid strong{display:block;font-size:15px}
+.p-state{display:block;font-size:12px;color:var(--proto-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.p-tools{grid-column:1 / -1;display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.p-tools button{font-size:13px;min-height:34px}
+.p-tools button[aria-pressed="true"]{background:var(--proto-fg);color:var(--proto-bg)}
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation:none !important;transition:none !important}
+}
+</style>
+
+<!-- A 터미널 ASCII -->
+<section class="v v-a" id="v-a" hidden aria-label="시안 A 터미널">
+  <canvas class="a-snow" aria-hidden="true"></canvas>
+  <div class="a-screen">
+    <div class="a-head"><span>tty1 · 겨울방(가제)</span><span class="a-clock"></span></div>
+    <div class="a-out" aria-live="polite"></div>
+    <form class="a-prompt" autocomplete="off">
+      <label for="a-in" class="a-psl">room code:</label>
+      <input id="a-in" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
+    </form>
+    <div class="a-chips"></div>
+  </div>
+</section>
+
+<!-- B 픽셀 게임 -->
+<section class="v v-b" id="v-b" hidden aria-label="시안 B 픽셀 게임">
+  <div class="b-wrap">
+    <div class="b-title">
+      <canvas aria-hidden="true"></canvas>
+      <div class="b-title-inner">
+        <p class="b-eyebrow b-dday"></p>
+        <h1 class="b-logo">겨울방<small>(가제)</small></h1>
+        <p class="b-sub">방 코드를 아는 사람만 들어올 수 있어요</p>
+        <form class="b-code" id="b-form" autocomplete="off">
+          <label class="b-label" for="b-in">방 코드 6자리</label>
+          <div class="b-slotwrap">
+            <div class="b-slots" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+            <input id="b-in" maxlength="6" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
+          </div>
+          <button class="b-btn b-start">▶ 입장하기</button>
+          <p class="b-hint">예시 코드 SNOW25 · <button type="button" class="b-link" data-fill>채우기</button></p>
+          <p class="b-err" role="alert"></p>
+        </form>
+      </div>
+    </div>
+    <div class="b-roomview" hidden>
+      <div class="b-top"><span class="b-roomname">하루와 모모의 겨울방</span><span class="b-members"></span></div>
+      <canvas id="b-cv" role="img" aria-label="겨울방 그림. 양말, 트리, 선물, 창문을 눌러 살펴보세요."></canvas>
+      <div class="b-dlg" tabindex="0" aria-live="polite"><p class="b-dlg-text"></p><div class="b-menu"></div><span class="b-more" aria-hidden="true">▼</span></div>
+      <div class="b-actions">
+        <button class="b-btn" data-act="mail">편지함</button>
+        <button class="b-btn" data-act="orn" aria-pressed="false">장식 달기</button>
+        <button class="b-btn" data-act="who">누가 있나</button>
+      </div>
+    </div>
+  </div>
+  <div class="b-letter" hidden>
+    <div class="b-paper" role="dialog" aria-modal="true" aria-labelledby="b-pfrom">
+      <p class="b-pfrom" id="b-pfrom"></p>
+      <div class="b-pbody"></div>
+      <button class="b-btn" data-close>닫기</button>
+    </div>
+  </div>
+</section>
+
+<!-- C 픽셀 틀 + 문자 타일 -->
+<section class="v v-c" id="v-c" hidden aria-label="시안 C 픽셀 틀과 문자 타일">
+  <canvas class="c-snow" aria-hidden="true"></canvas>
+  <div class="c-wrap">
+    <div class="c-win c-entry">
+      <div class="c-bar"><span>방 찾기</span><span aria-hidden="true">[x]</span></div>
+      <form class="c-body" id="c-form" autocomplete="off">
+        <p class="c-big">겨울방<small>가제</small></p>
+        <label for="c-in">입장 코드</label>
+        <input class="c-input" id="c-in" maxlength="6" autocapitalize="characters" spellcheck="false" enterkeyhint="go" placeholder="______">
+        <button class="c-btn">들어가기</button>
+        <p class="c-hint">예시 코드 SNOW25 · <button type="button" class="c-link" data-fill>채우기</button></p>
+        <p class="c-err" role="alert"></p>
+      </form>
+    </div>
+    <div class="c-room" hidden>
+      <div class="c-win">
+        <div class="c-bar"><span>하루와 모모의 겨울방</span><span class="c-code">SNOW25</span></div>
+        <div class="c-members"></div>
+        <div class="c-map" aria-label="방 지도. 칸을 눌러 살펴보세요."></div>
+        <div class="c-legend"><span><b>@</b> 사람</span><span><b>?</b> 편지</span><span><b>*</b> 장식</span><span><b>$</b> 선물</span><span><b>^</b> 트리</span><span><b>&amp;</b> 벽난로</span></div>
+      </div>
+      <div class="c-win">
+        <div class="c-bar"><span>살펴보기</span><span class="c-modename"></span></div>
+        <div class="c-log" aria-live="polite"></div>
+        <div class="c-tools">
+          <button class="c-tool" data-mode="look" aria-pressed="true">살펴보기</button>
+          <button class="c-tool" data-mode="letter" aria-pressed="false">? 편지 놓기</button>
+          <button class="c-tool" data-mode="orn" aria-pressed="false">* 장식 달기</button>
+          <button class="c-tool" data-mode="gift" aria-pressed="false">$ 선물 놓기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="c-modal" hidden><div class="c-win" role="dialog" aria-modal="true"></div></div>
+</section>
+
+<nav class="proto" aria-label="시안 전환">
+  <button class="p-arrow" id="p-prev" aria-label="이전 시안">‹</button>
+  <div class="p-mid"><strong id="p-label"></strong><span class="p-state" id="p-state"></span></div>
+  <button class="p-arrow" id="p-next" aria-label="다음 시안">›</button>
+  <div class="p-tools">
+    <button id="p-lock" aria-pressed="false">잠금 풀어 보기</button>
+    <button id="p-reset">이 시안 처음으로</button>
+  </div>
+</nav>
+
+<script>
+(() => {
+'use strict';
+// ───────── 공통 예시 데이터 ─────────
+const UNLOCK_AT = new Date('2026-12-25T00:00:00+09:00').getTime();
+const ROOM_CODE = 'SNOW25';
+const RM = matchMedia('(prefers-reduced-motion: reduce)');
+const reduced = () => RM.matches;
+const S = { forceUnlock: false };
+const M = {
+  haru: { name: '하루', color: '#ffcc4d', online: true,  me: true, seen: '지금' },
+  momo: { name: '모모', color: '#ff7aa8', online: true,  seen: '지금' },
+  bori: { name: '보리', color: '#6fd3ff', online: false, seen: '3시간 전' },
+  kong: { name: '콩',   color: '#9be36d', online: false, seen: '어제' },
+};
+const LETTERS = {
+  bori: { locked: false, body: ['하루, 모모!', '올해도 둘이 잘 지내서 내가 다 뿌듯하다.', '연말에 다 같이 붕어빵 먹으러 가자. 내가 산다.', '메리 크리스마스!'] },
+  momo: { locked: true,  body: ['하루에게.', '올겨울에 제일 좋았던 건 퇴근길에 같이 걸은 거야.', '손 시리다면서 내 주머니에 손 넣던 거 아직도 웃겨.', '내년 겨울에도 같이 걷자.', '메리 크리스마스. 모모가.'] },
+  kong: { locked: true,  body: ['둘 다 메리 크리스마스!', '선물은 25일에 열어 봐.', '힌트: 따뜻하고, 두 개다.'] },
+};
+const isOpen = l => !l.locked || S.forceUnlock || Date.now() >= UNLOCK_AT;
+const pad = n => String(n).padStart(2, '0');
+function remain() {
+  const s = Math.floor(Math.max(0, UNLOCK_AT - Date.now()) / 1000);
+  return { d: Math.floor(s / 86400), h: Math.floor(s % 86400 / 3600), m: Math.floor(s % 3600 / 60), s: s % 60 };
+}
+const remainText = () => { const r = remain(); return `${r.d}일 ${pad(r.h)}:${pad(r.m)}:${pad(r.s)}`; };
+const dday = () => Math.max(0, Math.ceil((UNLOCK_AT - Date.now()) / 86400000));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, reduced() ? 0 : ms));
+const onlineCount = () => Object.values(M).filter(m => m.online).length;
+const hasJong = w => { const c = w.charCodeAt(w.length - 1) - 0xac00; return c >= 0 && c <= 11171 && c % 28 !== 0; };
+const iGa = w => w + (hasJong(w) ? '이' : '가');
+const owner = id => `<span style="color:${M[id].color}">${M[id].name}</span>`;
+
+function makeSnow(canvas, opt) {
+  const ctx = canvas.getContext('2d');
+  let flakes = [], raf = 0, w = 0, h = 0;
+  function size() {
+    const r = canvas.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
+    w = r.width; h = r.height;
+    canvas.width = Math.max(1, Math.round(w * dpr)); canvas.height = Math.max(1, Math.round(h * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const n = Math.round(w * h / opt.area);
+    flakes = Array.from({ length: n }, () => ({
+      x: Math.random() * w, y: Math.random() * h, v: opt.speed * (0.4 + Math.random() * 0.9),
+      c: opt.chars ? opt.chars[Math.floor(Math.random() * opt.chars.length)] : null,
+      s: Math.max(1, Math.round(opt.size * (0.5 + Math.random() * 0.7))),
+    }));
+  }
+  function draw() {
+    ctx.clearRect(0, 0, w, h); ctx.fillStyle = opt.color; if (opt.font) ctx.font = opt.font;
+    for (const f of flakes) f.c ? ctx.fillText(f.c, f.x, f.y) : ctx.fillRect(Math.round(f.x), Math.round(f.y), f.s, f.s);
+  }
+  function step() {
+    for (const f of flakes) {
+      f.y += f.v; f.x += Math.sin(f.y / 40) * 0.25;
+      if (f.y > h + 12) { f.y = -12; f.x = Math.random() * w; }
+    }
+    draw(); raf = requestAnimationFrame(step);
+  }
+  return {
+    start() { cancelAnimationFrame(raf); size(); if (reduced()) draw(); else raf = requestAnimationFrame(step); },
+    stop() { cancelAnimationFrame(raf); },
+  };
+}
+
+const V = {};
+
+// ───────── A 터미널 ASCII ─────────
+V.a = (() => {
+  const root = document.getElementById('v-a');
+  const out = root.querySelector('.a-out'), form = root.querySelector('form'), input = root.querySelector('#a-in');
+  const psl = root.querySelector('.a-psl'), chips = root.querySelector('.a-chips'), clock = root.querySelector('.a-clock');
+  const snow = makeSnow(root.querySelector('.a-snow'), { chars: ['*', '.', '+', '.'], color: 'rgba(246,234,214,.2)', font: '14px "Nanum Gothic Coding", monospace', area: 2400, speed: 0.35 });
+  const PS = '~/겨울방 $';
+  const TREE = [
+    '            *',
+    '           /.\\',
+    '          /..o\\',
+    '         /.o...\\',
+    '        /...o..o\\',
+    '       /o.....o..\\',
+    '      /...o...o...\\',
+    '     /.o......o...o\\',
+    '          |___|',
+  ];
+  let scene = 'entry', q = Promise.resolve(), booted = false, grid = [], lights = new Map();
+  const wid = s => [...s].reduce((n, ch) => n + (/[ᄀ-ᇿ㄰-㆏가-힯]/.test(ch) ? 2 : 1), 0);
+  const padW = (s, n) => s + ' '.repeat(Math.max(1, n - wid(s)));
+
+  function initTree() {
+    grid = TREE.map(r => r.split('')); lights = new Map();
+    const owners = ['momo', 'bori', 'momo', 'kong', 'haru', 'momo', 'bori', 'kong', 'haru', 'momo', 'bori'];
+    let i = 0;
+    grid.forEach((row, y) => row.forEach((ch, x) => { if (ch === 'o') { lights.set(y + ',' + x, owners[i++ % owners.length]); row[x] = '.'; } }));
+  }
+  function treeLines() {
+    return grid.map((row, y) => row.map((ch, x) => {
+      const k = y + ',' + x;
+      if (lights.has(k)) return `<span class="a-light" style="--c:${M[lights.get(k)].color};--d:${((x * 7 + y * 13) % 17) / 10}s">o</span>`;
+      if (ch === '*') return '<span class="a-star">*</span>';
+      if (ch === '/' || ch === '\\') return `<span class="a-br">${esc(ch)}</span>`;
+      if (ch === '.') return '<span class="a-dot">.</span>';
+      if (ch === '|' || ch === '_') return `<span class="a-trunk">${ch}</span>`;
+      return ch;
+    }).join(''));
+  }
+  function legend() {
+    const n = {}; for (const v of lights.values()) n[v] = (n[v] || 0) + 1;
+    return '  ' + Object.keys(M).map(id => `<span style="color:${M[id].color}">o</span> ${M[id].name} ${n[id] || 0}`).join('   ');
+  }
+  function line(html = '', cls = '') {
+    const d = document.createElement('div'); d.className = 'a-line ' + cls; d.innerHTML = html;
+    out.appendChild(d); out.scrollTop = out.scrollHeight; return d;
+  }
+  async function lines(arr, delay = 50) { for (const l of arr) { Array.isArray(l) ? line(l[0], l[1]) : line(l); await sleep(delay); } }
+  async function typeLine(text, cls = '', speed = 26) {
+    const d = line('', cls);
+    for (const ch of text) { d.textContent += ch; out.scrollTop = out.scrollHeight; await sleep(speed); }
+  }
+  const enqueue = fn => (q = q.then(fn).catch(e => console.error(e)));
+  function setChips(list) { chips.innerHTML = list.map(c => `<button type="button" data-cmd="${esc(c)}">${esc(c)}</button>`).join(''); }
+
+  async function boot() {
+    out.innerHTML = ''; scene = 'entry'; psl.textContent = 'room code:'; setChips([]); updateBar();
+    await lines([
+      ['NORTH POLE OS 25.12 (tty1)', 'a-dim'],
+      ['눈 오는 밤 서버에 연결했어요.', 'a-dim'],
+      '',
+      '방 코드를 아는 사람만 들어올 수 있어요.',
+      ['예시 코드: SNOW25 (아래 버튼을 눌러도 돼요)', 'a-dim'],
+      '',
+    ], 110);
+    setChips(['SNOW25', 'WRONG1']);
+  }
+  async function run(v) {
+    if (scene === 'entry') {
+      line(`<span class="a-ps">room code:</span> ${esc(v.toUpperCase())}`);
+      if (v.toUpperCase() !== ROOM_CODE) { await sleep(350); line('Login incorrect. 코드가 맞지 않아요.', 'a-err'); return; }
+      await typeLine('확인 중......', 'a-dim', 60);
+      line(`<span class="a-ok">접속했어요.</span> 하루님, 어서 오세요. 지금 ${owner('momo')}님도 와 있어요.`);
+      scene = 'room'; psl.textContent = PS; updateBar();
+      await sleep(250); line('');
+      await exec('tree'); await exec('ls');
+      setChips(['cat 편지_보리.txt', 'cat 편지_모모.txt', 'light --add', 'who', 'ls', 'tree', 'help', 'exit']);
+      return;
+    }
+    await exec(v);
+  }
+  async function exec(raw) {
+    line(`<span class="a-ps">${PS}</span> ${esc(raw)}`);
+    const [c, ...args] = raw.trim().split(/\s+/); const a = args.join(' ');
+    switch (c) {
+      case 'help':
+        return lines([['명령어', 'a-dim'], '  ls             방에 있는 것 보기', '  cat 편지_이름    편지 읽기', '  tree           트리 보기', '  light --add    트리에 불빛 달기', '  who            누가 있는지 보기', '  clear          화면 지우기', '  exit           방에서 나가기'], 20);
+      case 'ls': {
+        const row = (p, o, f, s, cls) => line(esc(padW(p, 5) + padW(o, 6) + padW(f, 15) + s), cls);
+        row('권한', '주인', '이름', '상태', 'a-dim');
+        for (const id of ['bori', 'momo', 'kong']) {
+          const open = isOpen(LETTERS[id]);
+          row(open ? 'r--' : '---', M[id].name, `편지_${M[id].name}.txt`, open ? '지금 읽기 가능' : '12/25에 열림', open ? '' : 'a-dim');
+        }
+        row('rw-', '모두', '트리.txt', `같이 꾸미는 중`);
+        return;
+      }
+      case 'cat': {
+        const name = a.replace(/^편지_/, '').replace(/\.txt$/, '');
+        if (name === '트리') return exec('tree');
+        const id = Object.keys(LETTERS).find(k => M[k].name === name);
+        if (!id) return line(`cat: ${esc(a || '?')}: 그런 파일이 없어요`, 'a-err');
+        const L = LETTERS[id];
+        if (!isOpen(L)) {
+          line(`cat: 편지_${M[id].name}.txt: 아직 열 수 없어요`, 'a-err');
+          line(`  잠금 해제까지 <span data-acount>${remainText()}</span>`);
+          line('  12월 25일 0시에 모두에게 한꺼번에 열려요.', 'a-dim');
+          return;
+        }
+        line('.--------------------------------', 'a-dim');
+        line(`| From. ${owner(id)}`);
+        line('|');
+        for (const t of L.body) await typeLine('| ' + t, '', 24);
+        line('|');
+        line("'-------------------------- 2026.12", 'a-dim');
+        return;
+      }
+      case 'tree':
+        treeLines().forEach(l => line(l, 'a-tree'));
+        line(legend());
+        return;
+      case 'light': {
+        const slots = [];
+        grid.forEach((row, y) => row.forEach((ch, x) => { if (ch === '.' && !lights.has(y + ',' + x)) slots.push(y + ',' + x); }));
+        if (!slots.length) return line('트리에 빈자리가 없어요!', 'a-err');
+        lights.set(slots[Math.floor(Math.random() * slots.length)], 'haru');
+        line(`${owner('haru')}가 불빛을 하나 달았어요. 모모 화면에도 바로 보여요.`);
+        treeLines().forEach(l => line(l, 'a-tree'));
+        line(legend());
+        updateBar();
+        return;
+      }
+      case 'who':
+        line(esc(padW('이름', 6) + padW('터미널', 8) + '마지막 접속'), 'a-dim');
+        Object.entries(M).forEach(([id, m], i) => line(`${owner(id)}${' '.repeat(6 - wid(m.name))}${esc(padW(m.online ? 'tty' + (i + 1) : '-', 8))}${esc(m.seen)}${m.me ? ' (나)' : ''}`));
+        return;
+      case 'clear': out.innerHTML = ''; return;
+      case 'exit': line('방에서 나왔어요.', 'a-dim'); await sleep(500); return boot();
+      case '': return;
+      default: return line(`${esc(c)}: 그런 명령어가 없어요. help를 입력해 보세요.`, 'a-err');
+    }
+  }
+  form.addEventListener('submit', e => { e.preventDefault(); const v = input.value.trim(); input.value = ''; if (v) enqueue(() => run(v)); });
+  chips.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    enqueue(async () => { input.value = ''; for (const ch of b.dataset.cmd) { input.value += ch; await sleep(22); } const v = input.value; input.value = ''; await run(v); });
+  });
+  root.querySelector('.a-screen').addEventListener('click', e => { if (e.target === out || e.target.closest('.a-out')) { if (!getSelection().toString() && matchMedia('(pointer:fine)').matches) input.focus(); } });
+  return {
+    show() { snow.start(); clock.textContent = `12/25까지 D-${dday()}`; if (!booted) { booted = true; initTree(); enqueue(boot); } },
+    hide() { snow.stop(); },
+    reset() { initTree(); enqueue(boot); },
+    refresh() {},
+    tick() { root.querySelectorAll('[data-acount]').forEach(el => { el.textContent = S.forceUnlock ? '열림(시연)' : remainText(); }); },
+    state() { return scene === 'entry' ? '입장 화면' : `방 안 · 불빛 ${lights.size}개`; },
+  };
+})();
+
+// ───────── B 픽셀 게임 ─────────
+V.b = (() => {
+  const root = document.getElementById('v-b');
+  const titleEl = root.querySelector('.b-title'), roomEl = root.querySelector('.b-roomview');
+  const form = root.querySelector('#b-form'), input = root.querySelector('#b-in'), err = root.querySelector('.b-err');
+  const slots = [...root.querySelectorAll('.b-slots span')];
+  const cv = root.querySelector('#b-cv'), ctx = cv.getContext('2d');
+  const dlg = root.querySelector('.b-dlg'), dlgText = root.querySelector('.b-dlg-text'), menu = root.querySelector('.b-menu');
+  const membersEl = root.querySelector('.b-members'), ornBtn = root.querySelector('[data-act="orn"]');
+  const overlay = root.querySelector('.b-letter'), pFrom = root.querySelector('.b-pfrom'), pBody = root.querySelector('.b-pbody');
+  root.querySelector('.b-dday').textContent = `크리스마스까지 D-${dday()}`;
+  const W = 112, H = 96; cv.width = W; cv.height = H;
+  const snow = makeSnow(root.querySelector('.b-title canvas'), { color: 'rgba(255,241,232,.8)', size: 4, area: 1500, speed: 0.6 });
+  const C = {
+    k: '#1a1220', wall: '#2f5d50', wall2: '#295246', trim: '#6e452d', floor: '#8a5a3b', floor2: '#6e452d',
+    win: '#1d2b53', frame: '#c9a27a', snow: '#fff1e8', brick: '#ab5236', brick2: '#7e3b27', mantel: '#5f3a1e',
+    fire1: '#ffa300', fire2: '#ff004d', fire3: '#ffec27', tree: '#008751', treeD: '#005a36', treeL: '#00b543',
+    trunk: '#5f3a1e', gold: '#ffec27', red: '#ff004d', blue: '#29adff', skin: '#ffccaa', hair1: '#3b2a20', hair2: '#6b3a22', boot: '#3b2a20',
+  };
+  const TX = 74;
+  const TIERS = [{ y0: 14, y1: 30, w0: 1, w1: 10 }, { y0: 26, y1: 46, w0: 4, w1: 15 }, { y0: 40, y1: 63, w0: 7, w1: 20 }];
+  const STOCKINGS = [{ id: 'haru', x: 7 }, { id: 'momo', x: 15 }, { id: 'bori', x: 23 }, { id: 'kong', x: 31 }];
+  const STOCK_Y = 42;
+  const STOCKING = ['wwwww..', 'wwwww..', '.ccc...', '.ccc...', '.ccc...', '.ccc...', '.cccc..', '.ccccc.', '..cccc.', '...cc..'];
+  const LOCK = ['.g.', 'g.g', 'ggg', 'gkg', 'ggg'];
+  const PERSON = ['..hhh..', '.hhhhh.', '.hssss.', '.sksks.', '..sss..', '.ccccc.', 'ccccccc', 's.ccc.s', '..ccc..', '..c.c..', '.bb.bb.'];
+  const AVATARS = [{ id: 'haru', x: 97, y: 74, hair: C.hair1 }, { id: 'momo', x: 105, y: 74, hair: C.hair2 }];
+  const ORN0 = [[70, 22, 'momo'], [78, 28, 'bori'], [66, 36, 'momo'], [80, 40, 'kong'], [72, 44, 'haru'], [62, 50, 'momo'], [84, 52, 'bori'], [74, 56, 'kong'], [68, 58, 'haru'], [88, 58, 'momo']];
+  let scene = 'title', mode = 'look', raf = 0, frame = 0, orns = [], flames = Array(16).fill(6), wsnow = [], typing = 0, typingDone = null;
+
+  const px = (x, y, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, 1, 1); };
+  const rect = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+  function sprite(rows, x, y, map) { rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const c = map[r[i]]; if (c) px(x + i, y + j, c); } }); }
+  function halfW(y) {
+    let hw = -1;
+    for (const t of TIERS) if (y >= t.y0 && y <= t.y1) hw = Math.max(hw, Math.round(t.w0 + (t.w1 - t.w0) * (y - t.y0) / (t.y1 - t.y0)));
+    return hw;
+  }
+  const inTree = (x, y) => { const hw = halfW(y); return hw >= 0 && Math.abs(x - TX) <= hw; };
+  function resetSnow() { wsnow = Array.from({ length: 4 + onlineCount() * 7 }, () => ({ x: Math.random() * 26, y: Math.random() * 22, v: 0.12 + Math.random() * 0.25 })); }
+
+  function draw() {
+    rect(0, 0, W, 64, C.wall); for (let x = 2; x < W; x += 6) rect(x, 0, 2, 60, C.wall2);
+    rect(0, 59, W, 4, C.trim); rect(0, 63, W, 1, C.k);
+    rect(0, 64, W, 32, C.floor);
+    for (let y = 71; y < H; y += 8) rect(0, y, W, 1, C.floor2);
+    for (let y = 64, r = 0; y < H; y += 8, r++) for (let x = (r % 2) * 12; x < W; x += 24) rect(x, y, 1, 7, C.floor2);
+    // 창문
+    rect(5, 5, 30, 28, C.frame); rect(7, 7, 26, 24, C.win);
+    rect(27, 9, 3, 3, C.snow); px(27, 9, C.win);
+    ctx.fillStyle = C.snow; for (const f of wsnow) ctx.fillRect(7 + Math.floor(f.x), 7 + Math.floor(f.y), 1, 1);
+    rect(7, 29, 26, 2, C.snow);
+    rect(19, 7, 2, 24, C.frame); rect(7, 18, 26, 2, C.frame); rect(3, 32, 34, 2, C.trim);
+    // 벽난로
+    rect(5, 40, 34, 28, C.brick);
+    for (let y = 40, r = 0; y < 68; y += 4, r++) { rect(5, y, 34, 1, C.brick2); for (let x = 5 + (r % 2) * 4; x < 39; x += 8) rect(x, y, 1, 4, C.brick2); }
+    rect(12, 53, 20, 15, C.k);
+    flames.forEach((h, i) => { for (let j = 0; j < h; j++) px(14 + i, 65 - j, j > h - 3 ? C.fire2 : j > h * 0.45 ? C.fire1 : C.fire3); });
+    rect(13, 65, 18, 3, C.trunk);
+    rect(2, 37, 40, 4, C.mantel); rect(2, 41, 40, 1, C.k);
+    // 양말
+    for (const s of STOCKINGS) {
+      sprite(STOCKING, s.x, STOCK_Y, { w: C.snow, c: M[s.id].color });
+      const L = LETTERS[s.id];
+      if (L && !isOpen(L)) sprite(LOCK, s.x + 1, STOCK_Y + 4, { g: C.gold, k: C.k });
+      if (L && isOpen(L) && (frame >> 4) % 2 === 0) { px(s.x + 5, STOCK_Y + 3, C.snow); px(s.x + 6, STOCK_Y + 2, C.gold); }
+    }
+    // 트리
+    for (let y = 14; y <= 63; y++) {
+      const hw = halfW(y); if (hw < 0) continue; const below = halfW(y + 1);
+      for (let x = TX - hw; x <= TX + hw; x++) {
+        const d = Math.abs(x - TX), edge = d === hw || d > below;
+        px(x, y, edge ? C.treeD : ((x * 7 + y * 3) % 13 === 0 ? C.treeL : C.tree));
+      }
+    }
+    rect(TX - 3, 64, 7, 7, C.trunk);
+    for (let i = -2; i <= 2; i++) { px(TX, 11 + i, C.gold); px(TX + i, 11, C.gold); }
+    px(TX - 1, 10, C.gold); px(TX + 1, 10, C.gold); px(TX - 1, 12, C.gold); px(TX + 1, 12, C.gold);
+    if ((frame >> 5) % 2 === 0) px(TX, 11, C.snow);
+    orns.forEach((o, i) => { rect(o.x, o.y, 2, 2, M[o.by].color); if (((frame >> 5) + i) % 3 === 0) px(o.x, o.y, '#ffffff'); });
+    // 선물
+    rect(56, 66, 12, 10, C.red); rect(61, 66, 2, 10, C.gold); rect(56, 69, 12, 2, C.gold); px(59, 65, C.gold); px(60, 64, C.gold); px(63, 64, C.gold); px(64, 65, C.gold);
+    rect(80, 68, 12, 9, C.blue); rect(85, 68, 2, 9, C.gold); rect(80, 71, 12, 2, C.gold); px(84, 67, C.gold); px(87, 67, C.gold);
+    // 접속 중인 사람
+    AVATARS.forEach((a, i) => {
+      if (!M[a.id].online) return;
+      const bob = reduced() ? 0 : ((frame >> 5) + i) % 2;
+      sprite(PERSON, a.x, a.y - bob, { h: a.hair, s: C.skin, k: C.k, c: M[a.id].color, b: C.boot });
+    });
+    if (mode === 'place') { ctx.strokeStyle = 'rgba(255,236,39,.9)'; ctx.lineWidth = 1; ctx.strokeRect(TX - 21.5, 7.5, 43, 57); }
+  }
+  function loop() {
+    frame++;
+    if (frame % 6 === 0) flames = flames.map(() => 4 + Math.floor(Math.random() * 9));
+    for (const f of wsnow) { f.y += f.v; if (f.y >= 22) { f.y = 0; f.x = Math.random() * 26; } }
+    draw(); raf = requestAnimationFrame(loop);
+  }
+  function startLoop() { cancelAnimationFrame(raf); if (reduced()) draw(); else raf = requestAnimationFrame(loop); }
+
+  function say(text, choices) {
+    clearInterval(typing); menu.innerHTML = ''; dlgText.textContent = '';
+    const chars = [...text]; let i = 0;
+    const done = () => {
+      clearInterval(typing); typingDone = null; dlgText.textContent = text;
+      if (choices) {
+        menu.innerHTML = choices.map((c, j) => `<button type="button" data-i="${j}">${esc(c[0])}</button>`).join('');
+        menu.onclick = e => { const b = e.target.closest('button'); if (b) { e.stopPropagation(); choices[+b.dataset.i][1](); } };
+      }
+    };
+    if (reduced()) return done();
+    typingDone = done;
+    typing = setInterval(() => { dlgText.textContent += chars[i++] || ''; if (i >= chars.length) done(); }, 30);
+    if (reduced()) draw();
+  }
+  dlg.addEventListener('click', () => { if (typingDone) typingDone(); });
+
+  function counts() {
+    const n = {}; orns.forEach(o => { n[o.by] = (n[o.by] || 0) + 1; });
+    return Object.keys(M).map(id => `${M[id].name} ${n[id] || 0}`).join(' · ');
+  }
+  function setMode(m) { mode = m; ornBtn.setAttribute('aria-pressed', m === 'place'); if (reduced()) draw(); updateBar(); }
+  function openLetter(id) {
+    const L = LETTERS[id], m = M[id];
+    pFrom.textContent = `From. ${m.name}`;
+    pBody.innerHTML = isOpen(L)
+      ? L.body.map(t => `<p>${esc(t)}</p>`).join('')
+      : `<p>자물쇠가 걸려 있어요.</p><p class="b-big" data-bcount>${remainText()}</p><p>12월 25일 0시에 방 사람 모두에게 한꺼번에 열려요.</p>`;
+    overlay.hidden = false; overlay.querySelector('[data-close]').focus();
+  }
+  function closeLetter() { overlay.hidden = true; }
+  overlay.addEventListener('click', e => { if (e.target === overlay || e.target.closest('[data-close]')) closeLetter(); });
+
+  function stocking(id) {
+    const m = M[id], L = LETTERS[id];
+    if (id === 'haru') return say('내 양말이다. 방에 있는 사람 누구나 여기에 편지를 넣어 줄 수 있다.');
+    if (isOpen(L)) return say(`${m.name}의 양말이다. 편지가 들어 있다!`, [['편지 읽기', () => openLetter(id)], ['그냥 두기', () => say('양말을 다시 걸어 두었다.')]]);
+    say(`${m.name}의 양말이다. 편지가 들었는데 자물쇠가 걸려 있다.\n12월 25일 0시에 열린다.`, [['자물쇠 보기', () => openLetter(id)], ['그냥 두기', () => say('조금만 더 기다리자.')]]);
+  }
+  function hit(x, y) {
+    for (const a of AVATARS) if (M[a.id].online && x >= a.x && x < a.x + 7 && y >= a.y - 1 && y < a.y + 11) return { t: 'member', id: a.id };
+    for (const s of STOCKINGS) if (x >= s.x - 1 && x < s.x + 8 && y >= STOCK_Y - 1 && y < STOCK_Y + 11) return { t: 'stocking', id: s.id };
+    if (x >= 55 && x < 69 && y >= 63 && y < 77) return { t: 'gift', id: 'kong' };
+    if (x >= 79 && x < 93 && y >= 66 && y < 78) return { t: 'gift', id: 'bori' };
+    if (inTree(x, y) || (Math.abs(x - TX) <= 3 && y >= 8 && y < 71)) return { t: 'tree' };
+    if (x >= 4 && x < 36 && y >= 4 && y < 34) return { t: 'window' };
+    if (x >= 4 && x < 40 && y >= 36 && y < 69) return { t: 'fire' };
+    return null;
+  }
+  cv.addEventListener('click', e => {
+    const r = cv.getBoundingClientRect();
+    const x = Math.floor((e.clientX - r.left) / r.width * W), y = Math.floor((e.clientY - r.top) / r.height * H);
+    if (mode === 'place') {
+      if (inTree(x, y) && inTree(x + 1, y + 1)) {
+        orns.push({ x, y, by: 'haru' }); setMode('look');
+        say(`하루가 노란 장식을 달았다! 모모 화면에도 바로 보인다.\n장식 ${orns.length}개 (${counts()})`);
+      } else say('트리 위를 눌러 주세요.');
+      return;
+    }
+    const h = hit(x, y);
+    if (!h) return say('아무것도 없다.');
+    if (h.t === 'stocking') return stocking(h.id);
+    if (h.t === 'tree') return say(`트리다. 장식 ${orns.length}개가 달려 있다.\n${counts()}`, [['장식 달기', () => { setMode('place'); say('트리에서 장식을 달 곳을 눌러 주세요.'); }]]);
+    if (h.t === 'gift') return say(h.id === 'kong' ? '콩이 두고 간 선물이다. 흔들어 보니 폭신하다.\n12월 25일에 열 수 있다.' : '보리가 두고 간 선물이다. 어디서 붕어빵 냄새가 난다.\n12월 25일에 열 수 있다.');
+    if (h.t === 'window') return say(`창밖에 눈이 내린다. 지금 ${onlineCount()}명이 같이 있어서 눈이 펑펑 온다.\n(접속한 사람이 많을수록 눈이 더 온다)`);
+    if (h.t === 'fire') return say('타닥타닥. 따뜻하다.');
+    if (h.t === 'member') return say(h.id === 'haru' ? '나다. 오늘따라 기분이 좋다.' : '모모다. 지금 이 방에 같이 있다.');
+  });
+  root.querySelector('.b-actions').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'mail') return say('편지함이다. 누구 편지를 볼까?', ['bori', 'momo', 'kong'].map(id => [`${M[id].name}의 편지 ${isOpen(LETTERS[id]) ? '' : '(잠김)'}`, () => openLetter(id)]));
+    if (act === 'orn') { if (mode === 'place') { setMode('look'); return say('장식 달기를 그만두었다.'); } setMode('place'); return say('트리에서 장식을 달 곳을 눌러 주세요.'); }
+    if (act === 'who') return say('지금 방에 하루와 모모가 있다.\n보리는 3시간 전, 콩은 어제 다녀갔다.');
+  });
+
+  function renderSlots() {
+    const v = input.value, focused = document.activeElement === input;
+    slots.forEach((s, i) => { s.textContent = v[i] || ''; s.classList.toggle('cur', focused && i === v.length); });
+  }
+  input.addEventListener('input', () => { input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); err.textContent = ''; renderSlots(); });
+  input.addEventListener('focus', renderSlots); input.addEventListener('blur', renderSlots);
+  root.querySelector('[data-fill]').addEventListener('click', () => { input.value = ROOM_CODE; renderSlots(); });
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    if (input.value !== ROOM_CODE) { err.textContent = '코드가 맞지 않아요. 다시 확인해 주세요.'; return; }
+    input.blur(); scene = 'room'; titleEl.hidden = true; roomEl.hidden = false; snow.stop();
+    membersEl.textContent = `● 하루 · 모모 접속 중`;
+    resetSnow(); startLoop(); updateBar();
+    say('하루와 모모의 겨울방에 들어왔다. 모모도 지금 와 있다.\n방 안의 물건을 눌러 살펴보자.');
+  });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && !overlay.hidden) closeLetter(); });
+
+  function reset() {
+    cancelAnimationFrame(raf); clearInterval(typing);
+    orns = ORN0.map(([x, y, by]) => ({ x, y, by })); scene = 'title'; mode = 'look'; ornBtn.setAttribute('aria-pressed', 'false');
+    titleEl.hidden = false; roomEl.hidden = true; overlay.hidden = true; input.value = ''; err.textContent = ''; renderSlots();
+  }
+  reset();
+  return {
+    show() { if (scene === 'title') snow.start(); else startLoop(); },
+    hide() { snow.stop(); cancelAnimationFrame(raf); },
+    reset() { reset(); snow.start(); },
+    refresh() { if (reduced()) draw(); },
+    tick() { root.querySelectorAll('[data-bcount]').forEach(el => { el.textContent = S.forceUnlock ? '열림(시연)' : remainText(); }); },
+    state() { return scene === 'title' ? '입장 화면' : `방 안${mode === 'place' ? ' · 장식 다는 중' : ''} · 장식 ${orns.length}개`; },
+  };
+})();
+
+// ───────── C 픽셀 틀 + 문자 타일 ─────────
+V.c = (() => {
+  const root = document.getElementById('v-c');
+  const entry = root.querySelector('.c-entry'), room = root.querySelector('.c-room');
+  const form = root.querySelector('#c-form'), input = root.querySelector('#c-in'), err = root.querySelector('.c-err');
+  const mapEl = root.querySelector('.c-map'), logEl = root.querySelector('.c-log'), membersEl = root.querySelector('.c-members');
+  const modal = root.querySelector('.c-modal'), modalBox = modal.querySelector('.c-win'), modeName = root.querySelector('.c-modename');
+  const snow = makeSnow(root.querySelector('.c-snow'), { color: 'rgba(255,255,255,.95)', size: 4, area: 1800, speed: 0.45 });
+  const MAP = [
+    '###==####==####==###',
+    '#..................#',
+    '#........*.........#',
+    '#.......^^^........#',
+    '#......^^*^^.......#',
+    '#.....^*^^^^^......#',
+    '#....^^^^*^^^*.....#',
+    '#........|.........#',
+    '#.......$.$....?...#',
+    '#..?...............#',
+    '#..................#',
+    '#&&&.........?.....#',
+    '####################',
+  ];
+  const OWN = {
+    '15,8': { k: 'letter', by: 'bori' }, '3,9': { k: 'letter', by: 'momo' }, '13,11': { k: 'letter', by: 'kong' },
+    '8,8': { k: 'gift', by: 'kong' }, '10,8': { k: 'gift', by: 'bori' },
+    '9,4': { k: 'orn', by: 'momo' }, '7,5': { k: 'orn', by: 'bori' }, '9,6': { k: 'orn', by: 'haru' }, '13,6': { k: 'orn', by: 'kong' },
+  };
+  const TILE = { '#': ['#', 'g-wall'], '=': ['=', 'g-win'], '.': ['.', 'g-floor'], '^': ['^', 'g-tree'], '|': ['|', 'g-trunk'], '&': ['&', 'g-fire'], '*': ['*', 'g-star'] };
+  const GLYPH = { letter: '?', gift: '$', orn: '*', person: '@' };
+  const MODES = { look: '살펴보기', letter: '편지 놓을 곳 고르는 중', orn: '장식 달 곳 고르는 중', gift: '선물 놓을 곳 고르는 중' };
+  let tiles, ents, sel, mode, logs, scene;
+
+  const entAt = (x, y) => ents.find(e => e.x === x && e.y === y && e.k === 'person') || ents.find(e => e.x === x && e.y === y);
+  const count = k => ents.filter(e => e.k === k).length;
+  function valid(x, y) {
+    const ch = tiles[y][x], e = entAt(x, y);
+    if (mode === 'orn') return ch === '^' && !e;
+    if (mode === 'letter' || mode === 'gift') return ch === '.' && !e;
+    return false;
+  }
+  function render() {
+    let h = '';
+    for (let y = 0; y < tiles.length; y++) for (let x = 0; x < 20; x++) {
+      const e = entAt(x, y); let g, cls, style = '';
+      if (e) { g = GLYPH[e.k]; cls = 'g-ent'; style = ` style="color:${M[e.by].color}"`; if (e.k === 'letter' && !isOpen(e)) cls += ' g-sealed'; }
+      else [g, cls] = TILE[tiles[y][x]];
+      if (sel && sel.x === x && sel.y === y) cls += ' sel';
+      if (mode !== 'look' && valid(x, y)) cls += ' ok';
+      h += `<span class="c-cell ${cls}" data-x="${x}" data-y="${y}"${style}>${esc(g)}</span>`;
+    }
+    mapEl.innerHTML = h;
+    modeName.textContent = MODES[mode];
+    root.querySelectorAll('.c-tool').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
+    updateBar();
+  }
+  function renderMembers() {
+    membersEl.innerHTML = Object.entries(M).map(([id, m]) => `<span class="${m.online ? '' : 'off'}"><b style="color:${m.online ? m.color : 'inherit'}">@</b> ${m.name}${m.me ? '(나)' : ''} ${m.online ? '접속 중' : m.seen}</span>`).join('');
+  }
+  let lastAction = null;
+  function log(msg, action) {
+    logs.push(msg); logs = logs.slice(-4); lastAction = action || null;
+    logEl.innerHTML = logs.map((m, i) => `<p>${m}${i === logs.length - 1 && action ? ` <button type="button" class="c-btn c-ghost c-act">${esc(action[0])}</button>` : ''}</p>`).join('');
+  }
+  logEl.addEventListener('click', e => { if (e.target.closest('.c-act') && lastAction) lastAction[1](); });
+
+  function setMode(m) {
+    mode = m;
+    if (m === 'orn') log('트리(<b>^</b>) 위 빈칸을 눌러 장식을 달아요.');
+    if (m === 'letter') log('바닥(<b>.</b>) 빈칸을 눌러 편지를 놓을 곳을 골라요.');
+    if (m === 'gift') log('바닥(<b>.</b>) 빈칸을 눌러 선물을 놓아요.');
+    render();
+  }
+  root.querySelector('.c-tools').addEventListener('click', e => { const b = e.target.closest('.c-tool'); if (b) setMode(b.dataset.mode === mode ? 'look' : b.dataset.mode); });
+
+  function ornSummary() {
+    const n = {}; ents.filter(e => e.k === 'orn').forEach(e => { n[e.by] = (n[e.by] || 0) + 1; });
+    return Object.keys(M).map(id => `${M[id].name} ${n[id] || 0}`).join(', ');
+  }
+  function describe(x, y) {
+    const e = entAt(x, y), ch = tiles[y][x];
+    if (e) {
+      const m = M[e.by];
+      if (e.k === 'person') return log(e.by === 'haru' ? '<b>@</b> 나(하루). 오늘따라 기분이 좋다.' : `<b>@</b> ${owner(e.by)}. 지금 이 방에 같이 있다.`);
+      if (e.k === 'letter') {
+        if (e.by === 'haru') return log(`<b>?</b> 내가 쓴 편지. ${e.locked ? '12월 25일 0시에 모두에게 열린다.' : '지금 모두 읽을 수 있다.'}`, ['보기', () => openLetter(e)]);
+        if (isOpen(e)) return log(`<b>?</b> ${owner(e.by)}의 편지. 지금 읽을 수 있다.`, ['읽기', () => openLetter(e)]);
+        return log(`<b>?</b> ${owner(e.by)}의 편지. 봉인되어 있다. 12/25 00:00에 열린다.`, ['봉인 보기', () => openLetter(e)]);
+      }
+      if (e.k === 'gift') return log(`<b>$</b> ${owner(e.by)}의 선물. 12월 25일에 열 수 있다.`);
+      if (e.k === 'orn') return log(`<b>*</b> ${iGa(m.name)} 단 장식.`);
+    }
+    const D = {
+      '^': `<b>^</b> 트리. 장식 ${count('orn')}개 (${ornSummary()}).`, '*': '<b>*</b> 별. 트리 꼭대기에서 반짝인다.',
+      '&': '<b>&amp;</b> 벽난로. 타닥타닥.', '=': '<b>=</b> 창문. 밖에 눈이 온다.', '#': '<b>#</b> 벽.',
+      '.': '<b>.</b> 빈 바닥. 아래 버튼으로 무언가 놓을 수 있다.', '|': '<b>|</b> 트리 기둥.',
+    };
+    log(D[ch] || '');
+  }
+  mapEl.addEventListener('click', e => {
+    const c = e.target.closest('.c-cell'); if (!c) return;
+    const x = +c.dataset.x, y = +c.dataset.y; sel = { x, y };
+    if (mode === 'orn') { if (valid(x, y)) { ents.push({ x, y, k: 'orn', by: 'haru' }); mode = 'look'; log(`${owner('haru')}가 트리에 장식(<b>*</b>)을 달았다. 장식 ${count('orn')}개.`); } else log('트리(<b>^</b>) 위 빈칸을 눌러 주세요.'); return render(); }
+    if (mode === 'gift') { if (valid(x, y)) { ents.push({ x, y, k: 'gift', by: 'haru', locked: true }); mode = 'look'; log(`${owner('haru')}가 선물(<b>$</b>)을 놓았다. 12월 25일에 열린다.`); } else log('바닥(<b>.</b>) 빈칸을 눌러 주세요.'); return render(); }
+    if (mode === 'letter') { if (valid(x, y)) openCompose(x, y); else log('바닥(<b>.</b>) 빈칸을 눌러 주세요.'); return render(); }
+    describe(x, y); render();
+  });
+
+  function openModal(html) { modalBox.innerHTML = html; modal.hidden = false; const f = modalBox.querySelector('textarea, [data-close]'); if (f) f.focus(); }
+  function closeModal() { modal.hidden = true; modalBox.innerHTML = ''; }
+  modal.addEventListener('click', e => { if (e.target === modal || e.target.closest('[data-close]')) closeModal(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && !modal.hidden) closeModal(); });
+  function openLetter(e) {
+    const m = M[e.by], readable = isOpen(e) || e.by === 'haru';
+    openModal(`<div class="c-bar"><span>${esc(m.name)}의 편지</span><span>${readable ? '열림' : '봉인'}</span></div>
+      <div class="c-body c-letter">${readable
+        ? e.body.map(t => `<p>${esc(t)}</p>`).join('')
+        : `<p>봉인을 풀려면 기다려야 해요.</p><p class="c-big" data-ccount>${remainText()}</p><p class="c-hint">12월 25일 0시에 방 사람 모두에게 한꺼번에 열려요.</p>`}
+        <div class="c-row"><button type="button" class="c-btn c-ghost" data-close>닫기</button></div></div>`);
+  }
+  function openCompose(x, y) {
+    openModal(`<div class="c-bar"><span>편지 쓰기</span><span>${x},${y}</span></div>
+      <form class="c-body" id="c-cform">
+        <label for="c-text">편지</label>
+        <textarea id="c-text" rows="4">모모, 올해도 고마워.\n메리 크리스마스!</textarea>
+        <fieldset class="c-field"><legend>언제 열 수 있게 할까요?</legend>
+          <label><input type="radio" name="c-lock" value="xmas" checked> 12월 25일 0시에</label>
+          <label><input type="radio" name="c-lock" value="now"> 지금 바로</label>
+        </fieldset>
+        <div class="c-row"><button type="button" class="c-btn c-ghost" data-close>취소</button><button class="c-btn">방에 놓기</button></div>
+      </form>`);
+    modalBox.querySelector('#c-cform').addEventListener('submit', ev => {
+      ev.preventDefault();
+      const text = modalBox.querySelector('#c-text').value.trim() || '메리 크리스마스!';
+      const locked = modalBox.querySelector('input[name="c-lock"]:checked').value === 'xmas';
+      ents.push({ x, y, k: 'letter', by: 'haru', locked, body: text.split('\n') });
+      closeModal(); mode = 'look'; sel = { x, y };
+      log(`${owner('haru')}가 편지(<b>?</b>)를 놓았다. ${locked ? '12월 25일 0시에 열린다.' : '지금 바로 읽을 수 있다.'}`);
+      render();
+    });
+  }
+
+  input.addEventListener('input', () => { input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); err.textContent = ''; });
+  root.querySelector('[data-fill]').addEventListener('click', () => { input.value = ROOM_CODE; input.focus(); });
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    if (input.value !== ROOM_CODE) { err.textContent = '코드가 맞지 않아요. 다시 확인해 주세요.'; return; }
+    input.blur(); scene = 'room'; entry.hidden = true; room.hidden = false;
+    renderMembers(); log(`하루와 모모의 겨울방에 들어왔다. ${owner('momo')}도 지금 와 있다. 칸을 눌러 살펴보자.`); render();
+  });
+
+  function reset() {
+    tiles = MAP.map(r => [...r]); ents = []; sel = null; mode = 'look'; logs = []; scene = 'entry';
+    tiles.forEach((row, y) => row.forEach((ch, x) => {
+      const o = OWN[x + ',' + y]; if (!o) return;
+      const L = o.k === 'letter' ? LETTERS[o.by] : null;
+      ents.push({ x, y, k: o.k, by: o.by, locked: L ? L.locked : o.k === 'gift', body: L ? L.body : null });
+      row[x] = o.k === 'orn' ? '^' : '.';
+    }));
+    ents.push({ x: 5, y: 9, k: 'person', by: 'haru' }, { x: 12, y: 9, k: 'person', by: 'momo' });
+    entry.hidden = false; room.hidden = true; closeModal(); input.value = ''; err.textContent = '';
+  }
+  reset();
+  return {
+    show() { snow.start(); },
+    hide() { snow.stop(); },
+    reset() { reset(); updateBar(); },
+    refresh() { if (scene === 'room') render(); },
+    tick() { root.querySelectorAll('[data-ccount]').forEach(el => { el.textContent = S.forceUnlock ? '열림(시연)' : remainText(); }); },
+    state() { return scene === 'entry' ? '입장 화면' : `방 안 · ${MODES[mode]} · 물건 ${ents.length - 2}개`; },
+  };
+})();
+
+// ───────── 시안 전환 막대 ─────────
+const ORDER = ['a', 'b', 'c'];
+const NAMES = { a: '터미널 ASCII', b: '픽셀 게임', c: '픽셀 틀 + 문자 타일' };
+const label = document.getElementById('p-label'), stateEl = document.getElementById('p-state'), lockBtn = document.getElementById('p-lock');
+let cur = null;
+function updateBar() {
+  if (!cur) return;
+  label.textContent = `${cur.toUpperCase()} · ${NAMES[cur]}`;
+  stateEl.textContent = `${V[cur].state()} · 잠금 ${S.forceUnlock ? '풀림(시연)' : remainText() + ' 남음'}`;
+  lockBtn.textContent = S.forceUnlock ? '잠금 되돌리기' : '잠금 풀어 보기';
+  lockBtn.setAttribute('aria-pressed', S.forceUnlock);
+}
+function show(k) {
+  if (!V[k]) k = 'a';
+  if (cur === k) return;
+  if (cur) { V[cur].hide(); document.getElementById('v-' + cur).hidden = true; }
+  cur = k; document.getElementById('v-' + k).hidden = false; document.body.dataset.v = k;
+  V[k].show();
+  try { history.replaceState(null, '', '#' + k); } catch (e) { /* 미리보기 등에서는 무시 */ }
+  updateBar();
+}
+const step = d => show(ORDER[(ORDER.indexOf(cur) + d + ORDER.length) % ORDER.length]);
+document.getElementById('p-prev').addEventListener('click', () => step(-1));
+document.getElementById('p-next').addEventListener('click', () => step(1));
+document.getElementById('p-reset').addEventListener('click', () => { V[cur].reset(); V[cur].show(); updateBar(); });
+lockBtn.addEventListener('click', () => { S.forceUnlock = !S.forceUnlock; V[cur].refresh(); V[cur].tick(); updateBar(); });
+addEventListener('keydown', e => {
+  if (e.target.closest('input, textarea, [contenteditable]')) return;
+  if (e.key === 'ArrowLeft') step(-1);
+  if (e.key === 'ArrowRight') step(1);
+});
+addEventListener('hashchange', () => show(location.hash.slice(1)));
+setInterval(() => { if (cur) { V[cur].tick(); updateBar(); } }, 1000);
+show((location.hash || '#a').slice(1));
+})();
+</script>
