@@ -8,9 +8,28 @@
 ## 시작
 
 ```sh
-mise run setup    # 도구와 커밋 훅 설치
+mise run setup    # 도구, 커밋 훅, 의존성(잠금 파일 그대로) 설치
 mise run doctor   # 개발 환경 점검
+mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 ```
+
+## 개발 명령
+
+| 명령 | 하는 일 |
+|---|---|
+| `mise run dev` | Vite 개발 서버. Worker(`worker/`)는 로컬 workerd에서 돌고 `DB` 바인딩은 `.wrangler/state`의 로컬 D1(SQLite)에 붙는다 |
+| `mise run typecheck` | `worker-configuration.d.ts`가 `wrangler.jsonc`와 맞는지 확인하고 화면·Worker·설정 파일을 타입 검사 |
+| `mise run build` | `dist/client`(정적 자산)와 `dist/worker`(Worker) 빌드 |
+| `mise run smoke` | 빌드 결과를 `vite preview`로 띄워 앱 셸, `/api/health`(Worker와 D1), API 404를 확인. `mise run smoke dev`는 개발 서버로 확인 |
+| `mise run check` | PR CI와 같은 순서로 타입 검사, 빌드, smoke |
+
+`wrangler.jsonc`의 바인딩이나 호환 날짜를 바꾸면 `pnpm cf-typegen`으로 Worker 타입을 다시 만든다. 원격 D1 생성과 배포는 아직 붙이지 않았다.
+
+## 구성
+
+- `src/` 화면(React), `worker/` API(Cloudflare Worker), `shared/` 둘이 함께 쓰는 타입
+- `wrangler.jsonc` Worker 설정. `/api/*`는 Worker가, 나머지는 정적 자산과 SPA 대체(`index.html`)가 처리한다
+- 버전: 도구는 `mise.toml`, 의존성은 `pnpm-lock.yaml`. `pnpm-workspace.yaml`이 7일 숙성(`minimumReleaseAge`)과 설치 스크립트 허용 목록을 정한다
 
 ## 라이선스
 

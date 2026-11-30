@@ -14,11 +14,12 @@ bad()  { printf '  \033[31mFAIL\033[0m  %s\n' "$*"; failures=$((failures + 1)); 
 echo "도구"
 missing=$(mise ls --no-global --current --missing 2>/dev/null)
 if [[ -z $missing ]]; then ok "mise.toml의 도구가 모두 설치됨"; else bad "설치 안 된 도구가 있습니다: 'mise install' ($(echo "$missing" | awk '{print $1}' | tr '\n' ' '))"; fi
-for t in gitleaks lefthook; do
+for t in gitleaks lefthook node pnpm; do
   want=$(mise which "$t" 2>/dev/null); got=$(command -v "$t" 2>/dev/null)
+  case $t in node|pnpm) ver_arg=--version ;; *) ver_arg=version ;; esac
   if [[ -z $got ]]; then bad "$t: 실행할 수 없습니다 (mise install 후 셸에서 mise activate 필요)"
   elif [[ -n $want && $got != "$want" && $got != *"/mise/shims/$t" ]]; then bad "$t: mise가 고정한 버전이 아닌 $got 이 실행됩니다"
-  else ok "$t $("$t" version 2>/dev/null | head -1)"; fi
+  else ok "$t $("$t" "$ver_arg" 2>/dev/null | head -1)"; fi
 done
 
 echo "비밀값 보호"
@@ -51,8 +52,9 @@ else
   fi
 fi
 
-# echo "저장소별 점검"
-# 예: if docker info >/dev/null 2>&1; then ok "Docker 실행 중"; else bad "Docker를 실행하세요"; fi
+echo "저장소별 점검"
+if [[ -f node_modules/.modules.yaml ]]; then ok "의존성 설치됨(node_modules)"
+else warn "의존성이 없습니다: pnpm install --frozen-lockfile"; fi
 
 echo
 if (( failures )); then printf '\033[31m%d개 항목이 실패했습니다.\033[0m\n' "$failures"; exit 1; fi
