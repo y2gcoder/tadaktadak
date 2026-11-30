@@ -152,6 +152,14 @@
   min-block-size: 1.5em;
 }
 
+.tree-editor__connection {
+  padding: 0.25rem 0.5rem;
+  border-inline-start: 3px solid var(--editor-gold);
+  background: #3a2d38;
+  color: var(--editor-gold);
+  font-size: 0.875rem;
+}
+
 .tree-editor button {
   box-sizing: border-box;
   min-inline-size: 44px;

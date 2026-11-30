@@ -268,7 +268,7 @@ function TreeEditor({
           ? "장식을 불러오지 못했어요. 다시 시도하는 중…"
           : "장식을 불러오는 중…"
         : snapshot.connection === "retrying"
-          ? "연결이 불안정해요. 다시 불러오는 중… 내 변경은 저장되면 그대로 남아요."
+          ? "연결이 불안정해요. 장식을 다시 불러오는 중…"
           : null;
   const disabled = snapshot.phase !== "ready";
 
@@ -342,8 +342,13 @@ function TreeEditor({
         })}
       </div>
 
+      {status && (
+        <p className="tree-editor__connection" role="status">
+          {status}
+        </p>
+      )}
       <p className="tree-editor__status" role="status">
-        {status ?? message ?? (selected ? "트리를 눌러 옮길 자리를 고르세요." : tool ? "트리를 눌러 장식을 다세요." : "")}
+        {message ?? (selected ? "트리를 눌러 옮길 자리를 고르세요." : tool ? "트리를 눌러 장식을 다세요." : "")}
       </p>
 
       {selected ? (
