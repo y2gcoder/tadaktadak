@@ -171,7 +171,7 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
         <GiftComposer
           roomId={room.id}
           opened={gifts.gifts?.open ?? false}
-          onSent={({ id, body }) => gifts.addLocal({ id, body, from: { id: me.id, name: me.name } })}
+          onSent={(gift) => gifts.addLocal({ ...gift, from: { id: me.id, name: me.name } })}
           onClose={() => setGiftView(null)}
         />
       )}

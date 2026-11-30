@@ -64,6 +64,7 @@ export TADAK_PERSIST_DIR=$state
 ./node_modules/.bin/wrangler d1 migrations apply DB --local --persist-to "$state" >"$log" 2>&1 \
   || fail "임시 D1 마이그레이션 적용 실패"
 echo "ok    임시 D1에 마이그레이션 적용"
+node scripts/gift-migration-flow.mjs || fail "기존 선물의 D1 마이그레이션 점검 실패"
 
 # .bin/vite는 node를 exec하므로 $!가 서버 프로세스 자신이다(정리할 때 이 PID를 끈다).
 # 준비 판정에서 로그의 주소를 찾으므로 색 코드를 끈다(CI는 FORCE_COLOR로 색을 켤 수 있다).

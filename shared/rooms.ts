@@ -46,6 +46,7 @@ export type ApiErrorCode =
   | "cards_locked"
   | "card_not_found"
   | "invalid_gift_body"
+  | "invalid_gift_item"
   | "gift_conflict"
   | "code_not_found"
   | "invalid_personal_code"

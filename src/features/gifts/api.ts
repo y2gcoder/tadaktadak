@@ -28,7 +28,7 @@ export const giftApi = {
     return { gifts: (await res.json()) as GiftsResponse, etag: res.headers.get("ETag") };
   },
   async leave(roomId: string, gift: LeaveGiftRequest, signal: AbortSignal): Promise<LeaveGiftResponse> {
-    const res = await send(base(roomId), {
+    const res = await send(`${base(roomId)}/items`, {
       method: "POST",
       signal,
       headers: { "Content-Type": "application/json" },

@@ -62,6 +62,81 @@ async function fixture(rooms, devices = []) {
   return { db, env: { DB: binding }, ids, cookies, setNow: (value) => { now = value; } };
 }
 
+async function verifyItemBoundary() {
+  const { db, env, ids, cookies, setNow } = await fixture({ room: ["픽셀 선물 주인", "픽셀 선물 친구"], foreign: ["다른 방 손님"] });
+  const path = `/api/rooms/${ids.room}/gifts`;
+  const call = (who, method, data, { legacy = false, headers = {} } = {}) => {
+    const url = method === "POST" && !legacy ? path + "/items" : path;
+    return routeGifts(new Request("http://localhost" + url, {
+      method,
+      headers: {
+        ...(who && { Cookie: cookies[who] }),
+        ...(data && { "Content-Type": "application/json" }),
+        ...headers,
+      },
+      body: data && JSON.stringify(data),
+    }), env, url);
+  };
+  const owner = "픽셀 선물 주인";
+  const friend = "픽셀 선물 친구";
+  const cocoa = { giftId: "a".repeat(32), item: "cocoa" };
+  const cookie = { giftId: "b".repeat(32), item: "cookie", body: "따뜻한 한마디" };
+  const old = { giftId: "c".repeat(32), body: "글 전용 선물" };
+  const star = { giftId: "d".repeat(32), item: "star", body: " \n\t " };
+  try {
+    const first = await call(owner, "POST", cocoa);
+    assert.equal(first?.status, 201, "공개 1ms 전 한마디가 없는 코코아 저장");
+    await json(first, 201, { id: cocoa.giftId });
+    await json(await call(owner, "POST", { ...cocoa, body: "  " }), 200, { id: cocoa.giftId });
+    await json(await call(owner, "POST", { ...cocoa, body: "달라진 글" }), 409, { error: "gift_conflict" });
+    await json(await call(owner, "POST", { ...cocoa, item: "star" }), 409, { error: "gift_conflict" });
+    await json(await call(friend, "POST", cookie), 201, { id: cookie.giftId });
+    await json(await call(friend, "POST", { ...cookie, body: " " + cookie.body + "\n" }), 200, { id: cookie.giftId });
+    await json(await call(friend, "POST", { ...cookie, item: "star" }), 409, { error: "gift_conflict" });
+    await json(await call(owner, "POST", old, { legacy: true }), 201, { id: old.giftId });
+    await json(await call(owner, "POST", old, { legacy: true }), 200, { id: old.giftId });
+    await json(await call(owner, "POST", { ...old, item: "cocoa" }), 409, { error: "gift_conflict" });
+    await json(await call(friend, "POST", cookie, { legacy: true }), 409, { error: "gift_conflict" });
+    for (const item of [undefined, null, 3, [], "snow", "COCOA"]) {
+      await json(await call(owner, "POST", { ...star, item }), 400, { error: "invalid_gift_item" });
+    }
+    for (const body of [null, 3, [], "제어\u0007문자", "🎁".repeat(201)]) {
+      await json(await call(owner, "POST", { ...star, body }), 400, { error: "invalid_gift_body" });
+    }
+    for (const who of [undefined, "다른 방 손님"]) {
+      await json(await call(who, "POST", star), 404, { error: "room_not_found" });
+    }
+    await json(await call(owner, "POST", star, { headers: { Origin: "https://example.test" } }), 403, { error: "forbidden_origin" });
+    const wrapped = await call(owner, "GET");
+    const preETag = wrapped.headers.get("ETag");
+    const locked = { open: false, opensAt: AT, gifts: [cocoa, cookie, old].map(({ giftId }) => ({ id: giftId })) };
+    await json(wrapped, 200, locked);
+    await json(await call(friend, "GET"), 200, locked);
+    assert.equal((await call(friend, "GET", undefined, { headers: { "If-None-Match": preETag } })).status, 304);
+
+    const from = (name) => ({ id: ids[name], name });
+    const gifts = [
+      { id: cocoa.giftId, item: "cocoa", body: "", from: from(owner) },
+      { id: cookie.giftId, item: "cookie", body: cookie.body, from: from(friend) },
+      { id: old.giftId, body: old.body, from: from(owner) },
+    ];
+    setNow(AT);
+    const open = await call(friend, "GET", undefined, { headers: { "If-None-Match": preETag } });
+    const openETag = open.headers.get("ETag");
+    assert.notEqual(openETag, preETag);
+    await json(open, 200, { open: true, opensAt: AT, gifts });
+    setNow(AFTER);
+    assert.equal((await call(owner, "GET", undefined, { headers: { "If-None-Match": openETag } })).status, 304);
+    await json(await call(friend, "POST", star), 201, { id: star.giftId });
+    gifts.push({ id: star.giftId, item: "star", body: "", from: from(friend) });
+    await json(await call(owner, "GET", undefined, { headers: { "If-None-Match": openETag } }), 200, { open: true, opensAt: AT, gifts });
+    assert.equal(db.prepare("select count(*) as n from gifts").get().n, 4);
+    console.log("ok    픽셀 아이템: 선택 검증·빈/공백 한마디·본문/아이템 재시도·구형 글 전송·권한·공개 경계·ETag");
+  } finally {
+    db.close();
+  }
+}
+
 async function verifyClock() {
   const { db, env, ids, cookies, setNow } = await fixture(
     { room: ["방장 선물러", "친구 선물러", "제3자 구경꾼", "나갈 선물러"], foreign: ["다른 방 사람"], empty: ["빈 방 사람"] },
@@ -188,32 +263,34 @@ async function verifyWorker() {
   const friend = await join(owner.state.room.code, "선물 친구");
   const third = await join(owner.state.room.code, "선물 구경");
   const path = `/api/rooms/${owner.state.room.id}/gifts`;
+  const write = path + "/items";
   const gifts = [
-    { giftId: "a".repeat(32), body: "실제 Worker 첫 선물 1a2b", who: owner },
-    { giftId: "b".repeat(32), body: "실제 Worker 친구 선물\n두 줄 3c4d", who: friend },
-    { giftId: "c".repeat(32), body: "실제 Worker 방장 두 번째 5e6f", who: owner },
+    { giftId: "a".repeat(32), item: "cocoa", body: "실제 Worker 첫 선물 1a2b", who: owner },
+    { giftId: "b".repeat(32), item: "cookie", body: "실제 Worker 친구 선물\n두 줄 3c4d", who: friend },
+    { giftId: "c".repeat(32), item: "star", body: "", who: owner },
   ];
   const roomNotFound = { error: "room_not_found" };
 
   const empty = await json(await get(path, owner.cookie), 200);
   assert.deepEqual(empty.gifts, []);
-  for (const { giftId, body, who } of gifts) {
-    await json(await hidden(await post(path, { giftId, body }, who.cookie), [body]), 201, { id: giftId });
+  for (const { giftId, item, body, who } of gifts) {
+    await json(await hidden(await post(write, { giftId, item, body }, who.cookie), [item, body].filter(Boolean)), 201, { id: giftId });
   }
-  await json(await post(path, { giftId: gifts[1].giftId, body: gifts[1].body }, friend.cookie), 200, { id: gifts[1].giftId });
-  await json(await post(path, { giftId: gifts[1].giftId, body: "다른 글" }, friend.cookie), 409, { error: "gift_conflict" });
-  await json(await post(path, { giftId: "d".repeat(32), body: "세션 없음" }), 404, roomNotFound);
-  await json(await post(path, { giftId: "d".repeat(32), body: "다른 방" }, foreign.cookie), 404, roomNotFound);
-  await json(await post(path, { giftId: "d".repeat(32), body: "다른 출처" }, friend.cookie, { Origin: "https://example.test" }), 403, { error: "forbidden_origin" });
-  console.log("ok    Worker·D1에서 선물 여러 개 남기기, 재시도 중복 저장 방지, 다른 글 409, 세션 없음·다른 방 404, 다른 출처 403");
+  await json(await post(write, { giftId: gifts[1].giftId, item: "cookie", body: gifts[1].body }, friend.cookie), 200, { id: gifts[1].giftId });
+  await json(await post(write, { giftId: gifts[1].giftId, item: "cookie", body: "다른 글" }, friend.cookie), 409, { error: "gift_conflict" });
+  await json(await post(write, { giftId: gifts[1].giftId, item: "star", body: gifts[1].body }, friend.cookie), 409, { error: "gift_conflict" });
+  await json(await post(write, { giftId: "d".repeat(32), item: "star", body: "세션 없음" }), 404, roomNotFound);
+  await json(await post(write, { giftId: "d".repeat(32), item: "star", body: "다른 방" }, foreign.cookie), 404, roomNotFound);
+  await json(await post(write, { giftId: "d".repeat(32), item: "star", body: "다른 출처" }, friend.cookie, { Origin: "https://example.test" }), 403, { error: "forbidden_origin" });
+  console.log("ok    Worker·D1에서 세 아이템 선물 남기기, 재시도 중복 저장 방지, 다른 글·아이템 409, 세션 없음·다른 방 404, 다른 출처 403");
 
   const first = await get(path, third.cookie);
   const open = (await first.clone().json()).open;
   assert.equal(open, Date.now() >= Date.parse(AT));
   const names = [owner.state.me.name, friend.me.name];
-  const secrets = gifts.map(({ body }) => body).concat(names, [owner.state.me.id, friend.me.id]);
+  const secrets = gifts.flatMap(({ item, body }) => [item, body]).filter(Boolean).concat(names, [owner.state.me.id, friend.me.id]);
   const expected = open
-    ? { open: true, opensAt: AT, gifts: gifts.map(({ giftId, body, who }) => ({ id: giftId, from: { id: who.state?.me.id ?? who.me.id, name: who.state?.me.name ?? who.me.name }, body })) }
+    ? { open: true, opensAt: AT, gifts: gifts.map(({ giftId, item, body, who }) => ({ id: giftId, from: { id: who.state?.me.id ?? who.me.id, name: who.state?.me.name ?? who.me.name }, item, body })) }
     : { open: false, opensAt: AT, gifts: gifts.map(({ giftId }) => ({ id: giftId })) };
   const etag = first.headers.get("ETag");
   for (const who of [owner, friend, third]) {
@@ -225,8 +302,8 @@ async function verifyWorker() {
   for (const cookie of [foreign.cookie, undefined]) await json(await hidden(await get(path, cookie), secrets), 404, roomNotFound);
   await json(await get(`/api/rooms/${foreign.state.room.id}/gifts`, foreign.cookie), 200, { open, opensAt: AT, gifts: [] });
   console.log(open
-    ? "ok    Worker·D1에서 공개 뒤 같은 방 세 참여자 모두 남긴 순서대로 글과 보낸 사람 이름, ETag 304, 다른 방·세션 없음 404"
-    : "ok    Worker·D1에서 공개 전 같은 방 세 참여자 모두 상자 ID만(글·보낸 사람 없음), ETag 304, 다른 방·세션 없음 404, 빈 방 빈 목록");
+    ? "ok    Worker·D1에서 공개 뒤 같은 방 세 참여자 모두 남긴 순서대로 아이템·글·보낸 사람 이름, ETag 304, 다른 방·세션 없음 404"
+    : "ok    Worker·D1에서 공개 전 같은 방 세 참여자 모두 상자 ID만(아이템·글·보낸 사람 없음), ETag 304, 다른 방·세션 없음 404, 빈 방 빈 목록");
 }
 
 // 빌드한 Worker를 그대로 부르고 D1 자리에 고정 시각 SQLite를 붙인다. 브라우저마다 쿠키를 따로 둔다.
@@ -255,17 +332,17 @@ async function verifyBuiltWorker() {
     await json(await stranger("POST", "/api/rooms", { name: "빌드 다른 방" }), 201);
     const path = `/api/rooms/${room.room.id}/gifts`;
     const gifts = [
-      [owner, room.me, { giftId: "e".repeat(32), body: "빌드 방장 선물 7a8b" }],
+      [owner, room.me, { giftId: "e".repeat(32), item: "cocoa", body: "빌드 방장 선물 7a8b" }],
       [friend, friendState.me, { giftId: "f".repeat(32), body: "빌드 친구 선물 9c0d" }],
     ];
-    const gone = { giftId: "0".repeat(32), body: "빌드 내보낸 사람 선물 1e2f" };
+    const gone = { giftId: "0".repeat(32), item: "star", body: "빌드 내보낸 사람 선물 1e2f" };
     for (const [index, [who, , gift]] of gifts.entries()) {
       now = new Date(Date.parse(BEFORE) - 10 + index).toISOString();
-      await json(await who("POST", path, gift), 201, { id: gift.giftId });
+      await json(await who("POST", gift.item ? path + "/items" : path, gift), 201, { id: gift.giftId });
     }
-    await json(await removed("POST", path, gone), 201, { id: gone.giftId });
+    await json(await removed("POST", path + "/items", gone), 201, { id: gone.giftId });
     await json(await owner("DELETE", `/api/rooms/${room.room.id}/participants/${removedState.me.id}`), 200);
-    const secrets = gifts.map(([, me, gift]) => [gift.body, me.name, me.id]).flat().concat(gone.body, removedState.me.name);
+    const secrets = gifts.map(([, me, gift]) => [gift.item, gift.body, me.name, me.id]).flat().filter(Boolean).concat(gone.body, removedState.me.name);
 
     now = BEFORE;
     for (const who of [owner, friend]) {
@@ -275,18 +352,19 @@ async function verifyBuiltWorker() {
       now = time;
       for (const who of [owner, friend]) {
         await json(await hidden(await who("GET", path), [gone.body, removedState.me.name]), 200, {
-          open: true, opensAt: AT, gifts: gifts.map(([, me, g]) => ({ id: g.giftId, from: { id: me.id, name: me.name }, body: g.body })),
+          open: true, opensAt: AT, gifts: gifts.map(([, me, g]) => ({ id: g.giftId, from: { id: me.id, name: me.name }, body: g.body, ...(g.item && { item: g.item }) })),
         });
       }
       for (const who of [removed, stranger, anonymous]) await json(await hidden(await who("GET", path), secrets), 404, { error: "room_not_found" });
     }
     assert.equal(db.prepare("select count(*) as n from gifts").get().n, 3);
-    console.log("ok    빌드한 Worker: 공개 1ms 전 상자만, 정각·1ms 후 두 참여자 모두 글과 이름, 내보낸 사람 선물 숨김, 내보낸 사람·다른 방·세션 없음 404");
+    console.log("ok    빌드한 Worker: 공개 1ms 전 상자만, 정각·1ms 후 두 참여자 모두 아이템 선물·기존 글 선물 열람, 내보낸 사람 선물 숨김, 내보낸 사람·다른 방·세션 없음 404");
   } finally {
     db.close();
   }
 }
 
+await verifyItemBoundary();
 await verifyClock();
 if (base) await verifyWorker();
 if (mode === "preview") await verifyBuiltWorker();

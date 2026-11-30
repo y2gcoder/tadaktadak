@@ -3,7 +3,10 @@
 import {
   GIFTS_OPEN_AT,
   isGiftId,
+  isGiftItem,
   normalizeGiftBody,
+  normalizeOptionalGiftBody,
+  type GiftItem,
   type GiftsResponse,
   type LeaveGiftResponse,
 } from "../shared/gifts.ts";
@@ -11,28 +14,38 @@ import { isRoomId } from "../shared/rooms.ts";
 import { apiError, json, readJsonBody, sha256Hex } from "./http.ts";
 import { readSession } from "./session.ts";
 
-const GIFTS_PATH = /^\/api\/rooms\/([^/]+)\/gifts$/;
+const GIFTS_PATH = /^\/api\/rooms\/([^/]+)\/gifts(\/items)?$/;
 const CURRENT_TIME = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+// 기존 body CHECK를 유지한다. 정규화한 글에는 공백 한 칸만 남을 수 없다.
+const NO_MESSAGE = " ";
 
-// /api/rooms/:roomId/gifts 요청이면 응답을, 아니면 null을 돌려준다(index.ts가 404로 처리).
 export async function routeGifts(request: Request, env: Env, pathname: string): Promise<Response | null> {
-  const roomId = GIFTS_PATH.exec(pathname)?.[1];
+  const [, roomId, itemPath] = GIFTS_PATH.exec(pathname) ?? [];
   if (!roomId || !isRoomId(roomId)) return null;
-  if (request.method === "GET") return listGifts(request, env.DB, roomId);
-  if (request.method === "POST") return leaveGift(request, env.DB, roomId);
+  if (request.method === "GET" && !itemPath) return listGifts(request, env.DB, roomId);
+  // 열린 구형 브라우저의 글 전송은 이전 경로에서 받는다. 구형 Worker에서 아이템 전송은 404다.
+  if (request.method === "POST") return leaveGift(request, env.DB, roomId, Boolean(itemPath));
   return null;
 }
 
-type GiftRow = { open: number; id: string | null; body: string | null; sender_id: string | null; sender_name: string | null };
+type GiftRow = {
+  open: number;
+  id: string | null;
+  item: GiftItem | null;
+  body: string | null;
+  sender_id: string | null;
+  sender_name: string | null;
+};
 
 // GET → 방의 선물. 요청한 세션이 이 방의 (내보내지 않은) 참여자일 때만 행이 생긴다. 내보낸 참여자가 남긴 선물은 상자째 빠진다.
-// 공개 전에는 SQL에서도 글과 보낸 사람을 읽지 않는다(case when). 열린 거실이 몇 초마다 다시 읽으므로 ETag가 같으면 304로 답한다.
+// 공개 전에는 SQL에서도 아이템·글·보낸 사람을 읽지 않는다(case when). ETag가 같으면 304로 답한다.
 async function listGifts(request: Request, db: D1Database, roomId: string): Promise<Response> {
   const session = await readSession(db, request);
   if (!session) return apiError(404, "room_not_found");
   const opened = `${CURRENT_TIME} >= ?`;
   const { results } = await db.prepare(
     `select ${opened} as open, g.id,
+            case when ${opened} then g.item end as item,
             case when ${opened} then g.body end as body,
             case when ${opened} then sender.id end as sender_id,
             case when ${opened} then sender.name end as sender_name
@@ -43,7 +56,7 @@ async function listGifts(request: Request, db: D1Database, roomId: string): Prom
        left join participants sender on sender.id = g.sender_id and sender.room_id = g.room_id
       where me.session_id = ? and me.room_id = ?
       order by g.created_at, g.id`,
-  ).bind(GIFTS_OPEN_AT, GIFTS_OPEN_AT, GIFTS_OPEN_AT, GIFTS_OPEN_AT, session.id, roomId).all<GiftRow>();
+  ).bind(GIFTS_OPEN_AT, GIFTS_OPEN_AT, GIFTS_OPEN_AT, GIFTS_OPEN_AT, GIFTS_OPEN_AT, session.id, roomId).all<GiftRow>();
   const [first] = results;
   if (!first) return apiError(404, "room_not_found");
   const rows = results.filter((row) => row.id !== null);
@@ -52,7 +65,12 @@ async function listGifts(request: Request, db: D1Database, roomId: string): Prom
     ? {
         open: true,
         opensAt: GIFTS_OPEN_AT,
-        gifts: rows.map((row) => ({ id: row.id!, from: { id: row.sender_id!, name: row.sender_name! }, body: row.body! })),
+        gifts: rows.map((row) => ({
+          id: row.id!,
+          from: { id: row.sender_id!, name: row.sender_name! },
+          body: row.item && row.body === NO_MESSAGE ? "" : row.body!,
+          ...(row.item && { item: row.item }),
+        })),
       }
     : { open: false, opensAt: GIFTS_OPEN_AT, gifts: rows.map((row) => ({ id: row.id! })) };
   const etag = `"${(await sha256Hex(JSON.stringify(body))).slice(0, 32)}"`;
@@ -62,35 +80,38 @@ async function listGifts(request: Request, db: D1Database, roomId: string): Prom
   return json(body, { headers: { ETag: etag } });
 }
 
-// POST {giftId, body} → 이 세션의 참여자가 선물을 하나 남긴다. 작성 마감은 없다.
+// 이 세션의 참여자가 선물을 하나 남긴다. 작성 마감은 없다.
 // 권한 확인을 INSERT 안에서 해 쓰는 도중 내보내져도(연결이 지워져) 행이 생기지 않는다.
-async function leaveGift(request: Request, db: D1Database, roomId: string): Promise<Response> {
+async function leaveGift(request: Request, db: D1Database, roomId: string, withItem: boolean): Promise<Response> {
   const input = await readJsonBody(request);
   if (input instanceof Response) return input;
   const session = await readSession(db, request);
   if (!session) return apiError(404, "room_not_found");
   if (!isGiftId(input.giftId)) return apiError(400, "invalid_request");
-  const body = normalizeGiftBody(input.body);
-  if (!body) return apiError(400, "invalid_gift_body");
+  const item = withItem ? input.item : null;
+  if (withItem && !isGiftItem(item)) return apiError(400, "invalid_gift_item");
+  const message = withItem ? normalizeOptionalGiftBody(input.body) : normalizeGiftBody(input.body);
+  if (message === null) return apiError(400, "invalid_gift_body");
+  const body = message || NO_MESSAGE;
 
   const inserted = await db.prepare(
-    `insert into gifts (id, room_id, sender_id, body, created_at)
-     select ?, me.room_id, me.participant_id, ?, ${CURRENT_TIME}
+    `insert into gifts (id, room_id, sender_id, body, created_at, item)
+     select ?, me.room_id, me.participant_id, ?, ${CURRENT_TIME}, ?
        from participant_sessions me
        join participants p on p.id = me.participant_id and p.room_id = me.room_id and p.removed_at is null
       where me.session_id = ? and me.room_id = ?
      on conflict (id) do nothing
      returning id`,
-  ).bind(input.giftId, body, session.id, roomId).first<LeaveGiftResponse>();
+  ).bind(input.giftId, body, item, session.id, roomId).first<LeaveGiftResponse>();
   if (inserted) return json(inserted, { status: 201 });
 
   const result = await db.prepare(
     `select exists (select 1 from gifts
-                     where id = ? and room_id = me.room_id and sender_id = me.participant_id and body = ?) as sent
+                     where id = ? and room_id = me.room_id and sender_id = me.participant_id and body = ? and item is ?) as sent
        from participant_sessions me
        join participants p on p.id = me.participant_id and p.room_id = me.room_id and p.removed_at is null
       where me.session_id = ? and me.room_id = ?`,
-  ).bind(input.giftId, body, session.id, roomId).first<{ sent: number }>();
+  ).bind(input.giftId, body, item, session.id, roomId).first<{ sent: number }>();
   if (!result) return apiError(404, "room_not_found");
   // 응답을 잃고 같은 요청을 다시 보내면 이미 남긴 선물의 ID를 확인해 준다.
   if (result.sent) return json({ id: input.giftId } satisfies LeaveGiftResponse);
