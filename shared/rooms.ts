@@ -43,6 +43,8 @@ export type ApiErrorCode =
   | "recipient_not_found"
   | "cards_closed"
   | "card_conflict"
+  | "cards_locked"
+  | "card_not_found"
   | "code_not_found"
   | "invalid_personal_code"
   | "personal_code_not_found"

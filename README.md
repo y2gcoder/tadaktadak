@@ -22,7 +22,7 @@ mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 | `mise run typecheck` | `worker-configuration.d.ts`가 `wrangler.jsonc`와 맞는지 확인하고 화면·Worker·설정 파일을 타입 검사 |
 | `mise run build` | `dist/client`(정적 자산)와 `dist/worker`(Worker) 빌드 |
 | `mise run test` | 단위 테스트(`node --test test/*.test.ts`): 세션 만료 경계, 방 경로 판정, 개인 코드 형식 |
-| `mise run smoke` | 빌드 결과를 `vite preview`로 띄워 앱 셸, `/api/health`(Worker와 D1), API 404, 방·개인 코드 재입장 여정(`scripts/room-flow.mjs`)과 카드 전송·마감 여정(`scripts/card-flow.mjs`)을 확인. `mise run smoke dev`는 개발 서버로 확인. 실행마다 임시 D1을 만들어 쓰고 지우므로 개발 DB(`.wrangler/state`)는 바뀌지 않는다 |
+| `mise run smoke` | 빌드 결과를 `vite preview`로 띄워 앱 셸, `/api/health`(Worker와 D1), API 404, 방·개인 코드 재입장 여정(`scripts/room-flow.mjs`)과 카드 전송·마감·열람 여정(`scripts/card-flow.mjs`)을 확인. `mise run smoke dev`는 개발 서버로 확인. 실행마다 임시 D1을 만들어 쓰고 지우므로 개발 DB(`.wrangler/state`)는 바뀌지 않는다 |
 | `mise run check` | PR CI와 같은 순서로 타입 검사, 단위 테스트, 빌드, smoke |
 
 `wrangler.jsonc`의 바인딩이나 호환 날짜를 바꾸면 `pnpm cf-typegen`으로 Worker 타입을 다시 만든다. 원격 D1 생성과 배포는 아직 붙이지 않았다.
@@ -33,7 +33,9 @@ mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 - 화면 경로: `/` 입장(방 만들기, 입장 코드로 들어가기, 개인 코드로 다시 들어가기, 이어서 들어가기), `/rooms/:roomId` 방(방 입장 코드, 내 개인 코드)
 - API: `POST /api/rooms`, `POST /api/rooms/join`, `POST /api/rooms/reenter`, `GET /api/rooms/:roomId`, `GET /api/rooms/:roomId/personal-code`, `GET /api/me/rooms`. 신원은 HttpOnly 세션 쿠키(`tadak_session`)로 서버가 정하고, 방 데이터와 개인 코드는 그 세션이 방 참여자일 때만 준다
 - 두 가지 코드: **방 입장 코드**(숫자 8자리, 방 전체가 공유, 새 참여자 입장에만 씀)와 **개인 재입장 코드**(영문·숫자 12자리 `XXXX-XXXX-XXXX`, 참여자 한 명만 앎). 다른 브라우저에서는 개인 코드 하나만 넣으면 서버가 참여자와 방을 찾아 잇는다(방 입장 코드가 바뀌어도 된다). 그 브라우저가 그 방에 이미 다른 참여자로 들어와 있으면 연결을 바꾸지 않고 409로 알린다. 개인 코드는 DB에 원문 없이 전역 고유 해시(찾기용)와 세션 쿠키로만 풀리는 암호문(원래 브라우저에서 다시 보기용)으로 둔다(`migrations/0002_personal_codes.sql`). 별도 비밀값은 필요 없다
-- 카드 전송 API: `POST /api/rooms/:roomId/cards`. 한국 시간 2026년 12월 25일 0시부터 새 전송을 거절한다. 마감 경계만 검증하려면 `mise exec -- node scripts/card-flow.mjs`를 실행한다.
+- 카드 전송 API: `POST /api/rooms/:roomId/cards`. 한국 시간 2026년 12월 25일 0시부터 새 전송을 거절한다.
+- 받은 카드 API: `GET /api/rooms/:roomId/cards`(목록, 본문 없음), `GET /api/rooms/:roomId/cards/:cardId`(한 장의 본문). 같은 시각(D1의 현재 시각) 전에는 잠김 상태만 주고, 그 뒤에는 세션의 참여자가 받는 사람인 카드만 준다. 발신자와 다른 참여자에게는 본문을 주지 않는다. 마감·공개 경계만 검증하려면 `mise exec -- node scripts/card-flow.mjs`를 실행한다
+- 공개 전후 화면을 브라우저로 확인하려면 `mise run build && mise exec -- node scripts/clock-server.mjs [port] [clock-file]`로 빌드한 Worker를 임시 SQLite와 정해 둔 서버 시각에 띄운다(검증 전용, 127.0.0.1만, 배포물에 들어가지 않음)
 - 트리 장식 API: `GET|POST /api/rooms/:roomId/decorations`, `PATCH|DELETE /api/rooms/:roomId/decorations/:id`. 장식 하나가 D1 한 행이라 함께 저장해도 서로 덮어쓰지 않고, 옮기기·떼기는 세션의 참여자가 단 장식에만 된다. 달기는 화면이 만든 장식 ID로 보내 응답을 잃고 다시 보내도 한 번만 저장되고(열린 화면은 결과가 확정될 때까지 같은 자리 재시도에 그 ID를 다시 쓴다), 옮기기는 화면이 본 서버 `version`이 같을 때만 반영해 늦게 도착한 옛 요청이나 다른 기기가 먼저 옮긴 경우 409로 거절한다. 열린 거실은 3초마다 다시 읽는다(ETag가 같으면 304)
 - `wrangler.jsonc` Worker 설정. `/api/*`는 Worker가, 나머지는 정적 자산과 SPA 대체(`index.html`)가 처리한다
 - 버전: 도구는 `mise.toml`, 의존성은 `pnpm-lock.yaml`. `pnpm-workspace.yaml`이 7일 숙성(`minimumReleaseAge`)과 설치 스크립트 허용 목록을 정한다
