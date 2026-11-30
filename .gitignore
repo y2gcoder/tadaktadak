@@ -21,6 +21,7 @@ gitleaks-report*
 # 의존성·빌드 산출물·로컬 Workers 상태(로컬 D1 SQLite 파일 포함)
 node_modules/
 dist/
+/public/fonts/galmuri/
 .wrangler/
 .dev.vars*
 !.dev.vars.example

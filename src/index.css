@@ -146,16 +146,6 @@ button:disabled {
   color: var(--muted);
 }
 
-/* 픽셀 거실(#7)이 들어올 자리. 크기는 거실 컴포넌트가 정한다. */
-.living-room-slot {
-  min-block-size: 10rem;
-  display: grid;
-  place-items: center;
-  border: 1px dashed var(--line);
-  border-radius: 0.5rem;
-  color: var(--muted);
-}
-
 .code-row {
   display: flex;
   flex-wrap: wrap;
