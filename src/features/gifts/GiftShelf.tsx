@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { GiftsResponse } from "../../../shared/gifts";
 import type { Participant } from "../../../shared/rooms";
 import { GiftBox } from "./GiftBox";
+import { GiftItemArt, GIFT_ITEM_NAMES } from "./GiftItemArt";
 import "../cards/card-composer.css";
 import "../cards/card-inbox.css";
 
@@ -69,8 +70,14 @@ export function GiftShelf({
 
         {unwrapped && (
           <article className="card-inbox__card">
+            {unwrapped.item && (
+              <div className="gift-shelf__item">
+                <GiftItemArt item={unwrapped.item} />
+                <h3>{GIFT_ITEM_NAMES[unwrapped.item]}</h3>
+              </div>
+            )}
             <p className="card-inbox__from">보낸 사람 <strong>{unwrapped.from.name}</strong></p>
-            <p className="card-composer__preview card-inbox__body">{unwrapped.body}</p>
+            {unwrapped.body && <p className="card-composer__preview card-inbox__body">{unwrapped.body}</p>}
           </article>
         )}
 

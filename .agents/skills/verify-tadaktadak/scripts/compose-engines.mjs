@@ -44,12 +44,13 @@ const TEXT = {
     open: async (p) => {
       await p.locator(".winter-room__object--gifts").tap();
       await p.locator(".winter-room__dialog[open] button", { hasText: "선물 남기기" }).tap();
+      await p.getByText("코코아", { exact: true }).tap();
     },
     title: "선물 남기기",
     submit: "트리 아래에 놓기",
     summary: ["이 방의 모두", "12월 25일 0시"],
     lost: "놓은 결과를 확인하지 못했어요. 다시 누르면 한 번만 놓여요.",
-    path: "**/api/rooms/*/gifts",
+    path: "**/api/rooms/*/gifts/items",
   },
 };
 
@@ -167,8 +168,9 @@ async function scenario(browser, engine, width, height) {
   async function keyboardWrite(text, label, [submit, summary, alert], { realKey = false } = {}) {
     await owner.setViewportSize({ width, height });
     await sleep(150);
-    // 입력란 가운데를 탭한다. 커서는 탭한 자리(글이 짧으면 글 끝)에 놓인다.
+    // 입력란을 탭한다. 여러 줄을 덧붙일 때는 화면 폭과 글꼴에 상관없이 글 끝부터 시작한다.
     await field().tap();
+    if (realKey) await owner.keyboard.press("Meta+ArrowDown");
     await owner.setViewportSize({ width, height: small });
     await sleep(300);
     const opened = await owner.evaluate(measure, [submit, summary, alert]);

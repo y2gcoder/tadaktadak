@@ -36,6 +36,98 @@
   to { transform: none; }
 }
 
+.gift-item-art {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.gift-composer form {
+  gap: 0.5rem;
+}
+
+.gift-composer textarea {
+  block-size: clamp(4.75rem, calc(var(--composer-visible) * 0.16), 6rem);
+}
+
+.gift-composer__items {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.gift-composer__items legend {
+  margin-block-end: 0.375rem;
+  padding: 0;
+}
+
+.gift-composer__choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.375rem;
+}
+
+.gift-composer__choice {
+  display: grid;
+  grid-template-areas: "art art" "radio name";
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem 0.25rem;
+  min-block-size: 3rem;
+  padding: 0.25rem 0.125rem;
+  border: 2px solid #826779;
+  background: #3a2c39;
+  font-size: 0.875rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.gift-composer__choice:has(input:checked) {
+  border-color: var(--composer-gold);
+  background: #513941;
+}
+
+.gift-composer__choice:has(input:focus-visible) {
+  outline: 2px dashed var(--composer-gold);
+  outline-offset: 2px;
+}
+
+.gift-composer__choice input {
+  grid-area: radio;
+  min-block-size: 0;
+  margin: 0;
+  padding: 0;
+  color-scheme: dark;
+}
+
+.gift-composer__choice input:focus-visible {
+  outline-offset: 0;
+}
+
+.gift-composer__choice .gift-item-art {
+  grid-area: art;
+  justify-self: center;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+}
+
+.gift-composer__choice span {
+  grid-area: name;
+}
+
+.gift-shelf__item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--composer-gold);
+}
+
+.gift-shelf__item .gift-item-art {
+  inline-size: 3rem;
+  block-size: 3rem;
+}
+
 /* 선물함 안에서도 트리 아래와 같은 상자를 보여 준다. */
 .gift-shelf__box {
   display: block;

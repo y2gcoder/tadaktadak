@@ -18,7 +18,8 @@ const AFTER = "2026-12-24T15:00:00.001Z";
 const AUTHOR = ["시험별", "시험눈"];
 // 200자 안에서 두 화면 높이 모두 세로 스크롤이 생기도록 줄을 나눈다.
 const LONG = ["시험 첫 선물", ...Array.from({ length: 40 }, (_, i) => `줄${i + 1}`)].join("\n");
-const BODY = [LONG, "시험 두 번째 선물", "자정 뒤 시험 선물"];
+const BODY = [LONG, "", "기존 글 전용 시험 선물", "자정 뒤 시험 선물"];
+const ITEMS = ["코코아", "쿠키", "별"];
 const CARD = "시험 양말에 넣은 카드";
 const SELECTOR = { gift: ".winter-room__object--gifts", menu: ".winter-room__dialog[open]", shelf: ".gift-shelf[open]" };
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -58,15 +59,61 @@ async function createRoom(page, name) {
   await page.waitForURL(/\/rooms\//);
 }
 
-async function placeGift(page, body) {
-  await page.locator(SELECTOR.gift).tap();
-  await button(dialog(page), "선물 남기기").tap();
+async function placeGift(page, item, body, { keyboard = false, capture } = {}) {
+  const activate = (target) => keyboard ? keyboardClick(page, target) : target.tap();
+  await activate(page.locator(SELECTOR.gift));
+  await activate(button(dialog(page), "선물 남기기"));
   const form = page.locator(".gift-composer[open]");
-  await form.getByLabel("선물에 담을 글").fill(body);
-  await button(form, "트리 아래에 놓기").tap();
+  const choices = form.getByRole("radio");
+  assert.equal(await choices.count(), 3);
+  assert.equal(await form.locator("input:checked").count(), 0);
+  const labels = form.locator(".gift-composer__choice");
+  assert.deepEqual(await labels.allTextContents(), ITEMS);
+  await form.waitFor({ state: "visible" });
+  await page.waitForFunction(() => [...document.querySelectorAll(".gift-composer__choice img")].every((img) => img.naturalWidth === 12));
+  const sprites = await labels.evaluateAll((all) => all.map((label) => {
+    const img = label.querySelector("img");
+    const { width, height } = label.getBoundingClientRect();
+    return { src: img.getAttribute("src"), meetsTarget: width >= 48 && height >= 48, crisp: getComputedStyle(img).imageRendering === "pixelated" };
+  }));
+  assert.equal(new Set(sprites.map(({ src }) => src)).size, 3, "서로 다른 세 픽셀 그림");
+  assert.equal(sprites.every(({ meetsTarget, crisp }) => meetsTarget && crisp), true, "48px 이상 선택 영역과 픽셀 렌더링");
+
+  if (keyboard) {
+    await page.keyboard.press("Tab");
+    assert.equal(await focusIs(choices.first()), true, "Tab으로 첫 아이템에 초점");
+    await page.keyboard.press("Space");
+    assert.equal(await choices.first().isChecked(), true, "Space로 코코아 선택");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await focusIs(form.getByRole("radio", { name: item })), true, "방향키로 다음 아이템에 초점");
+  } else {
+    await button(form, "트리 아래에 놓기").tap();
+    await form.getByText("선물을 하나 골라 주세요.", { exact: true }).waitFor();
+    assert.equal(await focusIs(choices.first()), true, "선택 누락 시 첫 아이템으로 초점");
+    await labels.getByText(item, { exact: true }).tap();
+  }
+  assert.equal(await form.getByRole("radio", { name: item }).isChecked(), true);
+  assert.equal(await form.locator("input:checked").count(), 1);
+  const message = form.getByLabel("한마디 (선택)");
+  assert.equal(await message.getAttribute("required"), null);
+  if (body) await message.fill(body);
+  await capture?.(form);
+  await activate(button(form, "트리 아래에 놓기"));
   await form.getByRole("heading", { name: "선물을 놓았어요" }).waitFor();
-  await button(form, "거실로").tap();
+  await activate(button(form, "거실로"));
   await form.waitFor({ state: "hidden" });
+  assert.equal(await focusIs(page.locator(SELECTOR.gift)), true, "작성 창을 닫으면 선물 버튼에 초점");
+}
+
+async function placeLegacyGift(page) {
+  const status = await page.evaluate(async (body) => {
+    const giftId = crypto.randomUUID().replaceAll("-", "");
+    const response = await fetch(`/api${location.pathname}/gifts`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ giftId, body }),
+    });
+    return response.status;
+  }, BODY[2]);
+  assert.equal(status, 201, "이전 브라우저의 글 선물 경로");
 }
 
 async function assertWrapped(shelf, position) {
@@ -75,19 +122,30 @@ async function assertWrapped(shelf, position) {
   assert.equal(await box.getAttribute("aria-hidden"), "true", "꾸밈 상자는 접근성 트리에서 숨김");
   assert.equal(await box.getAttribute("focusable"), "false", "꾸밈 상자는 키보드 초점을 받지 않음");
   const html = await shelf.innerHTML();
-  assert.equal([...AUTHOR, ...BODY].some((text) => html.includes(text)), false, "미개봉 발신자·본문 DOM 비노출");
+  assert.equal([...AUTHOR, ...BODY, ...ITEMS].filter(Boolean).some((text) => html.includes(text)), false, "미개봉 아이템·발신자·본문 DOM 비노출");
+  assert.equal(await shelf.locator(".gift-item-art").count(), 0);
+  const tree = await shelf.ariaSnapshot();
+  assert.equal([...AUTHOR, ...BODY, ...ITEMS].filter(Boolean).some((text) => tree.includes(text)), false, "미개봉 접근성 트리 비노출");
   assert.equal(await shelf.getByRole("img").count(), 0, "접근성 트리에 상자 이미지 없음");
   assert.equal(await button(shelf, "선물 열기").count(), position === "locked" ? 0 : 1);
 }
 
-async function assertRead(shelf, person, body) {
+async function assertRead(shelf, person, body, item) {
   const names = shelf.locator(".card-inbox__from strong");
   const message = shelf.locator(".card-inbox__body");
   assert.equal(await names.count(), 1);
   assert.equal((await names.textContent()) === person, true, "선택한 선물의 발신자");
-  assert.equal((await message.textContent()) === body, true, "선택한 선물의 본문");
+  if (body) assert.equal((await message.textContent()) === body, true, "선택한 선물의 본문");
+  else assert.equal(await message.count(), 0, "한마디 없는 선물은 본문 영역도 없음");
+  const art = shelf.locator(".gift-item-art");
+  if (item) {
+    await shelf.getByRole("heading", { name: item, exact: true }).waitFor();
+    assert.equal(await art.evaluate((img) => img.naturalWidth), 12);
+  } else {
+    assert.equal(await art.count(), 0, "기존 글 선물에는 아이템 그림 없음");
+  }
   const html = await shelf.innerHTML();
-  assert.equal(BODY.some((other) => other !== body && html.includes(other)), false, "다른 선물 본문은 DOM에 없음");
+  assert.equal(BODY.some((other) => other && other !== body && html.includes(other)), false, "다른 선물 본문은 DOM에 없음");
   assert.equal(await shelf.locator(".gift-shelf__box").count(), 0);
   const tree = await shelf.ariaSnapshot();
   assert.equal(tree.split(person).length - 1, 1, "접근성 스냅샷에 발신자 한 번");
@@ -106,10 +164,9 @@ async function scenario(browser, tag, width, height) {
   let time = "2026-12-24T14:59:00.000Z";
   const setTime = (value) => { time = value; clock(value); };
   const pass = () => console.log(`ok  ${tag} ${time} ${step}`);
-  const shot = async (page, name) => {
+  const shot = async (page, name, active = page.locator(SELECTOR.shelf)) => {
     const filename = join(evidence, `${tag}-${name}`);
-    await page.screenshot({ path: filename + ".png", mask: [page.locator(".room-code, .personal-code-value, input")] });
-    const active = page.locator(SELECTOR.shelf);
+    await page.screenshot({ path: filename + ".png", mask: [page.locator(".room-code, .personal-code-value, #entry-create input, #entry-join input, #entry-reenter input")] });
     if (await active.isVisible()) writeFileSync(filename + ".txt", await active.ariaSnapshot() + "\n");
   };
   const shelf = owner.locator(SELECTOR.shelf);
@@ -136,11 +193,14 @@ async function scenario(browser, tag, width, height) {
 
     step = "작성·동기화와 카드·장식 저장";
     await boxCount(owner, 0);
-    await placeGift(owner, BODY[0]);
-    await boxCount(friend, 1);
+    await placeGift(owner, ITEMS[0], BODY[0], { capture: (form) => shot(owner, "00-compose-cocoa", form) });
+    await friend.locator('.gift-boxes[data-count="1"]').waitFor({ timeout: 4000 });
     setTime("2026-12-24T14:59:30.000Z");
-    await placeGift(friend, BODY[1]);
+    await placeGift(friend, ITEMS[1], BODY[1], { keyboard: true, capture: (form) => shot(friend, "00-compose-cookie", form) });
     await boxCount(owner, 2);
+    setTime("2026-12-24T14:59:40.000Z");
+    await placeLegacyGift(friend);
+    await boxCount(owner, 3);
     await button(owner, `${AUTHOR[1]}의 양말`).tap();
     await dialog(owner).getByLabel("카드 내용").fill(CARD);
     await button(dialog(owner), "카드 보내기").tap();
@@ -161,7 +221,7 @@ async function scenario(browser, tag, width, height) {
       const { status, data } = await giftList(page);
       assert.equal(status, 200);
       assert.equal(data.open, false);
-      assert.equal(data.gifts.length, 2);
+      assert.equal(data.gifts.length, 3);
       assert.equal(data.gifts.every((gift) => Object.keys(gift).join() === "id"), true, "상자 ID만 응답");
     }
     await owner.locator(SELECTOR.gift).tap();
@@ -177,14 +237,16 @@ async function scenario(browser, tag, width, height) {
     setTime(OPEN);
     const opened = (await giftList(owner)).data;
     assert.equal(opened.open, true);
-    assert.equal(opened.gifts.length, 2);
-    assert.equal(opened.gifts.every(({ from, body }, i) => from.name === AUTHOR[i] && body === BODY[i]), true);
-    const first = await heading(shelf, "선물 1 / 2");
+    assert.equal(opened.gifts.length, 3);
+    assert.deepEqual(opened.gifts.map(({ item, from, body }) => [item, from.name, body]), [
+      ["cocoa", AUTHOR[0], BODY[0]], ["cookie", AUTHOR[1], BODY[1]], [undefined, AUTHOR[1], BODY[2]],
+    ]);
+    const first = await heading(shelf, "선물 1 / 3");
     assert.equal(await focusIs(first), true);
     await assertWrapped(shelf, "first");
     await shot(owner, "03-wrapped-first");
     await button(shelf, "선물 열기").tap();
-    await assertRead(shelf, AUTHOR[0], BODY[0]);
+    await assertRead(shelf, AUTHOR[0], BODY[0], ITEMS[0]);
     assert.equal(await focusIs(first), true);
     await shot(owner, "04-opened-first");
     const beforeScroll = await owner.evaluate(() => scrollY);
@@ -204,13 +266,13 @@ async function scenario(browser, tag, width, height) {
     assert.equal(await owner.evaluate(() => scrollY), beforeScroll, "거실 스크롤은 그대로");
     await shot(owner, "05-scrolled-first");
     await button(shelf, "다음 선물").tap();
-    await heading(shelf, "선물 2 / 2");
+    await heading(shelf, "선물 2 / 3");
     assert.equal(await shelf.evaluate((el) => el.scrollTop), 0, "다음 상자는 읽기 시작 위치");
     await assertWrapped(shelf, "next");
     await shot(owner, "06-wrapped-next");
     await button(shelf, "이전 선물").tap();
-    await heading(shelf, "선물 1 / 2");
-    await assertRead(shelf, AUTHOR[0], BODY[0]);
+    await heading(shelf, "선물 1 / 3");
+    await assertRead(shelf, AUTHOR[0], BODY[0], ITEMS[0]);
     await button(shelf, "거실로").tap();
     await shelf.waitFor({ state: "hidden" });
     assert.equal(await focusIs(owner.locator(SELECTOR.gift)), true, "터치 닫기 뒤 거실 선물 버튼에 초점");
@@ -222,16 +284,24 @@ async function scenario(browser, tag, width, height) {
     const friendShelf = friend.locator(SELECTOR.shelf);
     await keyboardClick(friend, friend.locator(SELECTOR.gift));
     await keyboardClick(friend, button(friend.locator(SELECTOR.menu), "선물 열어 보기"));
-    await heading(friendShelf, "선물 1 / 2");
+    await heading(friendShelf, "선물 1 / 3");
     await assertWrapped(friendShelf, "first");
     await keyboardClick(friend, button(friendShelf, "다음 선물"));
-    await heading(friendShelf, "선물 2 / 2");
+    await heading(friendShelf, "선물 2 / 3");
     await assertWrapped(friendShelf, "next");
     await keyboardClick(friend, button(friendShelf, "선물 열기"));
-    await assertRead(friendShelf, AUTHOR[1], BODY[1]);
+    await assertRead(friendShelf, AUTHOR[1], BODY[1], ITEMS[1]);
     await shot(friend, "07-opened-next-keyboard");
+    await keyboardClick(friend, button(friendShelf, "다음 선물"));
+    await heading(friendShelf, "선물 3 / 3");
+    await assertWrapped(friendShelf, "next");
+    await keyboardClick(friend, button(friendShelf, "선물 열기"));
+    await assertRead(friendShelf, AUTHOR[1], BODY[2]);
+    await shot(friend, "07-opened-legacy");
     await keyboardClick(friend, button(friendShelf, "이전 선물"));
-    await heading(friendShelf, "선물 1 / 2");
+    await heading(friendShelf, "선물 2 / 3");
+    await keyboardClick(friend, button(friendShelf, "이전 선물"));
+    await heading(friendShelf, "선물 1 / 3");
     await assertWrapped(friendShelf, "first");
     await friend.keyboard.press("Escape");
     await friendShelf.waitFor({ state: "hidden" });
@@ -241,21 +311,24 @@ async function scenario(browser, tag, width, height) {
     step = "자정 뒤 새 선물·선택·초점 유지·다른 선물 DOM 비노출";
     await owner.locator(SELECTOR.gift).tap();
     await button(owner.locator(SELECTOR.menu), "선물 열어 보기").tap();
-    await heading(shelf, "선물 1 / 2");
+    await heading(shelf, "선물 1 / 3");
     await assertWrapped(shelf, "first");
     await button(shelf, "다음 선물").tap();
-    await heading(shelf, "선물 2 / 2");
-    await button(shelf, "이전 선물").focus();
-    await placeGift(friend, BODY[2]);
     await heading(shelf, "선물 2 / 3");
+    await button(shelf, "이전 선물").focus();
+    await placeGift(friend, ITEMS[2], BODY[3], { capture: (form) => shot(friend, "08-compose-star", form) });
+    await heading(shelf, "선물 2 / 4");
     assert.equal(await focusIs(button(shelf, "이전 선물")), true, "목록 갱신은 초점을 가져가지 않음");
     await assertWrapped(shelf, "next");
     await button(shelf, "다음 선물").tap();
-    await heading(shelf, "선물 3 / 3");
+    await heading(shelf, "선물 3 / 4");
+    await assertWrapped(shelf, "next");
+    await button(shelf, "다음 선물").tap();
+    await heading(shelf, "선물 4 / 4");
     await assertWrapped(shelf, "new");
     await shot(owner, "08-wrapped-new");
     await button(shelf, "선물 열기").tap();
-    await assertRead(shelf, AUTHOR[1], BODY[2]);
+    await assertRead(shelf, AUTHOR[1], BODY[3], ITEMS[2]);
     await shot(owner, "09-opened-new");
     pass();
 
@@ -265,6 +338,14 @@ async function scenario(browser, tag, width, height) {
     await button(dialog(friend), "카드 열기").tap();
     await dialog(friend).getByText(CARD, { exact: true }).waitFor();
     await button(dialog(friend), "거실로").tap();
+    pass();
+
+    step = "선물 개봉 후 거실 움직임 멈춤·재개";
+    await button(friend, "움직임 멈추기").tap();
+    await friend.locator('.winter-room__scene[data-motion="paused"]').waitFor();
+    await button(friend, "움직임 다시 켜기").tap();
+    await friend.locator('.winter-room__scene[data-motion="running"]').waitFor();
+    await button(friend, "움직임 멈추기").waitFor();
     pass();
 
     step = "내보낸 사람의 선물은 열린 선물함에서 사라짐";

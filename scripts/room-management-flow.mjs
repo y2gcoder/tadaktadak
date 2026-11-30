@@ -64,7 +64,7 @@ async function fixture(origin, send) {
 
 const decoration = () => ({ id: randomUUID(), kind: "heart", x: 100, y: 75 });
 const card = (recipientId) => ({ cardId: randomBytes(16).toString("hex"), recipientId, body: "겨울 인사" });
-const gift = () => ({ giftId: randomBytes(16).toString("hex"), body: "트리 아래 인사" });
+const gift = () => ({ giftId: randomBytes(16).toString("hex"), item: "star", body: "트리 아래 인사" });
 
 async function verifyWorker() {
   const f = await fixture(base);
@@ -116,8 +116,8 @@ async function verifyWorker() {
 
   const keptGift = gift();
   const hiddenGift = gift();
-  await data(await observer("POST", gifts, keptGift), 201);
-  await data(await member("POST", gifts, hiddenGift), 201);
+  await data(await observer("POST", gifts + "/items", keptGift), 201);
+  await data(await member("POST", gifts + "/items", hiddenGift), 201);
   assert.equal((await data(await observer("GET", gifts), 200)).gifts.length, 2);
 
   const toMember = card(memberId);
@@ -146,7 +146,7 @@ async function verifyWorker() {
     await denied(await device("GET", `${cards}/${toMember.cardId}`), 404, "room_not_found");
     await denied(await device("POST", cards, fromMember), 404, "room_not_found");
     await denied(await device("GET", gifts), 404, "room_not_found");
-    await denied(await device("POST", gifts, gift()), 404, "room_not_found");
+    await denied(await device("POST", gifts + "/items", gift()), 404, "room_not_found");
   }
   await denied(await browser(base)("POST", "/api/rooms/reenter", { personalCode }), 404, "personal_code_not_found");
   assert.equal((await data(await member("GET", `/api/rooms/${other.room.id}`), 200)).me.id, other.me.id);
@@ -288,7 +288,7 @@ async function verifyRacesAndOpenedCards() {
         떼기: [/^delete from decorations\b/, "DELETE", `${r.decorations}/${item.id}`, undefined, "room_not_found"],
         발신: [/^insert into cards\b/, "POST", r.cards, pendingCard, "room_not_found"],
         수신: [/^insert into cards\b/, "POST", r.cards, pendingCard, "recipient_not_found"],
-        선물: [/^insert into gifts\b/, "POST", r.gifts, pendingGift, "room_not_found"],
+        선물: [/^insert into gifts\b/, "POST", r.gifts + "/items", pendingGift, "room_not_found"],
       };
       const [target, method, path, body, error] = operations[operation];
       const raceDb = interruptWrite(binding, target, async () => data(await r.owner("DELETE", r.remove), 200));

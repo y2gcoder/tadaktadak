@@ -5,7 +5,7 @@
 // 390×844·320×568에서 각각 터치(탭)와 키보드(Tab·Enter)로 조종한다. 방 만들기·입장은 페이지 안 fetch로 한다(입장 화면은 card-browsers.mjs가 본다).
 // 크기·입력 방식마다: 카드 — 빈 글·501자 거절 → 받는 사람·여는 시각을 보고 '카드 보내기' → 완료 → 한 장 더(응답 유실 → 글 보존 → 다시 보내기 한 번만 저장)
 //   → 정각에 보내기(마감 문구·글 보존·버튼 비활성·화면 안) → 공개 뒤 친구가 받은 카드 2장.
-//   선물 — 빈 글·201자 거절 → 공개 대상·시각을 보고 '트리 아래에 놓기' → 상대 거실 4초 안 → 하나 더(응답 유실 → 글 보존 → 한 번만 저장) → 상자 2개.
+//   선물 — 아이템 미선택·201자 거절 → 공개 대상·시각을 보고 '트리 아래에 놓기' → 상대 거실 4초 안 → 하나 더(응답 유실 → 글 보존 → 한 번만 저장) → 상자 2개.
 // 화면 키보드 근사: 보이는 크기에서 입력란에 초점을 준 다음(탭·Tab, 강제 blur/focus 없음) 보이는 높이를 키보드만큼 줄여(390×844 → 390×508,
 //   320×568 → 320×315) 열린 직후와 글을 넣은 뒤에 입력란·커서·보내기 버튼·닫기·요약·오류 문구가 보이고 hit-test로 눌리는지 잰다.
 //   응답 유실·마감 문구가 남은 상태도 같은 방식으로 잰다. WebKit은 compose-engines.mjs(Playwright)로 같은 판정을 한다.
@@ -161,7 +161,8 @@ const CARD = {
 const GIFT = {
   first: "트리 아래 시험 선물 g1\n모두 따뜻한 겨울 보내요",
   retry: "응답을 못 받고 다시 놓은 시험 선물 g2",
-  invalid: "선물에 담을 글을 1~200자로 적어 주세요.",
+  missing: "선물을 하나 골라 주세요.",
+  invalid: "한마디를 200자 안으로 적어 주세요.",
   lost: "놓은 결과를 확인하지 못했어요. 다시 누르면 한 번만 놓여요.",
 };
 // 화면 키보드 높이(추천 막대 포함) 근사: iPhone 14급 390×844에서 336pt, iPhone SE 1세대 320×568에서 253pt.
@@ -220,8 +221,8 @@ async function scenario(cdp, width, height, mode) {
 
   // 작성 창의 버튼 누르기: 터치는 탭, 키보드는 Tab으로 초점을 옮긴 뒤 Enter.
   async function key(name, code, text) {
-    await owner.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name, windowsVirtualKeyCode: code, ...(text ? { text } : {}) });
-    await owner.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: name, windowsVirtualKeyCode: code });
+    await owner.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name === " " ? "Space" : name, windowsVirtualKeyCode: code, ...(text ? { text } : {}) });
+    await owner.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: name === " " ? "Space" : name, windowsVirtualKeyCode: code });
   }
   async function focusBy(test, what) {
     for (let i = 0; i < 12; i++) {
@@ -413,11 +414,23 @@ async function scenario(cdp, width, height, mode) {
   check(`${tag}: 선물 남기기 창 — 버튼 위 요약에 공개 대상(이 방의 모두)·시각, '트리 아래에 놓기'·'닫기'만`,
     gift.summary.includes("이 방의 모두") && gift.summary.includes("12월 25일 0시") && gift.buttons.join() === "트리 아래에 놓기,닫기", gift.buttons);
   await press("트리 아래에 놓기");
-  await waitAlert(GIFT.invalid);
+  await waitAlert(GIFT.missing);
+  check(`${tag}: 아이템 미선택 → 오류와 첫 아이템에 초점`, await owner.eval('document.activeElement.value === "cocoa"'));
+  async function selectGift(item) {
+    if (mode === "touch") {
+      await owner.tap(`document.querySelector('.gift-composer__choice:has(input[value="${item}"])')`, item);
+    } else {
+      await focusBy('e.type === "radio" && e.value === "cocoa"', "첫 아이템");
+      await key(" ", 32, " ");
+      if (item === "cookie") await key("ArrowRight", 39);
+    }
+    await owner.waitFor(`document.querySelector("dialog[open] input:checked")?.value === ${JSON.stringify(item)}`);
+  }
+  await selectGift("cocoa");
   await write("가".repeat(201));
   await press("트리 아래에 놓기");
   await waitAlert(GIFT.invalid);
-  check(`${tag}: 빈 선물·201자 → 글자 수 안내, 쓴 글 그대로`, (await value()) === "가".repeat(201) && (await owner.dialogTitle()) === "선물 남기기");
+  check(`${tag}: 한마디 201자 → 글자 수 안내, 쓴 글 그대로`, (await value()) === "가".repeat(201) && (await owner.dialogTitle()) === "선물 남기기");
   await write(GIFT.first);
   const gkb = await withKeyboard("트리 아래에 놓기", "gift-keyboard", { text: " 메리" });
   check(`${tag}: 키보드 근사(${gkb.opened.visible}) 열린 직후·입력 뒤 — 입력란 초점·${gkb.opened.fieldShownPx}px 보임, 커서 보이고 누르면 입력란, '트리 아래에 놓기'·'닫기' 보이고 누르면 그 버튼, 요약 보임`, gkb.ok, gkb);
@@ -430,12 +443,14 @@ async function scenario(cdp, width, height, mode) {
 
   await press("하나 더 남기기");
   await owner.waitTitle("선물 남기기");
+  await selectGift("cookie");
   await write(GIFT.retry);
-  const gdropped = dropNextPostResponse("/gifts");
+  const gdropped = dropNextPostResponse("/gifts/items");
   await press("트리 아래에 놓기");
   await gdropped;
   await waitAlert(GIFT.lost);
-  const gKept = (await value()) === GIFT.retry;
+  const gKept = (await value()) === GIFT.retry
+    && (await owner.eval('document.querySelector("dialog[open] input:checked")?.value')) === "cookie";
   await shot("gift-response-lost");
   const gLostKb = await withKeyboard("트리 아래에 놓기", "gift-lost-keyboard", { alert: GIFT.lost });
   check(`${tag}: 선물 응답 유실 오류가 남은 채로 키보드 근사(${gLostKb.opened.visible}) — 입력란·커서·버튼·오류 문구 보이고 누를 수 있음`, gLostKb.ok, gLostKb);
@@ -443,7 +458,7 @@ async function scenario(cdp, width, height, mode) {
   await owner.waitTitle("선물을 놓았어요");
   await friend.waitFor(`document.querySelector(".winter-room__object--gifts")?.textContent.trim() === "선물 2개"`, 4000);
   const gifts = await friend.eval(`fetch("/api/rooms/${roomId}/gifts").then((r) => r.json())`);
-  check(`${tag}: 하나 더 남기기 → 응답 유실 안내·쓴 글 그대로 → 다시 놓기 → 상자 2개(중복 없음)`,
+  check(`${tag}: 하나 더 남기기 → 응답 유실 안내·아이템과 글 유지 → 다시 놓기 → 상자 2개(중복 없음)`,
     gKept && (gifts.gifts ?? []).length === 2 && (await label(owner)) === "선물 2개", { gifts: gifts.gifts?.length });
   await press("거실로");
 

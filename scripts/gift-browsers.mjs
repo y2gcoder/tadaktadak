@@ -45,6 +45,7 @@ function setClock(iso) {
   writeFileSync(clockFile + ".gift-browsers", iso);
   renameSync(clockFile + ".gift-browsers", clockFile);
 }
+const ITEMS = { A: "코코아", B: "쿠키" };
 const BODIES = { A: "터치로 남긴 시험 선물 글 4b1c", B: "키보드로 남긴 시험 선물 글 8e2d" };
 
 class Cdp {
@@ -80,7 +81,7 @@ class Cdp {
   }
 }
 
-const KEYS = { Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 } };
+const KEYS = { Space: { key: " ", code: "Space", vk: 32, text: " " }, ArrowRight: { code: "ArrowRight", vk: 39 }, Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 } };
 
 class Page {
   constructor(cdp, sessionId, label) {
@@ -130,8 +131,8 @@ class Page {
   }
   async press(key) {
     const k = KEYS[key];
-    await this.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: k.code, windowsVirtualKeyCode: k.vk, text: k.text });
-    await this.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: k.code, windowsVirtualKeyCode: k.vk });
+    await this.send("Input.dispatchKeyEvent", { type: "keyDown", key: k.key ?? key, code: k.code, windowsVirtualKeyCode: k.vk, text: k.text });
+    await this.send("Input.dispatchKeyEvent", { type: "keyUp", key: k.key ?? key, code: k.code, windowsVirtualKeyCode: k.vk });
   }
   // Tab만으로 조건에 맞는 요소까지 초점을 옮긴다. 몇 번 눌렀는지 돌려준다.
   async tabTo(condition, limit = 40) {
@@ -211,13 +212,15 @@ async function main() {
   await A.shot("01-a-living-room.png");
   await B.shot("01-b-living-room.png");
 
-  // A: 터치로 거실 → 선물 → 선물 남기기 → 글 → 트리 아래에 놓기(확인 단계 없음, #37)
+  // A: 터치로 거실 → 선물 → 선물 남기기 → 아이템·한마디 → 트리 아래에 놓기(확인 단계 없음, #37)
   await A.tapSelector(".winter-room__object--gifts");
   await A.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
   const beforeActions = await A.eval(`[...document.querySelectorAll(".winter-room__dialog[open] button")].map((b) => b.textContent.trim())`);
   check("공개 전 빈 선물의 대화창: '선물 남기기'가 있고 '선물 열어 보기' 없음", beforeActions.includes("선물 남기기") && !beforeActions.includes("선물 열어 보기"), beforeActions);
   await A.tapButton(".winter-room__dialog", "선물 남기기");
   await A.waitFor(`document.querySelector(".gift-composer")?.open`);
+  await A.tapSelector('.gift-composer__choice:has([value="cocoa"])');
+  check("A: 코코아를 탭해 하나만 선택", await A.eval('document.querySelector(".gift-composer input:checked")?.value === "cocoa"'));
   await A.tapSelector(".gift-composer textarea");
   await A.type(BODIES.A);
   await A.shot("02-a-compose.png");
@@ -239,20 +242,24 @@ async function main() {
   check(`B: 열어 둔 거실에 ${POLL_LIMIT_MS}ms 안에 상자가 나타남`, timings.otherRoomBoxMs <= POLL_LIMIT_MS, timings.otherRoomBoxMs);
   const hiddenInB = await B.eval(`(async () => {
     const r = await fetch("/api/rooms/${roomId}/gifts").then((r) => r.text());
-    return { response: r.includes(${JSON.stringify(BODIES.A)}) || r.includes("${room.me.id}") || r.includes("선물 방장"), page: document.documentElement.innerHTML.includes(${JSON.stringify(BODIES.A)}) };
+    return { response: r.includes('"item"') || r.includes(${JSON.stringify(BODIES.A)}) || r.includes("${room.me.id}") || r.includes("선물 방장"), page: !!document.querySelector(".gift-item-art") || document.documentElement.innerHTML.includes(${JSON.stringify(BODIES.A)}) };
   })()`);
-  check("공개 전: B의 선물 응답에 글·보낸 사람 ID·이름 없음, 화면에도 글 없음", !hiddenInB.response && !hiddenInB.page, hiddenInB);
+  check("공개 전: B의 선물 응답에 아이템·글·보낸 사람 ID·이름 없음, 화면에도 아이템·글 없음", !hiddenInB.response && !hiddenInB.page, hiddenInB);
   await B.shot("04-b-box-appeared.png");
 
   // 남긴 순서가 서버 시각으로 정해지도록 B는 30초 뒤에 남긴다.
   setClock(new Date(Date.parse(OPENS_AT) - 30_000).toISOString());
-  // B: 키보드만으로 거실 → 선물 → 선물 남기기 → 글 → 트리 아래에 놓기
+  // B: 키보드만으로 거실 → 선물 → 선물 남기기 → 아이템·한마디 → 트리 아래에 놓기
   timings.tabsToGifts = await B.tabTo(`e.classList.contains("winter-room__object--gifts")`);
   await B.press("Enter");
   await B.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
   await B.tabTo(`e.textContent.trim() === "선물 남기기"`, 10);
   await B.press("Enter");
   await B.waitFor(`document.querySelector(".gift-composer")?.open`);
+  await B.tabTo(`e.type === "radio" && e.value === "cocoa"`, 5);
+  await B.press("Space");
+  await B.press("ArrowRight");
+  check("B: Tab·Space·방향키로 쿠키를 선택", await B.eval('document.activeElement.value === "cookie" && document.activeElement.checked'));
   await B.tabTo(`e.tagName === "TEXTAREA"`, 5);
   await B.type(BODIES.B);
   await B.tabTo(`e.textContent.trim() === "트리 아래에 놓기"`, 5);
@@ -305,13 +312,14 @@ async function main() {
     const box = d.querySelector(".gift-shelf__box");
     const roomBox = document.querySelectorAll(".gift-boxes__box")[${slot}];
     return box?.getAttribute("aria-hidden") === "true" && !!roomBox && box.dataset.color === roomBox.dataset.color &&
-      !d.querySelector(".card-inbox__from, .card-inbox__body") &&
+      !d.querySelector(".gift-item-art, .card-inbox__from, .card-inbox__body") &&
       !d.innerHTML.includes(${JSON.stringify(BODIES.A)}) && !d.innerHTML.includes(${JSON.stringify(BODIES.B)}) &&
       !d.innerHTML.includes("선물 방장") && !d.innerHTML.includes("선물 친구");
   })()`);
-  const reads = (p, name, body) => p.eval(`(() => {
+  const reads = (p, name, body, item) => p.eval(`(() => {
     const d = document.querySelector("${shelf}[open]");
-    return d.querySelector(".card-inbox__from strong")?.textContent === ${JSON.stringify(name)} &&
+    return d.querySelector(".gift-shelf__item h3")?.textContent === ${JSON.stringify(item)} &&
+      d.querySelector(".card-inbox__from strong")?.textContent === ${JSON.stringify(name)} &&
       d.querySelector(".card-inbox__body")?.textContent === ${JSON.stringify(body)} &&
       ![...d.querySelectorAll("button")].some((b) => b.textContent === "선물 열기");
   })()`);
@@ -326,18 +334,18 @@ async function main() {
   await A.shot("07-a-wrapped-1.png");
   if (!firstWrapped) throw new Error("첫 상자가 열린 채로 표시됨");
   await A.tapButton(shelf, "선물 열기");
-  check("A: 열기를 눌러 첫 선물 글과 보낸 사람을 읽음", await reads(A, "선물 방장", BODIES.A));
+  check("A: 열기를 눌러 첫 선물 글과 보낸 사람을 읽음", await reads(A, "선물 방장", BODIES.A, ITEMS.A));
   await A.shot("08-a-opened-1.png");
   await A.tapButton(shelf, "다음 선물");
   await heading(A, "선물 2 / 2");
   check("A: 다음 선물의 상자도 열기 전까지 닫혀 있음", await wrapped(A, 1));
   await A.shot("09-a-wrapped-2.png");
   await A.tapButton(shelf, "선물 열기");
-  check("A: 두 번째 선물도 개별 개봉", await reads(A, "선물 친구", BODIES.B));
+  check("A: 두 번째 선물도 개별 개봉", await reads(A, "선물 친구", BODIES.B, ITEMS.B));
   await A.shot("10-a-opened-2.png");
   await A.tapButton(shelf, "이전 선물");
   await heading(A, "선물 1 / 2");
-  check("A: 이전으로 가면 이미 연 선물의 글을 다시 읽음", await reads(A, "선물 방장", BODIES.A));
+  check("A: 이전으로 가면 이미 연 선물의 글을 다시 읽음", await reads(A, "선물 방장", BODIES.A, ITEMS.A));
   await A.tapButton(shelf, "거실로");
   check("A: 거실로 닫으면 선물 버튼으로 초점 복귀",
     await A.waitFor(`!document.querySelector("${shelf}") && document.activeElement.matches("${giftButton}")`));
@@ -352,7 +360,7 @@ async function main() {
   check("B(키보드 320×568): 첫 상자는 닫혀 있음", await wrapped(B, 0));
   await B.shot("11-b-wrapped-1.png");
   await keyButton(B, "선물 열기");
-  check("B: 키보드로 첫 상자를 개봉", await reads(B, "선물 방장", BODIES.A));
+  check("B: 키보드로 첫 상자를 개봉", await reads(B, "선물 방장", BODIES.A, ITEMS.A));
   await B.shot("12-b-opened-1.png");
   await keyButton(B, "다음 선물");
   await heading(B, "선물 2 / 2");
@@ -360,7 +368,7 @@ async function main() {
     await wrapped(B, 1) && await B.eval(`document.documentElement.scrollWidth <= innerWidth`));
   await B.shot("13-b-wrapped-2.png");
   await keyButton(B, "선물 열기");
-  check("B: 키보드로 두 번째 상자를 개봉", await reads(B, "선물 친구", BODIES.B));
+  check("B: 키보드로 두 번째 상자를 개봉", await reads(B, "선물 친구", BODIES.B, ITEMS.B));
   await B.shot("14-b-opened-2.png");
   await B.press("Escape");
   check("B: Esc로 닫으면 선물 버튼으로 초점 복귀",
