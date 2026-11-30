@@ -27,6 +27,7 @@ H=.agents/skills/verify-tadaktadak/scripts/clock.sh
 | 선물 두 브라우저 여정(자동) | `node scripts/gift-browsers.mjs <base> <clock-file> <캡처-디렉터리>` | 위 시각 고정 서버 |
 | 거실 방 메뉴(초대·개인 코드·참여자·방문, 방장·일반, 두 화면 크기, 자동) | `node .agents/skills/verify-tadaktadak/scripts/room-menu-browsers.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 거실 방 메뉴 Chromium·WebKit 초점·복사(자동, playwright-core 임시 설치) | `PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/room-menu-engines.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(새로 띄운 것) |
+| 거실 불빛·눈 움직임, 멈춤·동작 줄이기 Chromium·WebKit(자동, playwright-core 임시 설치) | `PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/living-room-motion-engines.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(새로 띄운 것) |
 | 장식 두 브라우저 갱신 시각(자동) | `node scripts/decoration-browsers.mjs <base> <캡처-디렉터리>` | 위 시각 고정 서버(시각 파일은 비워 둔다) |
 
 `mise run dev`(5173)는 개발 DB `.wrangler/state`를 쓰므로 검증에 쓰지 않는다. 사용자가 띄워 둔 서버도 몰기 전에 묻는다.
@@ -133,6 +134,7 @@ $H stop "$run"
 - `scripts/clock.sh` — `start [port]`, `doctor <run>`, `clock <run> pre|open|after|real|<ISO>`, `db <run>`, `stop <run>`. 인자 없이 실행하면 사용법을 출력한다. `mise`, `lsof`, `curl`, `ps`가 필요하다(macOS·일반 Linux에 있다). doctor·db·stop은 `server.pid`의 명령줄이 `scripts/clock-server.mjs <port> <run>/clock`인지 확인하고, 아니면 아무것도 끄지 않고 실패한다. 시각 파일은 임시 파일에 쓰고 rename으로 바꾼다.
 - `scripts/room-menu-browsers.mjs` — 거실 방 메뉴 여정. 사용법은 [features/room-menu.md](features/room-menu.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/room-menu-engines.mjs` — 같은 메뉴의 Chromium·WebKit 초점 복귀와 복사 경로별 실제 붙여넣기 값. playwright-core는 저장소 의존성이 아니므로 임시 디렉터리에 설치해 `PLAYWRIGHT_CORE`로 준다([features/room-menu.md](features/room-menu.md)).
+- `scripts/living-room-motion-engines.mjs` — 거실 불빛·눈 움직임(#59)의 위치·누르기·키보드·멈춤·기억·동작 줄이기를 Chromium·WebKit 두 크기에서 캡처 픽셀 비교로 판정한다. 사용법은 [features/living-room-motion.md](features/living-room-motion.md). 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/compose-browsers.mjs` — 카드·선물 작성 화면 여정(#37). 사용법과 판정은 [features/cards-midnight.md](features/cards-midnight.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/compose-engines.mjs` — 작성 창 작은 화면 판정을 Playwright로 WebKit·Chromium에서 같은 순서로 본다. playwright-core는 저장소 의존성이 아니다. 저장소 밖 디렉터리에 설치하고(게시 7일 지난 판, 브라우저는 `node <그 디렉터리>/node_modules/playwright-core/cli.js install webkit chromium`) 그 `node_modules/playwright-core` 경로를 `PLAYWRIGHT_CORE`로 넘긴다. 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/card-browsers.mjs` — 카드 자정 두 브라우저 여정. 사용법은 [features/cards-midnight.md](features/cards-midnight.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.

@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import winterRoom from "./assets/winter-room.png";
+import { RoomAmbience, useRoomMotion } from "./RoomAmbience";
 import "./living-room.css";
 
 const objects = {
@@ -56,6 +57,7 @@ export function LivingRoom({
   const dialogDescriptionId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const motion = useRoomMotion();
   const selectedParticipant = selection && "participantId" in selection
     ? participants.find(({ id }) => id === selection.participantId)
     : undefined;
@@ -130,8 +132,9 @@ export function LivingRoom({
           {menu}
         </header>
 
-        <div className="winter-room__scene">
+        <div className="winter-room__scene" data-motion={motion.paused ? "paused" : "running"}>
           <img src={winterRoom} alt="" width="128" height="144" />
+          <RoomAmbience />
           {treeDecorations}
           {giftBoxes}
           {renderObject("window")}
@@ -151,7 +154,13 @@ export function LivingRoom({
           </div>
         )}
 
-        <p className="winter-room__hint">방 안의 물건을 눌러 살펴보세요.</p>
+        <div className="winter-room__footer">
+          <p className="winter-room__hint">방 안의 물건을 눌러 살펴보세요.</p>
+          {/* 벽난로 불빛과 창밖 눈(#59)을 함께 멈추고 다시 켠다. 기기의 동작 줄이기가 켜져 있으면 멈춘 채로 둔다. */}
+          <button className="winter-room__motion" type="button" disabled={motion.reduced} onClick={motion.toggle}>
+            {motion.reduced ? "움직임 꺼짐(기기 설정)" : motion.paused ? "움직임 다시 켜기" : "움직임 멈추기"}
+          </button>
+        </div>
       </div>
 
       <dialog
