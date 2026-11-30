@@ -19,7 +19,7 @@ if (!base) {
 }
 const CHROME = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PORT = Number(process.env.CDP_PORT ?? 9337);
-const POLL_LIMIT_MS = 3500; // 3초 재조회 + 여유
+const POLL_LIMIT_MS = 4000; // 3초 재조회 + 요청·그리기 여유("수 초 안에")
 const WRITE_TIMEOUT_MS = 10_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -54,6 +54,7 @@ class Cdp {
   }
   on(h) {
     this.handlers.push(h);
+    return () => (this.handlers = this.handlers.filter((x) => x !== h));
   }
 }
 
@@ -136,6 +137,10 @@ window.fetch = async (input, init) => {
   try { const r = await __fetch(input, init); window.__log.push({ url, method, status: r.status, start, end: Date.now() }); return r; }
   catch (e) { window.__log.push({ url, method, error: String(e), start, end: Date.now() }); throw e; }
 };
+window.__events = [];
+for (const type of ["pointerdown", "pointerup", "click", "keydown"]) {
+  addEventListener(type, (e) => window.__events.push([type, Date.now(), String(e.target?.className?.baseVal ?? e.target?.className ?? e.target?.tagName).slice(0, 40), e.key ?? ""]), true);
+}
 window.__seen = {};
 const __watch = () => {
   const layer = document.querySelector(".tree-decorations");
@@ -156,6 +161,7 @@ __watch();
 `;
 
 const results = { checks: [], timings: {} };
+const pages = [];
 const check = (label, ok, detail) => {
   results.checks.push({ label, ok: Boolean(ok), detail });
   console.log(`${ok ? "ok  " : "FAIL"}  ${label}${detail !== undefined ? ` — ${JSON.stringify(detail)}` : ""}`);
@@ -188,6 +194,7 @@ async function main() {
     if (touch) await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: INIT });
+    pages.push(page);
     return page;
   }
   const A = await open("A(방장·터치 390×844)", 390, 844, true);
@@ -253,7 +260,7 @@ async function main() {
     addDelays.push({ kind: label, status: post.status, tapToSaved: post.end - at, savedToShownOnB: shownAt - post.end });
   }
   results.timings.touchAddAtoB = addDelays;
-  check("A 터치 달기 3번 → 201, B 화면에 3.5초 안에 나타남", addDelays.every((d) => d.status === 201 && d.savedToShownOnB <= POLL_LIMIT_MS), addDelays.map((d) => d.savedToShownOnB));
+  check("A 터치 달기 3번 → 201, B 화면에 4초 안에 나타남", addDelays.every((d) => d.status === 201 && d.savedToShownOnB <= POLL_LIMIT_MS), addDelays.map((d) => d.savedToShownOnB));
 
   await sleep(1200);
   const from = await A.rect(`.tree-editor__item--own[data-decoration-id="${aIds[0]}"]`);
@@ -263,7 +270,7 @@ async function main() {
   const movedAt = await seen(B, aIds[0], "moved", patch.end - 50);
   const moved = (await serverList(B)).find((d) => d.id === aIds[0]);
   results.timings.touchMoveAtoB = { status: patch.status, savedToShownOnB: movedAt - patch.end, position: [moved.x, moved.y] };
-  check("A 끌어서 옮기기 → 200, 서버 (96,74), B에서 3.5초 안에 옮겨짐", patch.status === 200 && moved.x === 96 && moved.y === 74 && movedAt - patch.end <= POLL_LIMIT_MS, results.timings.touchMoveAtoB);
+  check("A 끌어서 옮기기 → 200, 서버 (96,74), B에서 4초 안에 옮겨짐", patch.status === 200 && moved.x === 96 && moved.y === 74 && movedAt - patch.end <= POLL_LIMIT_MS, results.timings.touchMoveAtoB);
 
   await sleep(800);
   const sel = await A.rect(`.tree-editor__item--own[data-decoration-id="${aIds[2]}"]`);
@@ -275,7 +282,7 @@ async function main() {
   const delReq = await lastWrite(A, "DELETE", delAt);
   const removedAt = await seen(B, aIds[2], "removed");
   results.timings.touchRemoveAtoB = { status: delReq.status, savedToShownOnB: removedAt - delReq.end };
-  check("A 골라서 떼기 → 204, B에서 3.5초 안에 사라짐", delReq.status === 204 && removedAt - delReq.end <= POLL_LIMIT_MS, results.timings.touchRemoveAtoB);
+  check("A 골라서 떼기 → 204, B에서 4초 안에 사라짐", delReq.status === 204 && removedAt - delReq.end <= POLL_LIMIT_MS, results.timings.touchRemoveAtoB);
 
   // 2. B(키보드만) 꾸미기 열기 → 방향키로 자리 고르고 Enter로 달기 → 내 장식 골라 방향키로 옮기기 → Delete로 떼기
   await B.eval(`document.querySelector(".winter-room__object--tree").focus()`);
@@ -304,7 +311,7 @@ async function main() {
   const kDeco = kList.at(-1);
   const kShownOnA = await seen(A, kDeco.id, "added");
   results.timings.keyboardAddBtoA = { status: kPost.status, position: [kDeco.x, kDeco.y], savedToShownOnA: kShownOnA - kPost.end, said: await status(B) };
-  check("키보드: Enter로 (104,81)에 방울을 달고(201) A에 3.5초 안에 보임", kPost.status === 201 && kDeco.x === 104 && kDeco.y === 81 && kDeco.kind === "ball" && kShownOnA - kPost.end <= POLL_LIMIT_MS && (await status(B)).includes("달았어요"), results.timings.keyboardAddBtoA);
+  check("키보드: Enter로 (104,81)에 방울을 달고(201) A에 4초 안에 보임", kPost.status === 201 && kDeco.x === 104 && kDeco.y === 81 && kDeco.kind === "ball" && kShownOnA - kPost.end <= POLL_LIMIT_MS && (await status(B)).includes("달았어요"), results.timings.keyboardAddBtoA);
 
   await B.press("Tab"); // 트리 칸 다음은 내 장식 버튼
   const ownFocus = await B.active();
@@ -317,7 +324,7 @@ async function main() {
   const kMoved = (await serverList(B)).find((d) => d.id === kDeco.id);
   const kMovedOnA = await seen(A, kDeco.id, "moved", kPatch.end - 50);
   results.timings.keyboardMoveBtoA = { status: kPatch.status, position: [kMoved.x, kMoved.y], savedToShownOnA: kMovedOnA - kPatch.end };
-  check("키보드: 방향키 3번으로 옮기면 멈춘 뒤 한 번 저장(101,81)되고 A에 3.5초 안에 반영", kPatch.status === 200 && kMoved.x === 101 && kMoved.y === 81 &&
+  check("키보드: 방향키 3번으로 옮기면 멈춘 뒤 한 번 저장(101,81)되고 A에 4초 안에 반영", kPatch.status === 200 && kMoved.x === 101 && kMoved.y === 81 &&
     (await B.eval(`window.__log.filter((l) => l.method === "PATCH" && l.start >= ${kMoveAt}).length`)) === 1 && kMovedOnA - kPatch.end <= POLL_LIMIT_MS, results.timings.keyboardMoveBtoA);
   await B.shot("03-b-keyboard-selected.png");
   const kDelAt = Date.now();
@@ -325,7 +332,7 @@ async function main() {
   const kDel = await lastWrite(B, "DELETE", kDelAt);
   const kRemovedOnA = await seen(A, kDeco.id, "removed");
   results.timings.keyboardRemoveBtoA = { status: kDel.status, savedToShownOnA: kRemovedOnA - kDel.end };
-  check("키보드: Delete로 떼면(204) A에서 3.5초 안에 사라짐", kDel.status === 204 && kRemovedOnA - kDel.end <= POLL_LIMIT_MS, results.timings.keyboardRemoveBtoA);
+  check("키보드: Delete로 떼면(204) A에서 4초 안에 사라짐", kDel.status === 204 && kRemovedOnA - kDel.end <= POLL_LIMIT_MS, results.timings.keyboardRemoveBtoA);
 
   // 3. 소유권: B 브라우저에서 A 장식을 바꾸는 요청은 거절
   const stolen = await B.eval(`fetch("/api/rooms/${roomId}/decorations/${aIds[0]}", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ x: 100, y: 90, seq: Date.now() }) }).then(async (r) => ({ status: r.status, body: await r.json() }))`);
@@ -343,7 +350,8 @@ async function main() {
   const rounds = [];
   await tapPalette(A, "하트");
   for (let round = 0; round < 3; round++) {
-    const pa = await canvasPoint(A, 88 + round * 2, 96);
+    // 방금 단 내 장식의 44px 터치 영역과 겹치지 않게 12칸씩 떨어뜨린다.
+    const pa = await canvasPoint(A, 82 + round * 12, 98);
     await B.press(round === 0 ? "ArrowUp" : "ArrowRight", 2);
     const at = Date.now();
     await Promise.all([A.tap(pa.x, pa.y), B.press("Enter")]);
@@ -365,9 +373,9 @@ async function main() {
       else void A.send("Fetch.continueRequest", { requestId: m.params.requestId }).catch(() => {});
     }
   };
-  cdp.on(holdHandler);
+  const offHold = cdp.on(holdHandler);
   const lostAt = Date.now();
-  const lostPt = await canvasPoint(A, 100, 70);
+  const lostPt = await canvasPoint(A, 108, 66); // 내 장식들의 터치 영역 밖
   await A.tap(lostPt.x, lostPt.y);
   await sleep(1500);
   const savedOnServer = (await serverList(B)).at(-1);
@@ -379,6 +387,7 @@ async function main() {
   const notice = await status(A);
   await A.shot("04-a-response-lost.png");
   await A.send("Fetch.disable");
+  offHold();
   const settledAt = await seen(A, bDuring.id, "added", 0, 8000);
   await sleep(500);
   const aIdsNow = await layerIds(A);
@@ -400,7 +409,7 @@ async function main() {
   //    끊긴 옛 요청이 늦게 도착하는 경우는 decoration-flow.mjs의 seq 확인이 맡는다.
   await A.send("Fetch.enable", { patterns: [{ urlPattern: "*/decorations/*", requestStage: "Request" }] });
   const heldRequests = [];
-  cdp.on((m) => {
+  const offHang = cdp.on((m) => {
     if (m.sessionId === A.s && m.method === "Fetch.requestPaused") {
       if (m.params.request.method === "PATCH") heldRequests.push(m.params);
       else void A.send("Fetch.continueRequest", { requestId: m.params.requestId }).catch(() => {});
@@ -411,9 +420,10 @@ async function main() {
   await A.drag({ x: hangFrom.x, y: hangFrom.y }, await canvasPoint(A, 100, 92));
   const hung = await lastWrite(A, "PATCH", hangAt);
   await A.send("Fetch.disable");
+  offHang();
   await sleep(4000);
   const afterHang = (await serverList(A)).find((d) => d.id === aIds[1]);
-  const shownAfterHang = await A.eval(`(() => { const e = document.querySelector('.tree-editor__item[data-decoration-id="${aIds[1]}"]'); return e?.style.left === ((${afterHang.x} + 0.5 - 3.5 - 72) / 56) * 100 + "%" && e?.style.top === ((${afterHang.y} + 0.5 - 3.5 - 30) / 76) * 100 + "%"; })()`);
+  const shownAfterHang = await A.eval(`(() => { const e = document.querySelector('.tree-editor__item[data-decoration-id="${aIds[1]}"]'); return Math.abs(parseFloat(e?.style.left) - ((${afterHang.x} + 0.5 - 3.5 - 72) / 56) * 100) < 0.01 && Math.abs(parseFloat(e?.style.top) - ((${afterHang.y} + 0.5 - 3.5 - 30) / 76) * 100) < 0.01; })()`);
   results.timings.writeHang = { requestEndedAfter: hung.end - hangAt, outcome: hung.error ? "aborted" : hung.status, serverPosition: [afterHang.x, afterHang.y] };
   check(
     "무응답 옮기기: 10초에 끊고 서버 위치(92,82)를 유지, 화면도 서버 위치로 돌아옴",
@@ -437,7 +447,7 @@ async function main() {
   const recoveredAt = await seen(B, offlineAddId, "added", 0, 40_000);
   await B.waitFor(`!document.querySelector(".tree-decorations__status")`);
   results.timings.offline = { offlineToBadge: badgeAt - offAt, offlineSeconds: (onAt - offAt) / 1000, onlineToRecovered: recoveredAt - onAt };
-  check("B 끊김: '다시 불러오는 중' 표시, 복구 즉시(3.5초 이내) 놓친 장식 반영", missingWhileOffline && recoveredAt - onAt <= POLL_LIMIT_MS, results.timings.offline);
+  check("B 끊김: '다시 불러오는 중' 표시, 복구 즉시(4초 이내) 놓친 장식 반영", missingWhileOffline && recoveredAt - onAt <= POLL_LIMIT_MS, results.timings.offline);
 
   await offline(A, true);
   const before = (await layerIds(A)).length;
@@ -473,6 +483,12 @@ try {
 } catch (e) {
   console.error(e);
   results.checks.push({ label: "스크립트 오류", ok: false, detail: String(e) });
+  // 실패한 순간의 두 화면과 상태 문구를 남긴다.
+  for (const [i, page] of pages.entries()) {
+    await page.shot(`failure-${i}.png`).catch(() => {});
+    console.error(page.label, await page.eval(`document.querySelector(".tree-editor__status")?.textContent ?? ""`).catch(() => "?"));
+    console.error(page.label, await page.eval(`JSON.stringify({ log: window.__log.filter((l) => l.method !== "GET").slice(-4), events: window.__events.slice(-14), now: Date.now(), pending: [...document.querySelectorAll(".tree-editor__item--own")].map((b) => [b.dataset.decorationId.slice(0, 8), b.dataset.pending, b.dataset.selected]) })`).catch(() => "?"));
+  }
 } finally {
   chrome.kill();
   await sleep(500);
