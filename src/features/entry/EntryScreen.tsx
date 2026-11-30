@@ -86,7 +86,7 @@ function hashSection(): string | null {
   return SECTION_IDS.includes(id) ? id : null;
 }
 
-// 사용자가 마지막으로 보거나 만진 구역을 이 history entry의 state에 적어 둔다. 방으로 들어갔다가 일반 뒤로 가기로 돌아올 때
+// 사용자가 마지막으로 직접 만진 구역을 이 history entry의 state에 적어 둔다. 방으로 들어갔다가 일반 뒤로 가기로 돌아올 때
 // 방 목록이 위에 끼어들어 그 구역이 화면 밖으로 밀리는 것을 바로잡는 데만 쓴다(해시 딥링크나 새 이동에는 쓰지 않는다).
 const REMEMBER_KEY = "entrySection";
 
@@ -104,17 +104,6 @@ function remember(id: string | null) {
   } catch {
     // replaceState가 막히면(호출 제한 등) 기억만 건너뛴다.
   }
-}
-
-// 화면 가운데에 걸친 구역.
-function centerSection(): string | null {
-  const middle = innerHeight / 2;
-  return (
-    SECTION_IDS.find((id) => {
-      const rect = document.getElementById(id)?.getBoundingClientRect();
-      return rect !== undefined && rect.top <= middle && rect.bottom >= middle;
-    }) ?? null
-  );
 }
 
 // 구역 제목이 화면 안에 다 보이지 않으면 구역 맨 위로 한 번 옮긴다(초점은 건드리지 않는다).
@@ -151,8 +140,10 @@ function useHashSection(settled: boolean) {
       if (id) goToSection(id, true);
     };
     addEventListener("hashchange", onHashChange);
-    // 마지막으로 만진(입력란 초점)·본(화면 가운데) 구역을 기억한다.
-    const onFocusIn = (event: FocusEvent) => {
+    // 사용자가 직접 만진(입력란 초점, 버튼·링크 누르기) 구역만 기억한다. 스크롤 복원·초점 이동 같은 자동 이동은
+    // 기억을 바꾸지 않는다(사용자 입력이 한 번도 없었으면 건너뛴다).
+    const rememberTouched = (event: Event) => {
+      if (!touched.current) return;
       const section = event.target instanceof Element ? event.target.closest("main section") : null;
       remember(section && SECTION_IDS.includes(section.id) ? section.id : null);
     };
@@ -160,19 +151,20 @@ function useHashSection(settled: boolean) {
     const onScroll = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        remember(centerSection());
         // 일반 뒤로 가기로 돌아온 직후에는 브라우저가 스크롤을 복원하는데, 방 목록이 그보다 먼저 들어와 있으면
         // 복원된 위치에서는 돌아온 구역이 화면 밖일 수 있다. 사용자가 만지기 전까지 그 구역을 화면 안으로 되돌린다.
         const target = comeBackTo.current;
         if (target && restoring.current && !touched.current) revealSection(target);
       });
     };
-    addEventListener("focusin", onFocusIn);
+    addEventListener("focusin", rememberTouched);
+    addEventListener("click", rememberTouched);
     addEventListener("scroll", onScroll, { passive: true });
     return () => {
       for (const name of events) removeEventListener(name, mark);
       removeEventListener("hashchange", onHashChange);
-      removeEventListener("focusin", onFocusIn);
+      removeEventListener("focusin", rememberTouched);
+      removeEventListener("click", rememberTouched);
       removeEventListener("scroll", onScroll);
       cancelAnimationFrame(frame);
     };

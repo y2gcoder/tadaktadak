@@ -421,7 +421,26 @@ async function main() {
       await sleep(1200);
       const after = await plain.eval(FORM_IN_VIEW);
       if (mode.touched) check(`${t} 해시 없는 일반 뒤로 가기(${label}): 목록이 도착해도 사용자의 스크롤을 덮어쓰지 않음`, after.scrollY === 0, { arrival, after });
-      else check(`${t} 해시 없는 일반 뒤로 가기(${label}): 돌아온 직후와 목록 도착 뒤 모두 폼 제목·입력란이 화면 안`, arrival?.visible && after?.visible && after.hasList, { arrival, after });
+      else {
+        check(`${t} 해시 없는 일반 뒤로 가기(${label}): 돌아온 직후와 목록 도착 뒤 모두 폼 제목·입력란이 화면 안`, arrival?.visible && after?.visible && after.hasList, { arrival, after });
+        // 같은 history entry에서 뒤로 → 앞으로 → 뒤로를 거듭한다. 자동 스크롤 복원·이동은 기억한 구역을 바꾸지 않고, 매번 폼이 보인다.
+        const remembered = () => plain.eval(`history.state?.entrySection ?? null`);
+        const first = await remembered();
+        const turns = [];
+        for (let turn = 2; turn <= 3; turn++) {
+          await plain.eval(`history.forward()`);
+          await plain.waitFor(`/^\\/rooms\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('button[aria-label="일반의 양말 (나)"]')`);
+          await plain.eval(`history.back()`);
+          await plain.waitFor(`location.pathname === "/" && !!document.querySelector("#entry-create")`);
+          await sleep(300);
+          const early = await plain.eval(FORM_IN_VIEW);
+          const earlyState = await remembered();
+          await plain.waitFor(`!!(${SECTION("이어서 들어가기")})`, 10_000);
+          await sleep(1200);
+          turns.push({ turn, early: early?.visible, late: (await plain.eval(FORM_IN_VIEW))?.visible, stateBefore: earlyState, stateAfter: await remembered() });
+        }
+        check(`${t} 일반 뒤로(${label}): 뒤로→앞으로→뒤로를 거듭해도 매번 폼이 보이고 기억한 구역(${first})이 자동 이동 전후 그대로`, first === "entry-create" && turns.every((x) => x.early && x.late && x.stateBefore === first && x.stateAfter === first), { first, turns });
+      }
     }
   }
 }
