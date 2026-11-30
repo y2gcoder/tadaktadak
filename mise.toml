@@ -19,7 +19,8 @@ run = ["mise install", "lefthook install", "pnpm install --frozen-lockfile"]
 
 [tasks.doctor]
 description = "개발 환경 점검: 도구 설치, 비밀값 보호 장치, 1Password 계정"
-run = "bash scripts/doctor.sh"
+# 도구 경로를 검사하는 자식 셸에서도 Homebrew보다 고정 도구를 먼저 찾는다.
+run = "MISE_ACTIVATE_AGGRESSIVE=1 mise exec -- bash scripts/doctor.sh"
 
 [tasks."hooks:install"]
 description = "gitleaks pre-commit 훅 설치(lefthook). 클론한 뒤 한 번 실행한다"
