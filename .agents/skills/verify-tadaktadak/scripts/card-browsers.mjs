@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 카드 가상 자정 두 브라우저 여정: node .agents/skills/verify-tadaktadak/scripts/card-browsers.mjs <base-url> <clock-file> <증거-디렉터리>
-// 대상은 clock.sh start로 띄운 scripts/clock-server.mjs다. 이 스크립트가 clock-file을 공개 1분 전 → 정각으로 바꾼다(임시 파일에 쓰고 rename).
+// 대상은 clock.sh start로 띄운 scripts/clock-server.mjs다. 이 스크립트가 clock-file을 공개 1분 전 → 30초 전 → 정각으로 바꾼다(임시 파일에 쓰고 rename).
 // Chrome(CHROME_PATH, 없으면 PATH의 google-chrome·chromium 등)을 헤드리스로 띄우고 CDP로 쿠키 저장소가 분리된 컨텍스트 둘을 390×844 터치로 조종한다.
 // 여정(모두 화면 조작): 입장 화면에서 방장이 방 만들기 → 친구가 입장 코드로 들어가기 → 방장이 친구 양말로 카드 2장 보내기
 //   → 친구 양말 잠김(화면·응답에 카드 수·보낸 사람·본문 없음) → 방장이 세 번째 카드를 확인 단계까지 → 서버 시각 정각
@@ -37,6 +37,7 @@ function findOnPath(names) {
 }
 
 const PRE = "2026-12-24T14:59:00.000Z";
+const SECOND_CARD = "2026-12-24T14:59:30.000Z";
 const OPEN = "2026-12-24T15:00:00.000Z";
 const PORT = Number(process.env.CDP_PORT ?? 9339);
 const BODIES = ["자정 전 첫 번째 시험 카드 7a1e", "자정 전 두 번째 시험 카드 3c9f", "자정에 늦은 시험 카드 5d20"];
@@ -204,6 +205,11 @@ async function main() {
 
   // 3. 공개 전: 방장이 친구에게 카드 2장
   for (const [i, body] of BODIES.slice(0, 2).entries()) {
+    // 두 카드의 created_at이 달라야 목록에서 전송 순서를 검증할 수 있다.
+    if (i === 1) {
+      setClock(SECOND_CARD);
+      console.log(`서버 시각 → ${SECOND_CARD}`);
+    }
     await owner.tapLabel("친구의 양말");
     await owner.waitTitle("카드 쓰기");
     const recipient = await owner.eval(`document.querySelector(".card-composer__recipient strong")?.textContent`);
