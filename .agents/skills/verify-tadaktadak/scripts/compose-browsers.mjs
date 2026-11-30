@@ -6,7 +6,9 @@
 // 크기·입력 방식마다: 카드 — 빈 글·501자 거절 → 받는 사람·여는 시각을 보고 '카드 보내기' → 완료 → 한 장 더(응답 유실 → 글 보존 → 다시 보내기 한 번만 저장)
 //   → 정각에 보내기(마감 문구·글 보존·버튼 비활성·화면 안) → 공개 뒤 친구가 받은 카드 2장.
 //   선물 — 빈 글·201자 거절 → 공개 대상·시각을 보고 '트리 아래에 놓기' → 상대 거실 4초 안 → 하나 더(응답 유실 → 글 보존 → 한 번만 저장) → 상자 2개.
-// 화면 키보드 근사: 글을 쓴 채로 보이는 높이를 키보드만큼 줄여(390×844 → 390×508, 320×568 → 320×315) 보내기 버튼·요약·입력란이 보이는지 잰다.
+// 화면 키보드 근사: 보이는 크기에서 입력란에 초점을 준 다음(탭·Tab, 강제 blur/focus 없음) 보이는 높이를 키보드만큼 줄여(390×844 → 390×508,
+//   320×568 → 320×315) 열린 직후와 글을 넣은 뒤에 입력란·커서·보내기 버튼·닫기·요약·오류 문구가 보이고 hit-test로 눌리는지 잰다.
+//   응답 유실·마감 문구가 남은 상태도 같은 방식으로 잰다. WebKit은 compose-engines.mjs(Playwright)로 같은 판정을 한다.
 //   헤드리스 Chrome은 레이아웃 뷰포트째 줄이므로(Android interactive-widget=resizes-content와 같은 모양) 실제 iOS·Android 가상 키보드 확인을 대신하지 않는다.
 // 판정: 모든 항목이 ok면 종료 코드 0. 입장 코드·쿠키는 출력하지 않는다. 캡처는 작성 창이 열린 화면만 남긴다.
 import { spawn } from "node:child_process";
@@ -242,41 +244,75 @@ async function scenario(cdp, width, height, mode) {
   const value = () => owner.eval(`document.querySelector("dialog[open] textarea")?.value ?? null`);
   const alerts = () => owner.eval(`[...document.querySelectorAll("dialog[open] [role=alert]")].map((e) => e.textContent.trim())`);
   const waitAlert = (text) => owner.waitFor(`[...document.querySelectorAll("dialog[open] [role=alert]")].some((e) => e.textContent.trim() === ${JSON.stringify(text)})`);
-  // 보이는 영역(visualViewport) 안에 들어오는지. 대화창 스크롤 없이 지금 화면 그대로 잰다.
-  function layout(buttonText) {
+  // 보이는 영역(visualViewport) 기준 판정. 대화창 스크롤 없이 지금 화면 그대로 잰다.
+  //   입력란이 버튼 줄 위로 보이는 높이, 커서 줄 가운데가 그 띠 안에 있고 그 자리를 누르면 입력란이 맞는지(hit-test),
+  //   보내기·닫기 버튼이 통째로 보이고 가운데를 누르면 그 버튼이 맞는지, 요약·오류 문구가 보이는지.
+  function layout(buttonText, alertText = null, withSummary = true) {
     return owner.eval(`(() => {
       const vh = visualViewport.height, vw = visualViewport.width;
       const d = document.querySelector("dialog[open]");
-      const r = (e) => e?.getBoundingClientRect();
-      const whole = (e) => { const b = r(e); return !!b && b.height > 0 && b.top >= -0.5 && b.bottom <= vh + 0.5 && b.left >= -0.5 && b.right <= vw + 0.5; };
-      const button = [...d.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(buttonText)});
+      const r = (e) => e.getBoundingClientRect();
+      const whole = (e) => { if (!e) return false; const b = r(e); return b.height > 0 && b.top >= -0.5 && b.bottom <= vh + 0.5 && b.left >= -0.5 && b.right <= vw + 0.5; };
+      const hits = (e, x, y) => { const at = document.elementFromPoint(x, y); return !!at && (at === e || e.contains(at)); };
+      const pressable = (b) => !!b && whole(b) && hits(b, r(b).left + r(b).width / 2, r(b).top + r(b).height / 2);
+      const button = (text) => [...d.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
       const footer = d.querySelector(".card-composer__footer");
       const field = d.querySelector("textarea");
-      const fieldShown = field ? Math.max(0, Math.min(r(field).bottom, r(footer).top, vh) - Math.max(r(field).top, 0)) : 0;
+      const dr = r(d), fr = r(footer), tr = r(field);
+      const bandTop = Math.max(0, dr.top + d.clientTop);
+      const bandBottom = Math.min(fr.top, vh, dr.top + d.clientTop + d.clientHeight);
+      const fieldShown = Math.max(0, Math.min(tr.bottom, bandBottom) - Math.max(tr.top, bandTop));
+      // 커서 위치: 입력란의 글 영역과 같은 폭·글꼴의 거울 상자에 커서 앞 글을 넣어 잰다.
+      const style = getComputedStyle(field);
+      const mirror = document.createElement("div");
+      for (const p of ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "wordBreak", "overflowWrap", "tabSize"]) mirror.style[p] = style[p];
+      Object.assign(mirror.style, { position: "absolute", visibility: "hidden", whiteSpace: "pre-wrap", top: "0", left: "0", boxSizing: "content-box", border: "0",
+        width: (field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) + "px" });
+      mirror.textContent = field.value.slice(0, field.selectionEnd);
+      const marker = document.createElement("span");
+      marker.textContent = "\u200b";
+      mirror.append(marker);
+      document.body.append(mirror);
+      const lineHeight = parseFloat(style.lineHeight) || 24;
+      const caretY = tr.top + field.clientTop + marker.offsetTop - field.scrollTop + lineHeight / 2;
+      const caretX = Math.min(tr.left + field.clientLeft + marker.offsetLeft + 1, tr.left + field.clientLeft + field.clientWidth - 8);
+      mirror.remove();
+      const summary = d.querySelector(".card-composer__summary");
+      const alert = [...d.querySelectorAll("[role=alert]")].find((a) => a.textContent.trim() === ${JSON.stringify(alertText)});
       return {
         visible: Math.round(vw) + "x" + Math.round(vh),
         dialogInside: whole(d),
-        button: whole(button),
-        close: whole([...d.querySelectorAll("button")].find((b) => b.textContent.trim() === "닫기")),
-        summary: whole(d.querySelector(".card-composer__summary")),
-        alerts: [...d.querySelectorAll("[role=alert]")].every(whole),
+        focused: document.activeElement === field,
         fieldShownPx: Math.round(fieldShown),
-        fieldFocused: document.activeElement === field,
+        caretVisible: caretY >= Math.max(bandTop, tr.top) && caretY <= Math.min(bandBottom, tr.bottom),
+        caretHit: hits(field, caretX, caretY),
+        submit: pressable(button(${JSON.stringify(buttonText)})),
+        close: pressable(button("닫기")),
+        summary: ${withSummary} ? whole(summary) : !summary,
+        alert: ${JSON.stringify(alertText)} === null ? true : whole(alert),
         hScroll: document.documentElement.scrollWidth > innerWidth || d.scrollWidth > d.clientWidth,
       };
     })()`);
   }
-  // 글을 쓴 채로 화면 키보드만큼 보이는 높이를 줄여 잰다. 입력란에 초점을 다시 주면 브라우저가 입력란을 보이게 스크롤한다.
-  async function withKeyboard(buttonText, name) {
+  const fits = (m) => m.dialogInside && m.focused && m.fieldShownPx >= 40 && m.caretVisible && m.caretHit && m.submit && m.close && m.summary && m.alert && !m.hScroll;
+  // 화면 키보드 근사. 보이는 크기에서 입력란에 사용자처럼 초점을 주고(터치는 탭, 키보드는 Tab), 초점을 다시 주거나 창을 스크롤하지 않은 채
+  // 보이는 높이를 키보드만큼 줄여 열린 직후를 재고, 글을 넣은 뒤 다시 잰다. 글은 프로그램 입력(insertText)이라 브라우저의 커서 따라가기 스크롤에 기대지 않는다.
+  async function withKeyboard(buttonText, name, { text = null, alert = null, summary = true } = {}) {
+    if (mode === "touch") await owner.tap(`document.querySelector("dialog[open] textarea")`, "입력란");
+    else await focusBy(`e.tagName === "TEXTAREA"`, "입력란");
     await owner.send("Emulation.setDeviceMetricsOverride", metrics(height - KEYBOARD[height]));
-    await sleep(200);
-    await owner.eval(`(() => { const t = document.querySelector("dialog[open] textarea"); t.blur(); t.focus(); })()`);
-    await sleep(150);
-    const measured = await layout(buttonText);
+    await sleep(300);
+    const opened = await layout(buttonText, alert, summary);
+    let typed = null;
+    if (text !== null) {
+      await owner.send("Input.insertText", { text });
+      await sleep(200);
+      typed = await layout(buttonText, alert, summary);
+    }
     await shot(name);
     await owner.send("Emulation.setDeviceMetricsOverride", metrics(height));
     await sleep(200);
-    return measured;
+    return { opened, typed, ok: fits(opened) && (typed === null || fits(typed)) };
   }
   // 다음 POST 하나의 응답을 버린다(서버에는 저장되고 화면은 실패를 본다).
   async function dropNextPostResponse(pathEnd) {
@@ -317,9 +353,8 @@ async function scenario(cdp, width, height, mode) {
   check(`${tag}: 빈 카드·501자 → 글자 수 안내, 입력란 초점, 쓴 글 그대로, 제목 그대로`, emptyFocus && longKept && (await owner.dialogTitle()) === "카드 쓰기");
 
   await write(CARD.first);
-  const kb = await withKeyboard("카드 보내기", "card-keyboard");
-  check(`${tag}: 키보드 근사(${kb.visible}) — 창이 보이는 영역 안, '카드 보내기'·'닫기'·요약 보임, 입력란 초점·${kb.fieldShownPx}px 보임, 가로 스크롤 없음`,
-    kb.dialogInside && kb.button && kb.close && kb.summary && kb.fieldFocused && kb.fieldShownPx >= 40 && !kb.hScroll, kb);
+  const kb = await withKeyboard("카드 보내기", "card-keyboard", { text: " 고마워" });
+  check(`${tag}: 키보드 근사(${kb.opened.visible}) 열린 직후·입력 뒤 — 입력란 초점·${kb.opened.fieldShownPx}px 보임, 커서 보이고 누르면 입력란, '카드 보내기'·'닫기' 보이고 누르면 그 버튼, 요약 보임`, kb.ok, kb);
   await press("카드 보내기");
   await owner.waitTitle("카드를 보냈어요");
   await shot("card-sent");
@@ -334,11 +369,14 @@ async function scenario(cdp, width, height, mode) {
   await dropped;
   await waitAlert(CARD.lost);
   const lostKept = (await value()) === CARD.retry;
-  const lostLayout = await layout("카드 보내기");
+  const lostLayout = await layout("카드 보내기", CARD.lost);
   await shot("card-response-lost");
+  // 오류가 남은 채로 입력란을 다시 누르고 키보드가 열려도 입력란·버튼·오류가 보인다(글은 바꾸지 않아 같은 ID로 다시 보낸다).
+  const lostKb = await withKeyboard("카드 보내기", "card-lost-keyboard", { alert: CARD.lost });
+  check(`${tag}: 응답 유실 오류가 남은 채로 키보드 근사(${lostKb.opened.visible}) — 입력란·커서·버튼·오류 문구 보이고 누를 수 있음`, lostKb.ok, lostKb);
   await press("카드 보내기");
   await owner.waitTitle("카드를 보냈어요");
-  check(`${tag}: 한 장 더 쓰기(빈 입력란) → 응답 유실 안내·쓴 글 그대로·버튼 보임 → 다시 보내기 → 완료`, fresh && lostKept && lostLayout.button && lostLayout.alerts, lostLayout);
+  check(`${tag}: 한 장 더 쓰기(빈 입력란) → 응답 유실 안내·쓴 글 그대로·버튼 보임 → 다시 보내기 → 완료`, fresh && lostKept && lostLayout.submit && lostLayout.alert, lostLayout);
 
   await press("한 장 더 쓰기");
   await owner.waitTitle("카드 쓰기");
@@ -348,17 +386,21 @@ async function scenario(cdp, width, height, mode) {
   await waitAlert(CARD.closed);
   const closed = await owner.eval(`(() => { const d = document.querySelector("dialog[open]"); const b = d.querySelector("button[type=submit]"); return { disabled: b.getAttribute("aria-disabled") === "true", summary: !!d.querySelector(".card-composer__summary") }; })()`);
   const closedKept = (await value()) === CARD.late;
-  const closedLayout = await layout("카드 보내기");
+  const closedLayout = await layout("카드 보내기", CARD.closed, false);
   await shot("card-closed");
+  const closedKb = await withKeyboard("카드 보내기", "card-closed-keyboard", { text: " 늦었네", alert: CARD.closed, summary: false });
+  check(`${tag}: 마감 문구가 남은 채로 키보드 근사(${closedKb.opened.visible})·입력 — 입력란·커서·버튼·마감 문구 보이고 누를 수 있음`, closedKb.ok, closedKb);
   await press("카드 보내기"); // 다시 눌러도 요청하지 않는다
   await sleep(300);
   check(`${tag}: 정각 뒤 보내기 → 마감 문구(요약 대신)·쓴 글 그대로·버튼 비활성, 문구·버튼·닫기가 화면 안`,
-    closed.disabled && !closed.summary && closedKept && (await alerts()).join() === CARD.closed && closedLayout.alerts && closedLayout.button && closedLayout.close && !closedLayout.hScroll, closedLayout);
+    closed.disabled && !closed.summary && closedKept && (await alerts()).join() === CARD.closed && closedLayout.alert && closedLayout.submit && closedLayout.close && !closedLayout.hScroll, closedLayout);
   const inbox = await friend.eval(`fetch("/api/rooms/${roomId}/cards").then((r) => r.json())`);
   check(`${tag}: 공개 뒤 친구가 받은 카드 2장(재전송 중복·마감 뒤 카드 없음)`, inbox.open === true && inbox.cards.length === 2, { cards: inbox.cards?.length });
   setClock(PRE);
   await press("닫기");
   await owner.waitFor(`!document.querySelector("dialog[open]")`);
+  // 열린 거실은 3초마다 다시 읽는다. 정각을 본 거실이 공개 전으로 돌아올 때까지 기다려 선물 창 안내가 공개 전 문구가 되게 한다.
+  await sleep(4000);
 
   // ── 선물 ──
   const label = (page) => page.eval(`document.querySelector(".winter-room__object--gifts")?.textContent.trim()`);
@@ -376,9 +418,8 @@ async function scenario(cdp, width, height, mode) {
   await waitAlert(GIFT.invalid);
   check(`${tag}: 빈 선물·201자 → 글자 수 안내, 쓴 글 그대로`, (await value()) === "가".repeat(201) && (await owner.dialogTitle()) === "선물 남기기");
   await write(GIFT.first);
-  const gkb = await withKeyboard("트리 아래에 놓기", "gift-keyboard");
-  check(`${tag}: 키보드 근사(${gkb.visible}) — '트리 아래에 놓기'·'닫기'·요약 보임, 입력란 초점·${gkb.fieldShownPx}px 보임`,
-    gkb.dialogInside && gkb.button && gkb.close && gkb.summary && gkb.fieldFocused && gkb.fieldShownPx >= 40 && !gkb.hScroll, gkb);
+  const gkb = await withKeyboard("트리 아래에 놓기", "gift-keyboard", { text: " 메리" });
+  check(`${tag}: 키보드 근사(${gkb.opened.visible}) 열린 직후·입력 뒤 — 입력란 초점·${gkb.opened.fieldShownPx}px 보임, 커서 보이고 누르면 입력란, '트리 아래에 놓기'·'닫기' 보이고 누르면 그 버튼, 요약 보임`, gkb.ok, gkb);
   await press("트리 아래에 놓기");
   await owner.waitTitle("선물을 놓았어요");
   const t0 = Date.now();
@@ -395,6 +436,8 @@ async function scenario(cdp, width, height, mode) {
   await waitAlert(GIFT.lost);
   const gKept = (await value()) === GIFT.retry;
   await shot("gift-response-lost");
+  const gLostKb = await withKeyboard("트리 아래에 놓기", "gift-lost-keyboard", { alert: GIFT.lost });
+  check(`${tag}: 선물 응답 유실 오류가 남은 채로 키보드 근사(${gLostKb.opened.visible}) — 입력란·커서·버튼·오류 문구 보이고 누를 수 있음`, gLostKb.ok, gLostKb);
   await press("트리 아래에 놓기");
   await owner.waitTitle("선물을 놓았어요");
   await friend.waitFor(`document.querySelector(".winter-room__object--gifts")?.textContent.trim() === "선물 2개"`, 4000);

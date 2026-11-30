@@ -23,6 +23,7 @@ H=.agents/skills/verify-tadaktadak/scripts/clock.sh
 | 카드 두 브라우저 여정(입장 화면부터, 자동) | `node .agents/skills/verify-tadaktadak/scripts/card-browsers.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 입장 화면 처음 방문·재방문, 320×568·390×844(자동) | `node .agents/skills/verify-tadaktadak/scripts/entry-browsers.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(시각은 건드리지 않는다) |
 | 카드·선물 작성 화면(크기·입력 방식·키보드 근사·재전송·마감 레이아웃, 자동) | `node .agents/skills/verify-tadaktadak/scripts/compose-browsers.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
+| 작성 창 작은 화면을 WebKit·Chromium에서(자동) | `PLAYWRIGHT_CORE=<playwright-core 디렉터리> node .agents/skills/verify-tadaktadak/scripts/compose-engines.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 선물 두 브라우저 여정(자동) | `node scripts/gift-browsers.mjs <base> <clock-file> <캡처-디렉터리>` | 위 시각 고정 서버 |
 | 거실 방 메뉴(초대·개인 코드·참여자·방문, 방장·일반, 두 화면 크기, 자동) | `node .agents/skills/verify-tadaktadak/scripts/room-menu-browsers.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 거실 방 메뉴 Chromium·WebKit 초점·복사(자동, playwright-core 임시 설치) | `PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/room-menu-engines.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(새로 띄운 것) |
@@ -133,6 +134,7 @@ $H stop "$run"
 - `scripts/room-menu-browsers.mjs` — 거실 방 메뉴 여정. 사용법은 [features/room-menu.md](features/room-menu.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/room-menu-engines.mjs` — 같은 메뉴의 Chromium·WebKit 초점 복귀와 복사 경로별 실제 붙여넣기 값. playwright-core는 저장소 의존성이 아니므로 임시 디렉터리에 설치해 `PLAYWRIGHT_CORE`로 준다([features/room-menu.md](features/room-menu.md)).
 - `scripts/compose-browsers.mjs` — 카드·선물 작성 화면 여정(#37). 사용법과 판정은 [features/cards-midnight.md](features/cards-midnight.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
+- `scripts/compose-engines.mjs` — 작성 창 작은 화면 판정을 Playwright로 WebKit·Chromium에서 같은 순서로 본다. playwright-core는 저장소 의존성이 아니다. 저장소 밖 디렉터리에 설치하고(게시 7일 지난 판, 브라우저는 `node <그 디렉터리>/node_modules/playwright-core/cli.js install webkit chromium`) 그 `node_modules/playwright-core` 경로를 `PLAYWRIGHT_CORE`로 넘긴다. 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/card-browsers.mjs` — 카드 자정 두 브라우저 여정. 사용법은 [features/cards-midnight.md](features/cards-midnight.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/entry-browsers.mjs` — 입장 화면 처음 방문·재방문 여정과 두 화면 크기 캡처. 사용법은 [features/entry-reentry.md](features/entry-reentry.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - 저장소 스크립트는 그대로 쓴다: `scripts/clock-server.mjs`, `scripts/smoke.sh`, `scripts/*-flow.mjs`, `scripts/gift-browsers.mjs`, `scripts/decoration-browsers.mjs`. 판정 기준은 `AGENTS.md`의 "화면 검증" 절과 각 스크립트 머리 주석이 원본이다.
