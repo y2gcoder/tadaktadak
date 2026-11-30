@@ -25,6 +25,7 @@ async function health(env: Env): Promise<HealthResponse> {
     if (row?.one !== 1) throw new Error(`예상하지 못한 결과: ${JSON.stringify(row)}`);
     return { ok: true, worker: "ok", d1: { ok: true } };
   } catch (error) {
-    return { ok: false, worker: "ok", d1: { ok: false, error: String(error) } };
+    console.error("D1 health check failed", error);
+    return { ok: false, worker: "ok", d1: { ok: false, error: "d1_unavailable" } };
   }
 }
