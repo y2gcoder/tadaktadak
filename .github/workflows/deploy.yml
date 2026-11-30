@@ -1,7 +1,7 @@
 # 운영 배포(수동): main에서 Actions → deploy → Run workflow. 첫 배포 계획은 README의 "첫 배포" 절.
 # 순서: main 확인 → PR CI와 같은 검사(비밀값 없음) → 대상 확인과 wrangler deploy --dry-run(원격 호출 없음)
 #       → Worker 토큰 읽기 확인 → D1 대상 확인(d1 list)과 마이그레이션(D1 토큰만) → 검사한 빌드 배포(Worker 토큰만)
-#       → HTTPS GET / 와 /api/health 확인(쓰기 없음).
+#       → 공개 주소와 기존 주소의 HTTPS GET / 와 /api/health 확인(쓰기 없음).
 # 운영 환경 production의 Actions 변수: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, WORKERS_DEV_URL
 #                       secret: CLOUDFLARE_D1_MIGRATION_TOKEN(D1 마이그레이션), CLOUDFLARE_DEPLOY_TOKEN(tadaktadak Worker 배포)
 name: deploy
@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 20
     environment:
       name: production
-      url: ${{ steps.target.outputs.url }}
+      url: ${{ steps.target.outputs.public_url }}
     env:
       WRANGLER_SEND_METRICS: "false"
     steps:
@@ -118,7 +118,7 @@ jobs:
       - name: 실행 기록
         if: always()
         env:
-          URL: ${{ steps.target.outputs.url }}
+          URL: ${{ steps.target.outputs.public_url }}
           VERSION: ${{ steps.deploy.outputs.version }}
         run: |
           {

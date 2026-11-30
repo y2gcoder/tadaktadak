@@ -29,9 +29,11 @@ mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 
 ## 첫 배포
 
-GitHub Actions에서 `main`의 검사를 통과한 커밋을 Wrangler로 배포한다. 기존 Cloudflare Workers Paid 계정의 Worker와 D1을 사용하며, 첫 배포는 `workers.dev` 주소에서 검증했다. 실기기 검증을 마친 뒤 `main` 병합 후 자동 배포를 켜고, 커스텀 도메인은 첫 배포 확인 뒤 결정한다.
+GitHub Actions에서 `main`의 검사를 통과한 커밋을 Wrangler로 배포한다. 기존 Cloudflare Workers Paid 계정의 Worker와 D1을 사용하며, 첫 배포는 `workers.dev` 주소에서 검증했다. 실기기 검증을 마친 뒤 `main` 병합 후 자동 배포를 켠다.
 
-카카오톡 링크 미리보기는 `index.html`의 Open Graph 태그와 `public/share/winter-room.png`를 사용한다. 크롤러에는 모든 방의 공통 이미지와 문구가 보인다. 커스텀 도메인으로 옮길 때는 `og:url`과 `og:image`를 새 공개 HTTPS 주소로 갱신한다. 카카오톡에서 이전 문구나 이미지가 보이면 [카카오톡 URL 메타정보 관리](https://developers.kakao.com/tool/debugger/sharing)에서 공유한 주소를 조회하고 캐시를 초기화한다.
+공개 주소는 [tadaktadak.app](https://tadaktadak.app/)이다. Cloudflare 대시보드에서 기존 Worker에 Custom Domain으로 연결했다. 이미 공유된 `workers.dev` 주소도 같은 Worker로 연결된다. 주소별 브라우저 세션은 분리되므로 새 주소에서 기존 방을 열 때는 개인 재입장 코드를 쓴다. 도메인 설정은 운영 배포 토큰으로 변경하지 않는다.
+
+카카오톡 링크 미리보기는 `index.html`의 Open Graph 태그와 `public/share/winter-room.png`를 사용한다. 크롤러에는 모든 방의 공통 이미지와 문구가 보인다. 커스텀 도메인으로 옮길 때는 `og:url`·`og:image`와 `scripts/deploy.ts`의 `PUBLIC_SITE_URL`을 새 공개 HTTPS 주소로 갱신한다. 카카오톡에서 이전 문구나 이미지가 보이면 [카카오톡 URL 메타정보 관리](https://developers.kakao.com/tool/debugger/sharing)에서 공유한 주소를 조회하고 캐시를 초기화한다.
 
 1. Worker와 원격 D1을 준비하고, D1의 `DB` 바인딩과 배포 워크플로를 PR로 추가한다.
 2. 첫 워크플로는 `main`에서 수동으로 실행한다. 검사한 커밋의 D1 마이그레이션을 적용하고 Worker를 배포한 뒤 HTTPS와 `/api/health`를 확인한다. 배포한 커밋과 결과는 Actions 실행 기록에 남긴다.
@@ -49,8 +51,8 @@ Actions → `deploy` → Run workflow(`main`). 수동 실행(`workflow_dispatch`
 | 2 | `node scripts/deploy.ts config`: 빌드한 `dist/worker/wrangler.json`의 Worker 이름(`tadaktadak`)·D1 바인딩(`DB` → `tadaktadak`)·`workers_dev: true`·`preview_urls: false`·routes와 KV·R2 없음·git에 원격 ID 없음을 확인하고, 계정·D1 ID만 더한 `dist/worker/wrangler.production.json`을 만든다. 이어서 `wrangler deploy --dry-run` | 변수만 |
 | 3 | `wrangler deployments list --name tadaktadak --json`(읽기 전용, 출력은 숨김)으로 Worker 토큰이 tadaktadak을 읽을 수 있는지 확인. 토큰이 비었거나 틀려 D1만 바뀐 채 멈추지 않게 D1보다 먼저 한다 | Worker 토큰만 |
 | 4 | 첫 호출로 `wrangler d1 list --json`(읽기 전용, 출력은 숨김): 운영 설정의 D1 ID가 이 계정의 `tadaktadak` D1 하나와 정확히 같아야 한다(ID 없음·이름 다름·같은 이름 중복이면 중단). 이어서 `wrangler d1 migrations list` → `apply` → `list`(남은 것이 없어야 통과), `--remote --config dist/worker/wrangler.production.json` | D1 토큰만 |
-| 5 | 빌드 지문이 1의 빌드 그대로인지 확인한 뒤 `wrangler deploy --config dist/worker/wrangler.production.json`. 출력 파일로 새 버전이 `WORKERS_DEV_URL` 하나에만 배포됐는지 확인 | Worker 토큰만 |
-| 6 | `node scripts/deploy.ts health`: `WORKERS_DEV_URL`에 HTTPS GET `/`(앱 셸)와 GET `/api/health`(`ok`, Worker·D1 ok). 리디렉션 없이 200이어야 하고 5초 간격 최대 12번 | 없음 |
+| 5 | 빌드 지문이 1의 빌드 그대로인지 확인한 뒤 `wrangler deploy --config dist/worker/wrangler.production.json`. 출력 파일에서 새 버전과 Wrangler의 발행 대상인 `WORKERS_DEV_URL`을 확인 | Worker 토큰만 |
+| 6 | `node scripts/deploy.ts health`: `WORKERS_DEV_URL`과 `https://tadaktadak.app`에서 HTTPS GET `/`(앱 셸)와 GET `/api/health`(`ok`, Worker·D1 ok). 리디렉션 없이 200이어야 하고 5초 간격 최대 12번 | 없음 |
 
 마이그레이션과 배포는 같은 운영 설정 파일을 쓰므로 같은 계정·Worker·D1을 본다. 고정한 Wrangler 4.164.0은 `wrangler deploy`에서 ID 없는 바인딩의 리소스를 자동으로 만들고(`--experimental-provision` 기본값 true), D1 명령은 ID가 없으면 이름으로 찾는다. 그래서 2단계가 원격 호출 전에 ID를 채우고, 배포에는 `--no-x-provision --no-autoconfig`을 준다. 빌드 결과 위치(`dist/worker/wrangler.json`, `dist/client`)는 고정한 `@cloudflare/vite-plugin` 1.70.1의 빌드 출력과 `wrangler deploy --dry-run`으로 확인했다(확인일 2026-11-30).
 
