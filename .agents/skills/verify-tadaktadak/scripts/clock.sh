@@ -50,6 +50,8 @@ case $cmd in
     base=${TADAK_VERIFY_ROOT:-${tmp%/}/tadak-verify}
     run="${base%/}/run-$(date +%Y%m%dT%H%M%S)-$$"
     mkdir -p "$run/evidence"
+    # 서버 명령줄에 넘기는 경로를 절대 경로로 맞춘다. TADAK_VERIFY_ROOT가 상대 경로여도 doctor·stop의 소유권 비교(need_run)와 같은 모양이 된다.
+    run=$(cd "$run" && pwd)
     write_clock ""
     echo "$port" >"$run/port"
     # node를 직접 띄워 $!가 서버 프로세스 자신이 되게 한다(stop이 이 PID만 끈다).
@@ -121,7 +123,7 @@ case $cmd in
   stop)
     need_run "${2:-}"
     if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
-      owns "$pid" || die "PID $pid 는 이 실행 디렉터리의 서버가 아닙니다(명령줄 불일치). 끄지 않습니다: $(ps -o command= -p "$pid" | cut -c1-80)"
+      owns "$pid" || die "PID $pid 는 이 실행 디렉터리의 서버가 아닙니다(명령줄 불일치). 끄지 않습니다"
       file=$(db_file "$pid")
       kill -TERM "$pid"
       for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
