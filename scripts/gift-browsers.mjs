@@ -4,7 +4,7 @@
 // 공개 1분 전과 공개 정각을 차례로 써서 서버 시각을 바꾼다. Chrome·Chromium(CHROME_PATH, 없으면 PATH의 google-chrome·chromium 등)을
 // 헤드리스로 띄우고 CDP로 쿠키 저장소가 분리된 브라우저 컨텍스트 둘을 조종한다.
 //   A: 390×844 휴대폰, 터치 입력(탭)   B: 320×568 휴대폰, 키보드 입력만(Tab·Enter·글자 입력)
-// 여정: 거실 → 선물 남기기 → 저장 직후 내 거실과 다른 사람의 열린 거실에 상자 → 공개 전 화면·응답에 글과 보낸 사람 없음
+// 여정: 거실 → 선물 남기기(작성 화면에서 공개 대상·시각을 보고 바로 놓기) → 저장 직후 내 거실과 다른 사람의 열린 거실에 상자 → 공개 전 화면·응답에 글과 보낸 사람 없음
 //       → 서버 시각 정각 → 두 브라우저에서 선물 열어 보기. 카드 쓰기·트리 장식 레이어가 그대로 동작하는지도 본다.
 // 판정: 모든 항목이 ok면 종료 코드 0. 선물 글은 출력하지 않는다. 캡처에는 시험용 글만 담긴다.
 import { spawn } from "node:child_process";
@@ -206,7 +206,7 @@ async function main() {
   await A.shot("01-a-living-room.png");
   await B.shot("01-b-living-room.png");
 
-  // A: 터치로 거실 → 선물 → 선물 남기기 → 글 → 내용 확인 → 트리 아래에 놓기
+  // A: 터치로 거실 → 선물 → 선물 남기기 → 글 → 트리 아래에 놓기(확인 단계 없음, #37)
   await A.tapSelector(".winter-room__object--gifts");
   await A.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
   const beforeActions = await A.eval(`[...document.querySelectorAll(".winter-room__dialog[open] button")].map((b) => b.textContent.trim())`);
@@ -216,8 +216,9 @@ async function main() {
   await A.tapSelector(".gift-composer textarea");
   await A.type(BODIES.A);
   await A.shot("02-a-compose.png");
-  await A.tapButton(".gift-composer", "내용 확인");
-  await A.waitFor(`document.querySelector(".gift-composer h2")?.textContent === "선물 확인"`);
+  const composeA = await A.eval(`(() => { const d = document.querySelector(".gift-composer"); return { summary: d.querySelector(".card-composer__summary")?.textContent ?? "", buttons: [...d.querySelectorAll("button")].map((b) => b.textContent.trim()) }; })()`);
+  check("A: 작성 화면의 '트리 아래에 놓기' 위에 공개 대상(이 방의 모두)·시각(12월 25일 0시), 확인 단계 버튼 없음",
+    composeA.summary.includes("이 방의 모두") && composeA.summary.includes("12월 25일 0시") && composeA.buttons.includes("트리 아래에 놓기") && !composeA.buttons.includes("내용 확인"), composeA.buttons);
   await A.tapButton(".gift-composer", "트리 아래에 놓기");
   const sentAtA = await A.eval(`(async () => { for (;;) { if (document.querySelector(".gift-composer h2")?.textContent === "선물을 놓았어요") return Date.now(); await new Promise((r) => setTimeout(r, 10)); } })()`);
   const boxA = await A.waitFor(`window.__boxes.find(([n]) => n === 1)?.[1] ?? null`, 2000);
@@ -240,7 +241,7 @@ async function main() {
 
   // 남긴 순서가 서버 시각으로 정해지도록 B는 30초 뒤에 남긴다.
   writeFileSync(clockFile, new Date(Date.parse(OPENS_AT) - 30_000).toISOString());
-  // B: 키보드만으로 거실 → 선물 → 선물 남기기 → 글 → 내용 확인 → 트리 아래에 놓기
+  // B: 키보드만으로 거실 → 선물 → 선물 남기기 → 글 → 트리 아래에 놓기
   timings.tabsToGifts = await B.tabTo(`e.classList.contains("winter-room__object--gifts")`);
   await B.press("Enter");
   await B.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
@@ -249,13 +250,10 @@ async function main() {
   await B.waitFor(`document.querySelector(".gift-composer")?.open`);
   await B.tabTo(`e.tagName === "TEXTAREA"`, 5);
   await B.type(BODIES.B);
-  await B.tabTo(`e.textContent.trim() === "내용 확인"`, 5);
-  const fits = await B.eval(`(() => { const r = document.activeElement.getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; })()`);
-  check("B 320×568: 작성 화면의 '내용 확인'이 화면 안, 가로 스크롤 없음", fits);
-  await B.shot("05-b-compose.png");
-  await B.press("Enter");
-  await B.waitFor(`document.querySelector(".gift-composer h2")?.textContent === "선물 확인"`);
   await B.tabTo(`e.textContent.trim() === "트리 아래에 놓기"`, 5);
+  const fits = await B.eval(`(() => { const r = document.activeElement.getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; })()`);
+  check("B 320×568: 작성 화면의 '트리 아래에 놓기'가 화면 안, 가로 스크롤 없음", fits);
+  await B.shot("05-b-compose.png");
   await B.press("Enter");
   const sentAtB = await B.eval(`(async () => { for (;;) { if (document.querySelector(".gift-composer h2")?.textContent === "선물을 놓았어요") return Date.now(); await new Promise((r) => setTimeout(r, 10)); } })()`);
   check("B: 키보드로 선물을 놓고 상자 2개", (await B.waitFor(`window.__boxes.find(([n]) => n === 2)?.[1] ?? null`, 2000)) - sentAtB < 500);

@@ -22,6 +22,8 @@ H=.agents/skills/verify-tadaktadak/scripts/clock.sh
 | 화면에서 자정 전후(카드·선물) | `$H start` → 브라우저 → `$H clock` → `$H stop` | 시각 고정 서버 `scripts/clock-server.mjs`(127.0.0.1:5299, 임시 SQLite) |
 | 카드 두 브라우저 여정(입장 화면부터, 자동) | `node .agents/skills/verify-tadaktadak/scripts/card-browsers.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 입장 화면 처음 방문·재방문, 320×568·390×844(자동) | `node .agents/skills/verify-tadaktadak/scripts/entry-browsers.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(시각은 건드리지 않는다) |
+| 카드·선물 작성 화면(크기·입력 방식·키보드 근사·재전송·마감 레이아웃, 자동) | `node .agents/skills/verify-tadaktadak/scripts/compose-browsers.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
+| 작성 창 작은 화면을 WebKit·Chromium에서(자동) | `PLAYWRIGHT_CORE=<playwright-core 디렉터리> node .agents/skills/verify-tadaktadak/scripts/compose-engines.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 선물 두 브라우저 여정(자동) | `node scripts/gift-browsers.mjs <base> <clock-file> <캡처-디렉터리>` | 위 시각 고정 서버 |
 | 거실 방 메뉴(초대·개인 코드·참여자·방문, 방장·일반, 두 화면 크기, 자동) | `node .agents/skills/verify-tadaktadak/scripts/room-menu-browsers.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 거실 방 메뉴 Chromium·WebKit 초점·복사(자동, playwright-core 임시 설치) | `PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/room-menu-engines.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(새로 띄운 것) |
@@ -84,7 +86,7 @@ $H clock "$run" 2026-12-24T14:59:59.999Z   # 임의 시각(밀리초까지 있�
 - 요소는 접근성 이름으로 고른다. 스냅샷(`take_snapshot`)의 역할·이름이 기준이다. 좌표·탭 순서에 기대지 않는다. 주요 손잡이:
   - 입장 화면: 제목 `타닥타닥`, 구역 `새 방 만들기`·`입장 코드로 들어가기`·`개인 코드로 다시 들어가기`·`이어서 들어가기`, 입력 `방에서 쓸 이름`·`방 입장 코드 (숫자 8자리)`·`내 개인 코드 (영문·숫자 12자리)`, 버튼 `방 만들기`·`들어가기`·`내 양말 찾기`.
   - 방 화면: 거실 물건 버튼 `창문`·`트리`·`벽난로`·`선물`(선물이 있으면 `선물 N개`), 양말 `<이름>의 양말`(내 것은 `<이름>의 양말 (나)`), 대화창 버튼 `카드 쓰기`·`받은 카드 보기`·`장식 달기`·`선물 남기기`·`선물 열어 보기`·`닫기`. 거실 제목 줄의 링크 `처음 화면으로`(방문), 제목 아래 `방 메뉴`의 버튼 `초대하기`·`내 개인 코드`·`참여자 N명`. 각 버튼은 같은 이름의 대화창(`참여자 N명`은 `함께 있는 사람 N명`)을 열고 맨 위에 `닫기`가 있다. `초대하기` 대화창: `방 입장 코드`, 버튼 `코드 복사`, 방장만 `코드 바꾸기`. `내 개인 코드` 대화창: `보기`/`가리기`, `개인 코드 복사`. `함께 있는 사람 N명` 대화창: 방장만 `<이름> 님 내보내기`.
-- 자동 스크립트(`scripts/card-browsers.mjs`, `scripts/entry-browsers.mjs`, 저장소의 `gift-browsers.mjs`·`decoration-browsers.mjs`)는 헤드리스 Chrome을 임시 프로필로 직접 띄우고 끝나면 지운다. macOS: `export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`. 동시에 돌리면 `CDP_PORT`를 서로 다르게 준다(기본 9339·9338·9337. 입장 화면 스크립트는 Chrome이 빈 포트를 골라 필요 없다). `card-browsers.mjs`와 `entry-browsers.mjs`는 입장 화면의 폼부터 화면으로 조작한다. `gift-browsers.mjs`·`decoration-browsers.mjs`는 방 만들기·입장을 페이지 안 `fetch`로 하므로 입장 화면 증명은 따로 한다.
+- 자동 스크립트(`scripts/card-browsers.mjs`, `scripts/entry-browsers.mjs`, `scripts/compose-browsers.mjs`, 저장소의 `gift-browsers.mjs`·`decoration-browsers.mjs`)는 헤드리스 Chrome을 임시 프로필로 직접 띄우고 끝나면 지운다. macOS: `export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`. 동시에 돌리면 `CDP_PORT`를 서로 다르게 준다(기본 9339·9336·9338·9337. 입장 화면 스크립트는 Chrome이 빈 포트를 골라 필요 없다). `card-browsers.mjs`와 `entry-browsers.mjs`는 입장 화면의 폼부터 화면으로 조작한다. `compose-browsers.mjs`·`gift-browsers.mjs`·`decoration-browsers.mjs`는 방 만들기·입장을 페이지 안 `fetch`로 하므로 입장 화면 증명은 따로 한다.
 
 ### 서버 쪽 결과
 
@@ -131,6 +133,8 @@ $H stop "$run"
 - `scripts/clock.sh` — `start [port]`, `doctor <run>`, `clock <run> pre|open|after|real|<ISO>`, `db <run>`, `stop <run>`. 인자 없이 실행하면 사용법을 출력한다. `mise`, `lsof`, `curl`, `ps`가 필요하다(macOS·일반 Linux에 있다). doctor·db·stop은 `server.pid`의 명령줄이 `scripts/clock-server.mjs <port> <run>/clock`인지 확인하고, 아니면 아무것도 끄지 않고 실패한다. 시각 파일은 임시 파일에 쓰고 rename으로 바꾼다.
 - `scripts/room-menu-browsers.mjs` — 거실 방 메뉴 여정. 사용법은 [features/room-menu.md](features/room-menu.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/room-menu-engines.mjs` — 같은 메뉴의 Chromium·WebKit 초점 복귀와 복사 경로별 실제 붙여넣기 값. playwright-core는 저장소 의존성이 아니므로 임시 디렉터리에 설치해 `PLAYWRIGHT_CORE`로 준다([features/room-menu.md](features/room-menu.md)).
+- `scripts/compose-browsers.mjs` — 카드·선물 작성 화면 여정(#37). 사용법과 판정은 [features/cards-midnight.md](features/cards-midnight.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
+- `scripts/compose-engines.mjs` — 작성 창 작은 화면 판정을 Playwright로 WebKit·Chromium에서 같은 순서로 본다. playwright-core는 저장소 의존성이 아니다. 저장소 밖 디렉터리에 설치하고(게시 7일 지난 판, 브라우저는 `node <그 디렉터리>/node_modules/playwright-core/cli.js install webkit chromium`) 그 `node_modules/playwright-core` 경로를 `PLAYWRIGHT_CORE`로 넘긴다. 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/card-browsers.mjs` — 카드 자정 두 브라우저 여정. 사용법은 [features/cards-midnight.md](features/cards-midnight.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/entry-browsers.mjs` — 입장 화면 처음 방문·재방문 여정과 두 화면 크기 캡처. 사용법은 [features/entry-reentry.md](features/entry-reentry.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - 저장소 스크립트는 그대로 쓴다: `scripts/clock-server.mjs`, `scripts/smoke.sh`, `scripts/*-flow.mjs`, `scripts/gift-browsers.mjs`, `scripts/decoration-browsers.mjs`. 판정 기준은 `AGENTS.md`의 "화면 검증" 절과 각 스크립트 머리 주석이 원본이다.

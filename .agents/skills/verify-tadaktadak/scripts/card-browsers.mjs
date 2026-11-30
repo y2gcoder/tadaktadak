@@ -3,8 +3,8 @@
 // 대상은 clock.sh start로 띄운 scripts/clock-server.mjs다. 이 스크립트가 clock-file을 공개 1분 전 → 30초 전 → 정각으로 바꾼다(임시 파일에 쓰고 rename).
 // Chrome(CHROME_PATH, 없으면 PATH의 google-chrome·chromium 등)을 헤드리스로 띄우고 CDP로 쿠키 저장소가 분리된 컨텍스트 둘을 390×844 터치로 조종한다.
 // 여정(모두 화면 조작): 입장 화면에서 방장이 방 만들기 → 친구가 입장 코드로 들어가기 → 방장이 친구 양말로 카드 2장 보내기
-//   → 친구 양말 잠김(화면·응답에 카드 수·보낸 사람·본문 없음) → 방장이 세 번째 카드를 확인 단계까지 → 서버 시각 정각
-//   → 세 번째 카드 보내기 거절(마감 문구) → 친구가 받은 카드 2장을 보낸 순서대로 열기 → 방장 양말은 받은 카드 없음.
+//   → 친구 양말 잠김(화면·응답에 카드 수·보낸 사람·본문 없음) → 방장이 세 번째 카드를 쓰고 보내기 직전에 서버 시각 정각
+//   → 세 번째 카드 보내기 거절(마감 문구, 쓴 글 그대로) → 친구가 받은 카드 2장을 보낸 순서대로 열기 → 방장 양말은 받은 카드 없음.
 // 판정: 모든 항목이 ok면 종료 코드 0. 입장 코드·카드 본문·쿠키는 출력하지 않는다. 캡처는 증거 디렉터리에 거실·대화창만 남긴다.
 import { spawn } from "node:child_process";
 import { accessSync, constants, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -220,13 +220,13 @@ async function main() {
     const recipient = await owner.eval(`document.querySelector(".card-composer__recipient strong")?.textContent`);
     await owner.tap(`document.querySelector("dialog[open] textarea")`, "카드 내용");
     await owner.send("Input.insertText", { text: body });
-    await owner.tapButton("내용 확인");
-    await owner.waitTitle("카드 확인");
-    const preview = await owner.eval(`document.querySelector(".card-composer__preview")?.textContent`);
-    if (i === 0) await owner.shot("03-owner-card-review.png");
+    // 확인 단계 없이 작성 화면에서 보낸다(#37). 보내기 버튼 바로 위에 받는 사람과 여는 시각이 보여야 한다.
+    const before = await owner.eval(`(() => { const d = document.querySelector("dialog[open]"); return { written: d.querySelector("textarea")?.value, summary: d.querySelector(".card-composer__summary")?.textContent ?? "", buttons: [...d.querySelectorAll("button")].map((b) => b.textContent.trim()) }; })()`);
+    if (i === 0) await owner.shot("03-owner-card-write.png");
     await owner.tapButton("카드 보내기");
     await owner.waitTitle("카드를 보냈어요");
-    check(`방장: 친구 양말 → 카드 쓰기 → 확인 → 보냄 (${i + 1}장째)`, recipient === "친구" && preview === body);
+    check(`방장: 친구 양말 → 카드 쓰기 → 받는 사람·여는 시각 보고 바로 보냄 (${i + 1}장째)`,
+      recipient === "친구" && before.written === body && before.summary.includes("친구") && before.summary.includes("12월 25일 0시") && !before.buttons.includes("내용 확인"));
     if (i === 1) await owner.shot("04-owner-card-sent.png");
     await owner.tapButton("거실로");
     await owner.waitFor(`!document.querySelector("dialog[open]")`);
@@ -248,18 +248,17 @@ async function main() {
   await friend.shot("05-friend-locked.png");
   await friend.tapButton("거실로");
 
-  // 5. 방장이 세 번째 카드를 확인 단계까지 두고 서버 시각을 정각으로
+  // 5. 방장이 세 번째 카드를 써 두고 보내기 직전에 서버 시각을 정각으로
   await owner.tapLabel("친구의 양말");
   await owner.waitTitle("카드 쓰기");
   await owner.tap(`document.querySelector("dialog[open] textarea")`, "카드 내용");
   await owner.send("Input.insertText", { text: BODIES[2] });
-  await owner.tapButton("내용 확인");
-  await owner.waitTitle("카드 확인");
   setClock(OPEN);
   console.log(`서버 시각 → ${OPEN}`);
   await owner.tapButton("카드 보내기");
   const closed = await owner.waitFor(`[...document.querySelectorAll("dialog[open] [role=alert]")].map((e) => e.textContent.trim()).find((t) => t.includes("마감")) ?? null`);
-  check("정각 뒤 '카드 보내기' 거절: 마감 문구", closed === "카드 보내기는 12월 25일 0시(한국 시간)에 마감됐어요.", closed);
+  const keptLate = await owner.eval(`document.querySelector("dialog[open] textarea")?.value`);
+  check("정각 뒤 '카드 보내기' 거절: 마감 문구, 쓴 글 그대로", closed === "카드 보내기는 12월 25일 0시(한국 시간)에 마감됐어요." && keptLate === BODIES[2], closed);
   await owner.shot("06-owner-send-closed.png");
   await owner.eval(`document.querySelector("dialog[open]")?.close()`);
 
