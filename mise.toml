@@ -41,7 +41,7 @@ description = "Worker 타입 파일(worker-configuration.d.ts)이 wrangler.jsonc
 run = "pnpm typecheck"
 
 [tasks.test]
-description = "단위 테스트(node --test): 세션 만료 경계, 방 경로 판정, 개인 코드 형식"
+description = "단위 테스트(node --test): 세션 만료 경계, 방 경로 판정, 개인 코드 형식, 배포 대상 판정"
 run = "pnpm test"
 
 [tasks.build]

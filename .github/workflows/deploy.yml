@@ -1,0 +1,130 @@
+# 운영 배포(수동): main에서 Actions → deploy → Run workflow. 첫 배포 계획은 README의 "첫 배포" 절.
+# 순서: main 확인 → PR CI와 같은 검사(비밀값 없음) → 대상 확인과 wrangler deploy --dry-run(원격 호출 없음)
+#       → Worker 토큰 읽기 확인 → D1 대상 확인(d1 list)과 마이그레이션(D1 토큰만) → 검사한 빌드 배포(Worker 토큰만)
+#       → HTTPS GET / 와 /api/health 확인(쓰기 없음).
+# 운영 환경 production의 Actions 변수: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, WORKERS_DEV_URL
+#                       secret: CLOUDFLARE_D1_MIGRATION_TOKEN(D1 마이그레이션), CLOUDFLARE_DEPLOY_TOKEN(tadaktadak Worker 배포)
+name: deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 운영 작업은 한 번에 하나씩 한다. 진행 중인 실행은 취소하지 않는다(마이그레이션·배포 도중에 끊지 않는다).
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ steps.target.outputs.url }}
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - name: main에서 수동 실행했는지 확인
+        run: |
+          [[ $GITHUB_EVENT_NAME == workflow_dispatch && $GITHUB_REF == refs/heads/main ]] \
+            || { echo "::error::main에서 수동 실행할 때만 배포합니다 ($GITHUB_EVENT_NAME $GITHUB_REF)"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          install_args: node pnpm
+      # 여기부터 "로컬 Worker·D1 점검"까지는 ci.yml과 같다. Cloudflare 값은 아직 쓰지 않는다.
+      - name: 의존성 설치
+        run: pnpm install --frozen-lockfile
+      - name: 타입 검사
+        run: pnpm typecheck
+      - name: 단위 테스트
+        run: pnpm test
+      - name: 빌드
+        run: pnpm build
+      # 배포할 파일의 지문을 남겨, 검사한 빌드 그대로 올리는지 배포 직전에 다시 확인한다.
+      - name: 빌드 지문 기록
+        run: find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/dist.sha256"
+      - name: 로컬 Worker·D1 점검
+        run: bash scripts/smoke.sh preview
+      # 빌드한 설정의 Worker 이름·D1 바인딩·workers.dev 설정을 확인하고 운영 계정·D1 ID를 넣은 설정을 따로 만든다.
+      # 자동 리소스 생성(--no-x-provision)과 프레임워크 자동 설정(--no-autoconfig)은 끈다.
+      - name: 배포 대상 확인
+        id: target
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          WORKERS_DEV_URL: ${{ vars.WORKERS_DEV_URL }}
+        run: |
+          node scripts/deploy.ts config
+          ./node_modules/.bin/wrangler deploy --dry-run --config dist/worker/wrangler.production.json --no-x-provision --no-autoconfig
+      # D1을 바꾸기 전에 Worker 토큰이 tadaktadak을 읽을 수 있는지 본다(읽기 전용). 토큰이 비었거나 틀리면 D1만 바뀐 채 멈추지 않는다.
+      # 출력은 파일에만 두고, 실패하면 Cloudflare 오류 코드만 보여 준다.
+      - name: Worker 토큰 확인
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CONFIG: ${{ steps.target.outputs.config }}
+        run: |
+          [[ -n $CLOUDFLARE_API_TOKEN ]] || { echo "::error::secret CLOUDFLARE_DEPLOY_TOKEN이 비어 있습니다"; exit 1; }
+          out=$RUNNER_TEMP/deployments.json err=$RUNNER_TEMP/deployments.err
+          ./node_modules/.bin/wrangler deployments list --name tadaktadak --json --config "$CONFIG" >"$out" 2>"$err" || {
+            echo "::error::Worker 토큰으로 tadaktadak 배포 기록을 읽지 못했습니다 $(grep -oE '\[code: [0-9]+\]' "$err" | sort -u | tr '\n' ' ')"
+            exit 1
+          }
+          node scripts/deploy.ts deployments "$out"
+          rm -f "$out" "$err"
+      - name: D1 마이그레이션
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_MIGRATION_TOKEN }}
+          CONFIG: ${{ steps.target.outputs.config }}
+        run: |
+          [[ -n $CLOUDFLARE_API_TOKEN ]] || { echo "::error::secret CLOUDFLARE_D1_MIGRATION_TOKEN이 비어 있습니다"; exit 1; }
+          wrangler=./node_modules/.bin/wrangler
+          # 첫 호출은 읽기 전용 목록이다. 운영 설정의 D1 ID가 이 계정의 tadaktadak D1 하나와 정확히 같아야 다음으로 간다
+          # (migrations list도 마이그레이션 표를 만들 수 있으므로 그보다 먼저). 목록은 출력하지 않는다.
+          list=$RUNNER_TEMP/d1-list.json err=$RUNNER_TEMP/d1-list.err
+          $wrangler d1 list --json --config "$CONFIG" >"$list" 2>"$err" || {
+            echo "::error::D1 목록을 읽지 못했습니다 $(grep -oE '\[code: [0-9]+\]' "$err" | sort -u | tr '\n' ' ')"
+            exit 1
+          }
+          node scripts/deploy.ts d1-target "$list"
+          rm -f "$list" "$err"
+          echo "적용 전 대기 중인 마이그레이션:"
+          $wrangler d1 migrations list DB --remote --config "$CONFIG"
+          $wrangler d1 migrations apply DB --remote --config "$CONFIG"
+          after=$($wrangler d1 migrations list DB --remote --config "$CONFIG")
+          printf '%s\n' "$after"
+          grep -qF "No migrations to apply" <<<"$after" || { echo "::error::적용 뒤에도 대기 중인 마이그레이션이 있습니다"; exit 1; }
+      - name: Worker 배포
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CONFIG: ${{ steps.target.outputs.config }}
+          WORKERS_DEV_URL: ${{ steps.target.outputs.url }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-deploy.ndjson
+        run: |
+          [[ -n $CLOUDFLARE_API_TOKEN ]] || { echo "::error::secret CLOUDFLARE_DEPLOY_TOKEN이 비어 있습니다"; exit 1; }
+          sha256sum --check --quiet "$RUNNER_TEMP/dist.sha256" || { echo "::error::검사한 뒤 빌드 결과가 바뀌었습니다"; exit 1; }
+          ./node_modules/.bin/wrangler deploy --config "$CONFIG" --no-x-provision --no-autoconfig
+          node scripts/deploy.ts deployed "$WRANGLER_OUTPUT_FILE_PATH"
+      - name: 배포 주소 확인
+        env:
+          WORKERS_DEV_URL: ${{ steps.target.outputs.url }}
+        run: node scripts/deploy.ts health
+      - name: 실행 기록
+        if: always()
+        env:
+          URL: ${{ steps.target.outputs.url }}
+          VERSION: ${{ steps.deploy.outputs.version }}
+        run: |
+          {
+            echo "### 운영 배포"
+            echo "- 커밋: \`$GITHUB_SHA\`"
+            echo "- 주소: ${URL:-(대상 확인 전 중단)}"
+            echo "- Worker 버전: ${VERSION:-(배포하지 않음)}"
+            echo "- 결과: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"

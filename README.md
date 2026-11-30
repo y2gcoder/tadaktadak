@@ -21,23 +21,63 @@ mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 | `pnpm db:migrate` | `migrations/`를 로컬 D1에 적용 |
 | `mise run typecheck` | `worker-configuration.d.ts`가 `wrangler.jsonc`와 맞는지 확인하고 화면·Worker·설정 파일을 타입 검사 |
 | `mise run build` | `dist/client`(정적 자산)와 `dist/worker`(Worker) 빌드 |
-| `mise run test` | 단위 테스트(`node --test test/*.test.ts`): 세션 만료 경계, 방 경로 판정, 개인 코드 형식 |
+| `mise run test` | 단위 테스트(`node --test test/*.test.ts`): 세션 만료 경계, 방 경로 판정, 개인 코드 형식, 배포 대상 판정 |
 | `mise run smoke` | 빌드 결과를 `vite preview`로 띄워 앱 셸, `/api/health`(Worker와 D1), API 404, 방·개인 코드 재입장 여정(`scripts/room-flow.mjs`)과 카드 전송·마감·열람 여정(`scripts/card-flow.mjs`), 선물 남기기·공개 경계(`scripts/gift-flow.mjs`)를 확인. `mise run smoke dev`는 개발 서버로 확인. 실행마다 임시 D1을 만들어 쓰고 지우므로 개발 DB(`.wrangler/state`)는 바뀌지 않는다 |
 | `mise run check` | PR CI와 같은 순서로 타입 검사, 단위 테스트, 빌드, smoke |
 
 `wrangler.jsonc`의 바인딩이나 호환 날짜를 바꾸면 `pnpm cf-typegen`으로 Worker 타입을 다시 만든다.
 
-## 첫 배포 계획
+## 첫 배포
 
-GitHub Actions에서 `main`의 검사를 통과한 커밋을 Wrangler로 배포한다. 첫 배포는 Cloudflare Workers Free와 D1을 사용하고 `workers.dev` 주소에서 확인한다. 실기기 검증을 마친 뒤 `main` 병합 후 자동 배포를 켜고, 커스텀 도메인은 첫 배포 확인 뒤 결정한다.
+GitHub Actions에서 `main`의 검사를 통과한 커밋을 Wrangler로 배포한다. 첫 배포는 Cloudflare Workers Free와 D1을 사용하고 `workers.dev` 주소에서 확인한다(DNS·커스텀 도메인 없음). 실기기 검증을 마친 뒤 `main` 병합 후 자동 배포를 켜고, 커스텀 도메인은 첫 배포 확인 뒤 결정한다.
 
 1. Worker와 원격 D1을 준비하고, D1의 `DB` 바인딩과 배포 워크플로를 PR로 추가한다.
 2. 첫 워크플로는 `main`에서 수동으로 실행한다. 검사한 커밋의 D1 마이그레이션을 적용하고 Worker를 배포한 뒤 HTTPS와 `/api/health`를 확인한다. 배포한 커밋과 결과는 Actions 실행 기록에 남긴다.
 3. 실제 휴대폰에서 방 입장, 개인 코드 재입장, 카드와 선물의 현재 공개 상태를 확인한 뒤 자동 배포로 전환한다. 자정 전후의 동작은 검증용 서버에서 시각을 고정해 재현한다.
 
-배포 토큰 원본은 개인 1Password의 `tadaktadak` vault에 보관하고, Actions 배포 환경에는 secret으로 등록한다. 첫 리소스 생성에 필요한 권한은 그 작업에만 사용한다. 이후 배포 토큰은 `tadaktadak` Worker의 배포 권한으로 제한하고, D1 마이그레이션에는 필요한 단계에서 `D1 Write` 권한을 별도로 사용한다.
+현재 배포 워크플로(`.github/workflows/deploy.yml`, Actions의 `deploy`)는 있고 아직 운영에 실행한 적은 없다. 원격 Worker·D1과 `production` 환경의 값은 저장소 밖에서 준비한다.
 
-현재 원격 D1, Worker, 배포 워크플로는 준비 단계다. [모바일 출시 후보 검증](https://github.com/y2gcoder/tadaktadak/issues/13#issuecomment-7270375033) · [Cloudflare GitHub Actions 안내](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/) · [Workers 배포 권한](https://developers.cloudflare.com/workers/authorization/workers/)
+### 배포 워크플로
+
+Actions → `deploy` → Run workflow(`main`). 수동 실행(`workflow_dispatch`)이고 `main`이 아니면 첫 단계에서 멈춘다. GitHub 토큰은 읽기 전용(`contents: read`)이고, 운영 작업은 `deploy-production` 그룹으로 한 번에 하나씩 돌며 진행 중인 실행은 취소하지 않는다.
+
+| 순서 | 단계 | Cloudflare 값 |
+|---|---|---|
+| 1 | PR CI와 같은 설치(잠금 파일 그대로)·타입 검사·단위 테스트·빌드·`smoke.sh preview` | 없음 |
+| 2 | `node scripts/deploy.ts config`: 빌드한 `dist/worker/wrangler.json`의 Worker 이름(`tadaktadak`)·D1 바인딩(`DB` → `tadaktadak`)·`workers_dev: true`·`preview_urls: false`·routes와 KV·R2 없음·git에 원격 ID 없음을 확인하고, 계정·D1 ID만 더한 `dist/worker/wrangler.production.json`을 만든다. 이어서 `wrangler deploy --dry-run` | 변수만 |
+| 3 | `wrangler deployments list --name tadaktadak --json`(읽기 전용, 출력은 숨김)으로 Worker 토큰이 tadaktadak을 읽을 수 있는지 확인. 토큰이 비었거나 틀려 D1만 바뀐 채 멈추지 않게 D1보다 먼저 한다 | Worker 토큰만 |
+| 4 | 첫 호출로 `wrangler d1 list --json`(읽기 전용, 출력은 숨김): 운영 설정의 D1 ID가 이 계정의 `tadaktadak` D1 하나와 정확히 같아야 한다(ID 없음·이름 다름·같은 이름 중복이면 중단). 이어서 `wrangler d1 migrations list` → `apply` → `list`(남은 것이 없어야 통과), `--remote --config dist/worker/wrangler.production.json` | D1 토큰만 |
+| 5 | 빌드 지문이 1의 빌드 그대로인지 확인한 뒤 `wrangler deploy --config dist/worker/wrangler.production.json`. 출력 파일로 새 버전이 `WORKERS_DEV_URL` 하나에만 배포됐는지 확인 | Worker 토큰만 |
+| 6 | `node scripts/deploy.ts health`: `WORKERS_DEV_URL`에 HTTPS GET `/`(앱 셸)와 GET `/api/health`(`ok`, Worker·D1 ok). 리디렉션 없이 200이어야 하고 5초 간격 최대 12번 | 없음 |
+
+마이그레이션과 배포는 같은 운영 설정 파일을 쓰므로 같은 계정·Worker·D1을 본다. 고정한 Wrangler 4.164.0은 `wrangler deploy`에서 ID 없는 바인딩의 리소스를 자동으로 만들고(`--experimental-provision` 기본값 true), D1 명령은 ID가 없으면 이름으로 찾는다. 그래서 2단계가 원격 호출 전에 ID를 채우고, 배포에는 `--no-x-provision --no-autoconfig`을 준다. 빌드 결과 위치(`dist/worker/wrangler.json`, `dist/client`)는 고정한 `@cloudflare/vite-plugin` 1.70.1의 빌드 출력과 `wrangler deploy --dry-run`으로 확인했다(확인일 2026-11-30).
+
+GitHub `production` 환경(배포 브랜치 `main`만)에 둔다.
+
+| 종류 | 이름 | 값 |
+|---|---|---|
+| 변수 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 계정 ID(소문자 16진수 32자) |
+| 변수 | `CLOUDFLARE_D1_DATABASE_ID` | 운영 D1 `tadaktadak`의 ID(UUID) |
+| 변수 | `WORKERS_DEV_URL` | `https://tadaktadak.<계정 하위 도메인>.workers.dev`(경로·포트 없음) |
+| secret | `CLOUDFLARE_D1_MIGRATION_TOKEN` | 계정 범위 `D1 Write`. 4단계에서만 쓴다 |
+| secret | `CLOUDFLARE_DEPLOY_TOKEN` | `tadaktadak` Worker 단위 `Editor`. 3·5단계에서만 쓴다 |
+
+토큰 원본은 개인 1Password의 `tadaktadak` vault에 둔다. 첫 리소스 생성에 필요한 권한은 그 작업에만 사용한다. Worker 단위 권한은 이미 있는 Worker에만 줄 수 있고, 새 Worker를 만드는 데는 Workers 제품 범위 `Admin`이 필요하므로 Worker는 배포 전에 따로 만든다([Workers 권한](https://developers.cloudflare.com/workers/authorization/workers/)). 문서상 기존 Worker 배포는 그 Worker의 `Editor`면 되고 바인딩한 D1에 대한 권한은 따로 필요 없다. 계정 ID를 설정에 넣으므로 Wrangler가 계정을 찾으려고 `/memberships`를 부르지 않는다. 고정한 Wrangler는 배포 중 Worker의 `workers.dev` 주소를 Worker 단위 API에서 받지 못하면 계정 단위 `GET /accounts/<id>/workers/subdomain`을 부른다. 이 호출이 Worker 단위 `Editor`로 허용되는지는 문서에서 확인하지 못했다. 권한 오류로 멈추면 `Admin`이 아니라 읽기 권한(Workers 제품 범위 `Metadata Read-Only`)을 더할지 먼저 검토한다.
+
+원격 호출 없이 2단계와 4단계의 마이그레이션을 가짜 값으로 재현하려면 빌드한 뒤 다음을 실행한다(실제 값과 토큰을 쓰지 않는다).
+
+```sh
+mise run build
+export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main \
+  CLOUDFLARE_ACCOUNT_ID=$(printf 'a%.0s' {1..32}) CLOUDFLARE_D1_DATABASE_ID=00000000-0000-4000-8000-000000000000 \
+  WORKERS_DEV_URL=https://tadaktadak.example.workers.dev
+mise exec -- node scripts/deploy.ts config
+./node_modules/.bin/wrangler deploy --dry-run --config dist/worker/wrangler.production.json --no-x-provision --no-autoconfig
+d1=$(mktemp -d)   # 같은 운영 설정으로 임시 로컬 D1에 마이그레이션
+./node_modules/.bin/wrangler d1 migrations apply DB --local --persist-to "$d1" --config dist/worker/wrangler.production.json
+```
+
+판정 규칙과 실패 경우(다른 브랜치, 빈 변수, 다른 Worker·D1, 계정의 D1 목록과 ID 불일치·중복·없음, 빌드 전 설정, 배포 중단, 응답 이상)는 `test/deploy.test.ts`가 확인한다. [모바일 출시 후보 검증](https://github.com/y2gcoder/tadaktadak/issues/13#issuecomment-7270375033) · [Cloudflare GitHub Actions 안내](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)
 
 ## 구성
 
@@ -52,7 +92,7 @@ GitHub Actions에서 `main`의 검사를 통과한 커밋을 Wrangler로 배포�
 - 공개 전후 화면을 브라우저로 확인하려면 `mise run build && mise exec -- node scripts/clock-server.mjs [port] [clock-file]`로 빌드한 Worker를 임시 SQLite와 정해 둔 서버 시각에 띄운다(검증 전용, 127.0.0.1만, 배포물에 들어가지 않음)
 - 선물 API: `GET|POST /api/rooms/:roomId/gifts`. 남기기(`{giftId, body}`)는 화면이 만든 ID로 보내 다시 보내도 한 번만 저장되고 작성 마감이 없다. 목록은 카드와 같은 공개 시각(D1의 현재 시각) 전에는 상자 ID만, 그 뒤에는 그 방의 참여자 모두에게 남긴 순서대로 보낸 사람 이름과 글을 준다. 내보낸 참여자의 선물은 빠진다. 열린 거실은 3초마다 다시 읽는다(ETag가 같으면 304)
 - 트리 장식 API: `GET|POST /api/rooms/:roomId/decorations`, `PATCH|DELETE /api/rooms/:roomId/decorations/:id`. 장식 하나가 D1 한 행이라 함께 저장해도 서로 덮어쓰지 않고, 옮기기·떼기는 세션의 참여자가 단 장식에만 된다. 달기는 화면이 만든 장식 ID로 보내 응답을 잃고 다시 보내도 한 번만 저장되고(열린 화면은 결과가 확정될 때까지 같은 자리 재시도에 그 ID를 다시 쓴다), 옮기기는 화면이 본 서버 `version`이 같을 때만 반영해 늦게 도착한 옛 요청이나 다른 기기가 먼저 옮긴 경우 409로 거절한다. 열린 거실은 3초마다 다시 읽는다(ETag가 같으면 304)
-- `wrangler.jsonc` Worker 설정. `/api/*`는 Worker가, 나머지는 정적 자산과 SPA 대체(`index.html`)가 처리한다
+- `wrangler.jsonc` Worker 설정. `/api/*`는 Worker가, 나머지는 정적 자산과 SPA 대체(`index.html`)가 처리한다. 원격 계정·D1 ID는 두지 않는다(운영 값은 배포 워크플로가 빌드 결과에만 넣는다)
 - 버전: 도구는 `mise.toml`, 의존성은 `pnpm-lock.yaml`. `pnpm-workspace.yaml`이 7일 숙성(`minimumReleaseAge`)과 설치 스크립트 허용 목록을 정한다
 
 ## 라이선스
