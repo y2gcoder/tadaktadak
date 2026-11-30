@@ -1,23 +1,32 @@
+/* 카드·선물 작성 창. 보이는 영역(--viewport-*, composer-layout.tsx)에 맞춰 화면 키보드가 열려도 보내기 버튼 줄이 창 아래쪽에 보이게 한다. */
 .card-composer {
   --composer-paper: #fff0db;
   --composer-ink: #30212b;
   --composer-gold: #ffd592;
-  --composer-top: clamp(1rem, 8dvh, 4rem);
+  --composer-surface: #2a202b;
+  --composer-pad: clamp(1rem, 5vw, 1.5rem);
+  --composer-visible: var(--viewport-block-size, 100dvh);
+  --composer-top: clamp(0.5rem, calc(var(--composer-visible) * 0.08), 4rem);
 
   box-sizing: border-box;
   inline-size: min(30rem, calc(100% - 2rem));
-  max-block-size: calc(100dvh - var(--composer-top) - 1rem);
-  margin: var(--composer-top) auto auto;
-  padding: clamp(1rem, 5vw, 1.5rem);
+  max-block-size: calc(var(--composer-visible) - var(--composer-top) - 0.5rem);
+  margin: calc(var(--viewport-offset-top, 0px) + var(--composer-top)) auto auto;
+  padding: var(--composer-pad);
   border: 3px solid #c29c7b;
-  background: #2a202b;
+  background: var(--composer-surface);
   box-shadow: 0 0 0 2px #211920, 0 6px #211920;
   color: var(--composer-paper);
   font: 1rem/1.55 Galmuri11, ui-monospace, monospace;
+  overscroll-behavior: contain;
+  /* 포커스된 입력란·버튼이 아래쪽에 붙은 버튼 줄 밑으로 숨지 않게 한다. */
+  scroll-padding-block-end: calc(var(--composer-footer-size, 0px) + 0.5rem);
 }
 
 .card-composer::backdrop {
   background: rgb(14 10 16 / 75%);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .card-composer__content {
@@ -48,8 +57,10 @@
   font: inherit;
 }
 
+/* 키보드가 열려 보이는 영역이 줄면 입력란도 줄여 제목·받는 사람·버튼 줄과 함께 들어가게 한다(320×568에서 키보드를 열면 3줄 남짓). */
 .card-composer textarea {
-  min-block-size: 7.5rem;
+  block-size: clamp(4.75rem, calc(var(--composer-visible) * 0.28), 8rem);
+  min-block-size: 4.75rem;
   resize: vertical;
 }
 
@@ -65,6 +76,29 @@
 
 .card-composer [role="alert"] {
   color: #ffb0a1;
+}
+
+/* 창 아래쪽에 붙는 보내기 버튼 줄과 그 위의 받는 사람·공개 범위 요약. 창의 안쪽 여백까지 덮어 뒤로 지나가는 글이 비치지 않게 한다. */
+.card-composer__footer {
+  position: sticky;
+  inset-block-end: calc(-1 * var(--composer-pad));
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 calc(-1 * var(--composer-pad)) calc(-1 * var(--composer-pad));
+  padding: 0.75rem var(--composer-pad) calc(var(--composer-pad) + env(safe-area-inset-bottom, 0px));
+  border-block-start: 2px solid #3a2c39;
+  background: var(--composer-surface);
+}
+
+.card-composer__summary {
+  padding: 0.375rem 0.625rem;
+  border-inline-start: 3px solid var(--composer-gold);
+  background: #3a2c39;
+  font-size: 0.875rem;
+}
+
+.card-composer__summary strong {
+  color: var(--composer-gold);
 }
 
 .card-composer__actions {

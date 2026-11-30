@@ -2,12 +2,14 @@ import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react"
 import { GIFT_BODY_MAX_LENGTH, normalizeGiftBody } from "../../../shared/gifts";
 import { ApiFailure } from "../../lib/api";
 import "../cards/card-composer.css";
+import { ComposerFooter, useFitToVisualViewport } from "../cards/composer-layout";
 import "./gifts.css";
 import { giftApi } from "./api";
 
-const titles = { write: "선물 남기기", review: "선물 확인", sent: "선물을 놓았어요" };
+const titles = { write: "선물 남기기", sent: "선물을 놓았어요" };
 
-// 트리 아래 선물에 짧은 글을 담아 남긴다. 카드 쓰기와 같은 쓰기 → 확인 → 완료 흐름이고, 받는 사람 대신 방 전체가 공개 시각에 함께 읽는다.
+// 트리 아래 선물에 짧은 글을 담아 남긴다. 카드 쓰기처럼 작성 화면에서 바로 놓고(#37), 받는 사람 대신 방 전체가 공개 시각에 함께 읽는다.
+// 누가 언제 볼 수 있는지는 '트리 아래에 놓기' 버튼 바로 위에 둔다.
 export function GiftComposer({
   roomId,
   opened,
@@ -24,15 +26,19 @@ export function GiftComposer({
   const bodyId = useId();
   const hintId = useId();
   const errorId = useId();
+  const summaryId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const [step, setStep] = useState<keyof typeof titles>("write");
   const [body, setBody] = useState("");
-  const [review, setReview] = useState<{ giftId: string; body: string } | null>(null);
+  // 마지막으로 놓으려 한 선물. 같은 내용을 다시 놓으면(응답을 못 받은 경우) 같은 ID로 보내 한 번만 저장되게 한다.
+  const [attempt, setAttempt] = useState<{ giftId: string; body: string } | null>(null);
   const [invalid, setInvalid] = useState(false);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+
+  useFitToVisualViewport(dialog);
 
   useLayoutEffect(() => {
     const panel = dialog.current;
@@ -44,32 +50,22 @@ export function GiftComposer({
     title.current?.focus();
   }, [step]);
 
-  function reviewGift(event: FormEvent<HTMLFormElement>) {
+  async function leave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (sending) return;
     const normalized = normalizeGiftBody(body);
     if (!normalized) {
       setInvalid(true);
       field.current?.focus();
       return;
     }
-    if (review?.body !== normalized) {
-      // 같은 내용을 다시 남기면(응답을 못 받은 경우) 같은 ID로 보내 한 번만 저장되게 한다.
-      const giftId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-        byte.toString(16).padStart(2, "0"),
-      ).join("");
-      setReview({ giftId, body: normalized });
-    }
-    setFailure(null);
-    setStep("review");
-  }
-
-  async function leave() {
-    if (!review || sending) return;
+    const gift = attempt?.body === normalized ? attempt : { giftId: randomId(), body: normalized };
+    setAttempt(gift);
     setSending(true);
     setFailure(null);
     try {
-      const { id } = await giftApi.leave(roomId, review, AbortSignal.timeout(15_000));
-      onSent({ id, body: review.body });
+      const { id } = await giftApi.leave(roomId, gift, AbortSignal.timeout(15_000));
+      onSent({ id, body: gift.body });
       setStep("sent");
     } catch (error) {
       setFailure(describeFailure(error));
@@ -94,7 +90,7 @@ export function GiftComposer({
         <h2 id={titleId} ref={title} tabIndex={-1}>{titles[step]}</h2>
 
         {step === "write" && (
-          <form noValidate onSubmit={reviewGift}>
+          <form noValidate onSubmit={(event) => void leave(event)}>
             <label htmlFor={bodyId}>선물에 담을 글</label>
             <textarea
               id={bodyId}
@@ -104,6 +100,7 @@ export function GiftComposer({
               rows={4}
               maxLength={GIFT_BODY_MAX_LENGTH * 2}
               value={body}
+              readOnly={sending}
               aria-invalid={invalid || undefined}
               aria-describedby={invalid ? `${hintId} ${errorId}` : hintId}
               onChange={(event) => {
@@ -112,29 +109,24 @@ export function GiftComposer({
               }}
             />
             <p id={hintId} className="card-composer__hint">
-              {GIFT_BODY_MAX_LENGTH}자까지 쓸 수 있어요. 상자는 바로 트리 아래에 놓이고,{" "}
-              {opened ? "이 방의 모두가 바로 글과 보낸 사람 이름을 볼 수 있어요." : "12월 25일 0시(한국 시간)부터 이 방의 모두가 글과 보낸 사람 이름을 볼 수 있어요."}
+              {GIFT_BODY_MAX_LENGTH}자까지 쓸 수 있어요. 상자는 바로 트리 아래에 놓이고, 놓은 선물은 고치거나 지울 수 없어요.
             </p>
             {invalid && <p id={errorId} role="alert">선물에 담을 글을 1~{GIFT_BODY_MAX_LENGTH}자로 적어 주세요.</p>}
-            <div className="card-composer__actions">
-              <button type="submit">내용 확인</button>
-              <button type="button" className="card-composer__secondary" onClick={() => dialog.current?.close()}>닫기</button>
-            </div>
+            <ComposerFooter>
+              <p id={summaryId} className="card-composer__summary">
+                {opened
+                  ? <><strong>이 방의 모두</strong>가 바로 글과 내 이름을 봐요.</>
+                  : <><strong>이 방의 모두</strong>가 12월 25일 0시(한국 시간)부터 글과 내 이름을 봐요.</>}
+              </p>
+              {failure && <p role="alert">{failure}</p>}
+              <div className="card-composer__actions">
+                <button type="submit" aria-describedby={summaryId} aria-disabled={sending || undefined}>
+                  {sending ? "놓는 중…" : "트리 아래에 놓기"}
+                </button>
+                <button type="button" className="card-composer__secondary" disabled={sending} onClick={() => dialog.current?.close()}>닫기</button>
+              </div>
+            </ComposerFooter>
           </form>
-        )}
-
-        {step === "review" && review && (
-          <>
-            <p className="card-composer__preview">{review.body}</p>
-            {failure && <p role="alert">{failure}</p>}
-            <div className="card-composer__actions">
-              <button type="button" aria-disabled={sending || undefined} onClick={() => void leave()}>
-                {sending ? "놓는 중…" : "트리 아래에 놓기"}
-              </button>
-              <button type="button" className="card-composer__secondary" disabled={sending} onClick={() => setStep("write")}>수정</button>
-              <button type="button" className="card-composer__secondary" disabled={sending} onClick={() => dialog.current?.close()}>닫기</button>
-            </div>
-          </>
         )}
 
         {step === "sent" && (
@@ -146,7 +138,7 @@ export function GiftComposer({
             <div className="card-composer__actions">
               <button type="button" className="card-composer__secondary" onClick={() => {
                 setBody("");
-                setReview(null);
+                setAttempt(null);
                 setStep("write");
               }}>
                 하나 더 남기기
@@ -158,6 +150,11 @@ export function GiftComposer({
       </div>
     </dialog>
   );
+}
+
+// 암호학적 난수는 로컬 LAN HTTP에서도 사용할 수 있다.
+function randomId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function describeFailure(error: unknown): string {
