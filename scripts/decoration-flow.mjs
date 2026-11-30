@@ -12,7 +12,8 @@ if (!base) {
   process.exit(2);
 }
 
-const LIMIT = 10;
+let lastSeq = 0;
+const nextSeq = () => (lastSeq = Math.max(Date.now(), lastSeq + 1));
 
 function fakeIp() {
   const hex = randomBytes(8).toString("hex").match(/.{4}/g);
@@ -57,11 +58,13 @@ class Browser {
   list(roomId, headers) {
     return this.request("GET", `/api/rooms/${roomId}/decorations`, { headers });
   }
+  // 화면처럼 장식 ID를 만들어 보낸다(본문에 id가 있으면 그대로).
   add(roomId, body, headers) {
-    return this.request("POST", `/api/rooms/${roomId}/decorations`, { body, headers });
+    return this.request("POST", `/api/rooms/${roomId}/decorations`, { body: { id: randomUUID(), ...body }, headers });
   }
+  // 화면처럼 늘어나는 seq를 붙인다(본문에 seq가 있으면 그대로).
   move(roomId, id, body) {
-    return this.request("PATCH", `/api/rooms/${roomId}/decorations/${id}`, { body });
+    return this.request("PATCH", `/api/rooms/${roomId}/decorations/${id}`, { body: { seq: nextSeq(), ...body } });
   }
   remove(roomId, id, headers) {
     return this.request("DELETE", `/api/rooms/${roomId}/decorations/${id}`, { headers });
@@ -193,18 +196,67 @@ for (const path of [`/api/rooms/${roomId}/decorations/not-a-uuid`, `/api/rooms/$
 const wrongMethod = await host.request("PUT", `/api/rooms/${roomId}/decorations/${hostBallId}`, { body: { x: 100, y: 60 } });
 check("지원하지 않는 메서드 → 404", wrongMethod.status === 404, wrongMethod.text);
 
-// 8. 한 사람당 10개. 동시에 눌러도 넘지 않는다
-const guestCount = (await guest.list(roomId)).json.decorations.filter((d) => d.participantId === guestId).length;
-for (let i = guestCount; i < LIMIT; i++) await guest.add(roomId, { kind: "ball", x: 100, y: 60 + i });
-const over = await guest.add(roomId, { kind: "ball", x: 100, y: 75 });
-check(`${LIMIT + 1}번째 장식 → 409 decoration_limit`, over.status === 409 && over.json?.error === "decoration_limit", over.text);
-const hostStill = await host.add(roomId, { kind: "star", x: 100, y: 50 });
-check("친구가 한도에 닿아도 방장은 더 달 수 있다", hostStill.status === 201, hostStill.text);
-const rusher = new Browser("동시에 많이 다는 친구");
-await rusher.request("POST", "/api/rooms/join", { body: { code: created.json?.room?.code, name: "급한친구" } });
-const rush = await Promise.all(Array.from({ length: LIMIT + 5 }, (_, i) => rusher.add(roomId, { kind: "heart", x: 100, y: 70 + i })));
-const rushCreated = rush.filter((r) => r.status === 201).length;
-check(`동시에 ${LIMIT + 5}개를 달아도 ${LIMIT}개만 저장되고 나머지는 409`, rushCreated === LIMIT && rush.every((r) => r.status === 201 || r.status === 409), rush.map((r) => r.status));
+// 8. 응답 유실·늦게 도착한 요청·동시 저장 반복
+// 8-1. 같은 장식 ID로 다시 보낸 달기(첫 응답을 잃은 경우)는 한 행만 만든다
+const retryId = randomUUID();
+const firstTry = await guest.add(roomId, { id: retryId, kind: "bell", x: 100, y: 64 });
+const secondTry = await guest.add(roomId, { id: retryId, kind: "bell", x: 100, y: 64 });
+const concurrentTries = await Promise.all([0, 1, 2].map(() => guest.add(roomId, { id: retryId, kind: "bell", x: 100, y: 64 })));
+const afterRetry = await host.list(roomId);
+check(
+  "같은 ID로 다시 보낸 달기 → 처음 201, 다시는 200과 같은 장식, 목록에는 하나",
+  firstTry.status === 201 && secondTry.status === 200 && secondTry.json?.decoration?.id === retryId &&
+    concurrentTries.every((r) => r.status === 200 && r.json?.decoration?.id === retryId) &&
+    afterRetry.json?.decorations?.filter((d) => d.id === retryId).length === 1,
+  [firstTry.status, secondTry.status, concurrentTries.map((r) => r.status)],
+);
+const hijack = await host.add(roomId, { id: retryId, kind: "star", x: 100, y: 64 });
+check("다른 참여자가 남의 장식 ID로 달기 → 400, 원래 장식은 그대로", hijack.status === 400 && find(await host.list(roomId), retryId)?.kind === "bell" && noDecorationData(hijack), hijack.text);
+const otherRoomHijack = await outsider.add(otherRoomId, { id: retryId, kind: "star", x: 100, y: 64 });
+check("다른 방에서 이 방 장식 ID로 달기 → 400(있다는 것도 알리지 않음)", otherRoomHijack.status === 400 && noDecorationData(otherRoomHijack), otherRoomHijack.text);
+const noId = await guest.request("POST", `/api/rooms/${roomId}/decorations`, { body: { kind: "ball", x: 100, y: 80 } });
+check("장식 ID 없는 달기 → 400", noId.status === 400 && noId.json?.error === "invalid_decoration", noId.text);
+
+// 8-2. 늦게 도착한 옛 이동(seq가 작은 요청)은 새 위치를 덮지 않는다
+const newer = await guest.move(roomId, retryId, { x: 96, y: 90, seq: 2000 });
+const older = await guest.move(roomId, retryId, { x: 104, y: 70, seq: 1000 });
+const sameSeq = await guest.move(roomId, retryId, { x: 104, y: 70, seq: 2000 });
+check(
+  "seq 2000 이동 뒤 늦게 온 seq 1000·같은 seq 이동 → 200이지만 위치는 seq 2000 그대로",
+  newer.status === 200 && older.status === 200 && sameSeq.status === 200 &&
+    older.json?.decoration?.x === 96 && older.json?.decoration?.y === 90 && find(await guest.list(roomId), retryId)?.x === 96,
+  [newer.json?.decoration, older.json?.decoration],
+);
+const noSeq = await guest.request("PATCH", `/api/rooms/${roomId}/decorations/${retryId}`, { body: { x: 100, y: 80 } });
+check("seq 없는 이동 → 400", noSeq.status === 400 && noSeq.json?.error === "invalid_decoration", noSeq.text);
+const removedFirst = await guest.remove(roomId, retryId);
+const lateMove = await guest.move(roomId, retryId, { x: 100, y: 80, seq: 9_000_000_000_000 });
+check("뗀 뒤 늦게 도착한 이동 → 404, 장식은 되살아나지 않는다", removedFirst.status === 204 && lateMove.status === 404 && !ids(await guest.list(roomId)).includes(retryId), lateMove.text);
+
+// 8-3. 두 참여자가 같은 순간 달고 옮기기를 여러 번 반복해도 서로의 장식이 남는다
+let rounds = 0;
+const roundFailures = [];
+for (let round = 0; round < 5; round++) {
+  const [a, b] = await Promise.all([
+    host.add(roomId, { kind: "ball", x: 96, y: 70 + round * 4 }),
+    guest.add(roomId, { kind: "heart", x: 104, y: 70 + round * 4 }),
+  ]);
+  const aId = a.json?.decoration?.id;
+  const bId = b.json?.decoration?.id;
+  const [am, bm] = await Promise.all([
+    host.move(roomId, aId, { x: 92, y: 74 + round * 4 }),
+    guest.move(roomId, bId, { x: 108, y: 74 + round * 4 }),
+  ]);
+  const view = await host.list(roomId);
+  const ok = a.status === 201 && b.status === 201 && am.status === 200 && bm.status === 200 &&
+    find(view, aId)?.x === 92 && find(view, aId)?.participantId === hostId &&
+    find(view, bId)?.x === 108 && find(view, bId)?.participantId === guestId;
+  if (ok) rounds++;
+  else roundFailures.push({ round, a: a.status, b: b.status, am: am.status, bm: bm.status });
+}
+check("두 참여자가 동시에 달고 옮기기 5회 반복 → 매번 둘 다 저장되고 위치·소유자 보존", rounds === 5, roundFailures);
+const many = await Promise.all(Array.from({ length: 15 }, (_, i) => guest.add(roomId, { kind: "star", x: 100, y: 60 + i })));
+check("한 참여자가 동시에 15개를 달아도 모두 저장된다(개수 제한 없음)", many.every((r) => r.status === 201), many.map((r) => r.status));
 
 // 9. 떼기와 재방문
 const removeOwn = await guest.remove(roomId, guestStarId);

@@ -1,7 +1,8 @@
 // 트리 장식 API(#8). 방 접근과 소유자는 요청 본문이 아니라 서버가 확인한 세션 → 참여자 관계로 정한다.
 import {
-  DECORATIONS_PER_PARTICIPANT,
+  isDecorationId,
   isDecorationKind,
+  isMoveSeq,
   readPosition,
   type Decoration,
   type DecorationKind,
@@ -63,50 +64,57 @@ async function listDecorations(request: Request, db: D1Database, roomId: string)
   return json(body, { headers: { ETag: etag } });
 }
 
-// POST {kind, x, y} → 내 장식을 하나 단다. 개수 확인과 추가를 한 문장으로 해서 동시에 눌러도 한도를 넘지 않는다.
+// POST {id, kind, x, y} → 내 장식을 하나 단다. id는 화면이 만든 UUID라 응답을 잃고 같은 id로 다시 보내도 한 행만 생긴다.
 async function addDecoration(request: Request, db: D1Database, roomId: string): Promise<Response> {
   const body = await readJsonBody(request);
   if (body instanceof Response) return body;
   const participantId = await currentParticipantId(db, request, roomId);
   if (!participantId) return apiError(404, "room_not_found");
   const position = readPosition(body);
-  if (!isDecorationKind(body.kind) || !position) return apiError(400, "invalid_decoration");
+  if (!isDecorationId(body.id) || !isDecorationKind(body.kind) || !position) return apiError(400, "invalid_decoration");
 
-  const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const result = await db
-    .prepare(
-      `insert into decorations (id, room_id, participant_id, kind, x, y, created_at, updated_at)
-       select ?, ?, ?, ?, ?, ?, ?, ?
-        where (select count(*) from decorations where room_id = ? and participant_id = ?) < ?`,
-    )
-    .bind(id, roomId, participantId, body.kind, position.x, position.y, now, now, roomId, participantId, DECORATIONS_PER_PARTICIPANT)
-    .run();
-  if (result.meta.changes === 0) return apiError(409, "decoration_limit");
-  return json({ decoration: toDecoration({ id, participant_id: participantId, kind: body.kind, ...position, updated_at: now }) } satisfies DecorationResponse, {
-    status: 201,
-  });
+  const [inserted, current] = await db.batch<DecorationRow & { room_id: string }>([
+    db
+      .prepare(
+        `insert into decorations (id, room_id, participant_id, kind, x, y, created_at, updated_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?)
+         on conflict (id) do nothing`,
+      )
+      .bind(body.id, roomId, participantId, body.kind, position.x, position.y, now, now),
+    db.prepare(`select ${SELECT_COLUMNS}, room_id from decorations where id = ?`).bind(body.id),
+  ]);
+  const row = current?.results[0];
+  // 같은 id가 다른 사람·다른 방 장식이면 다시 보낸 요청이 아니다. 그 장식이 있다는 것은 알리지 않는다.
+  if (!row || row.room_id !== roomId || row.participant_id !== participantId) return apiError(400, "invalid_decoration");
+  return json({ decoration: toDecoration(row) } satisfies DecorationResponse, { status: inserted?.meta.changes ? 201 : 200 });
 }
 
-// PATCH {x, y} → 내 장식만 옮긴다. 다른 사람 장식이면 403, 이 방에 없는 장식이면 404.
+// PATCH {x, y, seq} → 내 장식만 옮긴다. 다른 사람 장식이면 403, 이 방에 없는 장식이면 404.
+// 저장된 move_seq보다 큰 seq만 반영한다. 늦게 도착한 옛 이동이면 바꾸지 않고 지금 위치를 돌려준다.
 async function moveDecoration(request: Request, db: D1Database, roomId: string, decorationId: string): Promise<Response> {
   const body = await readJsonBody(request);
   if (body instanceof Response) return body;
   const participantId = await currentParticipantId(db, request, roomId);
   if (!participantId) return apiError(404, "room_not_found");
   const position = readPosition(body);
-  if (!position) return apiError(400, "invalid_decoration");
+  if (!position || !isMoveSeq(body.seq)) return apiError(400, "invalid_decoration");
 
-  const row = await db
+  const moved = await db
     .prepare(
-      `update decorations set x = ?, y = ?, updated_at = ?
-        where id = ? and room_id = ? and participant_id = ?
+      `update decorations set x = ?, y = ?, move_seq = ?, updated_at = ?
+        where id = ? and room_id = ? and participant_id = ? and move_seq < ?
        returning ${SELECT_COLUMNS}`,
     )
-    .bind(position.x, position.y, new Date().toISOString(), decorationId, roomId, participantId)
+    .bind(position.x, position.y, body.seq, new Date().toISOString(), decorationId, roomId, participantId, body.seq)
     .first<DecorationRow>();
-  if (!row) return notMine(db, roomId, decorationId);
-  return json({ decoration: toDecoration(row) } satisfies DecorationResponse);
+  if (moved) return json({ decoration: toDecoration(moved) } satisfies DecorationResponse);
+  const current = await db
+    .prepare(`select ${SELECT_COLUMNS} from decorations where id = ? and room_id = ? and participant_id = ?`)
+    .bind(decorationId, roomId, participantId)
+    .first<DecorationRow>();
+  if (current) return json({ decoration: toDecoration(current) } satisfies DecorationResponse);
+  return notMine(db, roomId, decorationId);
 }
 
 // DELETE → 내 장식만 뗀다.

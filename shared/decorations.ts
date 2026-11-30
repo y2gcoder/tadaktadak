@@ -4,9 +4,6 @@
 export const DECORATION_KINDS = ["ball", "star", "bell", "heart"] as const;
 export type DecorationKind = (typeof DECORATION_KINDS)[number];
 
-// 한 참여자가 달 수 있는 장식 수. 트리가 작아서 몇 명이 나눠 달 만큼만 둔다.
-export const DECORATIONS_PER_PARTICIPANT = 10;
-
 // 열린 거실이 장식 목록을 다시 읽는 간격. 친구가 단 장식이 몇 초 안에 보여야 한다.
 export const DECORATION_POLL_MS = 3000;
 
@@ -21,10 +18,24 @@ export type Decoration = {
 
 // GET /api/rooms/:roomId/decorations
 export type DecorationsResponse = { decorations: Decoration[] };
-// POST /api/rooms/:roomId/decorations {kind, x, y}, PATCH /api/rooms/:roomId/decorations/:id {x, y}
+// POST /api/rooms/:roomId/decorations {id, kind, x, y}
+//   id는 화면이 만든 UUID다. 응답을 못 받아 같은 id로 다시 보내도 장식이 하나만 생긴다(처음 저장이면 201, 이미 있으면 200).
+// PATCH /api/rooms/:roomId/decorations/:id {x, y, seq}
+//   seq는 화면이 옮길 때마다 늘리는 번호다. 서버는 저장된 seq보다 큰 요청만 반영하므로 늦게 도착한 옛 이동이 새 위치를 덮지 않는다.
+//   더 작은 seq면 바꾸지 않고 지금 저장된 장식을 200으로 돌려준다.
 export type DecorationResponse = { decoration: Decoration };
 
-export type DecorationErrorCode = "invalid_decoration" | "decoration_limit" | "decoration_not_found" | "not_owner";
+export type DecorationErrorCode = "invalid_decoration" | "decoration_not_found" | "not_owner";
+
+// 장식 ID는 소문자 UUID다(서버 경로와 화면이 같은 규칙으로 거른다).
+export function isDecorationId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+}
+
+// 이동 순서 번호. 화면은 Date.now() 이상의 단조 증가 정수를 쓴다.
+export function isMoveSeq(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
 
 // 트리의 초록 부분(별 아래 꼭짓점 x=100, y=38에서 아래로 넓어지는 삼각형) 안쪽. 장식 가운데가 가장자리에서 2px쯤 들어와야 한다.
 export const TREE_BOUNDS = { apexX: 100, topY: 43, bottomY: 100 } as const;

@@ -96,6 +96,25 @@
   cursor: default;
 }
 
+.tree-editor__canvas:focus-visible {
+  outline: 2px dashed var(--editor-gold);
+  outline-offset: 6px;
+}
+
+/* 키보드로 고르는 자리. 트리 칸에 키보드 초점이 있을 때만 보인다. */
+.tree-editor__cursor {
+  position: absolute;
+  display: none;
+  box-sizing: border-box;
+  border: 2px solid var(--editor-paper);
+  box-shadow: 0 0 0 2px var(--editor-ink);
+  pointer-events: none;
+}
+
+.tree-editor__canvas:focus-visible .tree-editor__cursor {
+  display: block;
+}
+
 .tree-editor__item {
   position: absolute;
   display: block;
@@ -150,6 +169,11 @@
 
 .tree-editor__status {
   min-block-size: 1.5em;
+}
+
+.tree-editor__keys {
+  color: var(--editor-muted);
+  font-size: 0.75rem;
 }
 
 .tree-editor__connection {

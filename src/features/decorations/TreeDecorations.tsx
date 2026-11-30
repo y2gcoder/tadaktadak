@@ -12,8 +12,8 @@ import {
 import {
   clampToTree,
   DECORATION_KINDS,
-  DECORATIONS_PER_PARTICIPANT,
   isOnTree,
+  TREE_BOUNDS,
   type Decoration,
   type DecorationKind,
 } from "../../../shared/decorations.ts";
@@ -105,12 +105,21 @@ function placeStyle(d: { x: number; y: number }, area: { x: number; y: number; w
 }
 
 const NOTICE_TEXT: Record<NoticeKind, string> = {
-  limit: `장식은 한 사람당 ${DECORATIONS_PER_PARTICIPANT}개까지 달 수 있어요.`,
   not_owner: "다른 사람이 단 장식은 옮기거나 뗄 수 없어요.",
   gone: "이미 떼어진 장식이에요.",
   off_tree: "트리 위에만 달 수 있어요.",
-  save_failed: "저장하지 못했어요. 연결을 확인하고 다시 해 주세요.",
+  unconfirmed: "저장 응답을 받지 못했어요. 서버에 저장된 상태로 다시 맞출게요.",
 };
+
+// 키보드로 위치를 고르는 표시의 처음 자리(트리 가운데쯤).
+const CURSOR_START = { x: TREE_BOUNDS.apexX, y: 75 } as const;
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+function describeSpot(p: { x: number; y: number }): string {
+  const dx = p.x - TREE_BOUNDS.apexX;
+  const side = dx === 0 ? "가운데" : dx < 0 ? `가운데에서 왼쪽 ${-dx}칸` : `가운데에서 오른쪽 ${dx}칸`;
+  return `${side}, 꼭대기에서 ${p.y - TREE_BOUNDS.topY}칸 아래`;
+}
 
 type Drag = { id: string; x: number; y: number; pointerId: number | null; startX: number; startY: number; moved: boolean };
 
@@ -143,11 +152,12 @@ function TreeEditor({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [hint, setHint] = useState<string | null>(null);
+  const [cursor, setCursor] = useState<{ x: number; y: number }>(CURSOR_START);
+  const keyboardHelpId = useId();
 
   const myPalette = paletteFor(meId, participantIds);
   const mine = snapshot.decorations.filter((d) => d.participantId === meId);
   const selected = mine.find((d) => d.id === selectedId) ?? null;
-  const atLimit = mine.length >= DECORATIONS_PER_PARTICIPANT;
 
   useLayoutEffect(() => {
     const panel = dialog.current;
@@ -178,8 +188,8 @@ function TreeEditor({
     setHint(text);
   }
 
-  function onCanvasClick(event: MouseEvent<HTMLDivElement>) {
-    const point = toScene(event.clientX, event.clientY);
+  // 고른 자리에 장식을 달거나, 고른 내 장식을 그 자리로 옮긴다. 손가락·마우스와 키보드가 같이 쓴다.
+  function placeAt(point: { x: number; y: number }) {
     if (!isOnTree(point.x, point.y)) {
       say("초록 트리 위를 눌러 주세요.");
       return;
@@ -193,12 +203,30 @@ function TreeEditor({
       say("아래에서 장식을 고르거나 내 장식을 눌러 보세요.");
       return;
     }
-    if (atLimit) {
-      say(NOTICE_TEXT.limit);
-      return;
-    }
     onAdd(tool, point.x, point.y);
     say(`${withObject(KIND_LABELS[tool])} 달았어요.`);
+  }
+
+  function onCanvasClick(event: MouseEvent<HTMLDivElement>) {
+    placeAt(toScene(event.clientX, event.clientY));
+  }
+
+  // 키보드: 트리 칸에 초점을 두고 방향키(Shift면 5칸)로 자리를 고른 뒤 Enter·Space로 달거나 옮긴다.
+  function onCanvasKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return; // 내 장식 버튼의 키는 그 버튼이 처리한다
+    const delta = ARROWS[event.key];
+    if (delta) {
+      event.preventDefault();
+      const step = event.shiftKey ? 5 : 1;
+      const next = clampToTree(cursor.x + delta[0] * step, cursor.y + delta[1] * step);
+      setCursor(next);
+      say(describeSpot(next));
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      placeAt(cursor);
+    }
   }
 
   function select(id: string | null) {
@@ -287,7 +315,7 @@ function TreeEditor({
       <header className="tree-editor__header">
         <h2 id={titleId}>트리 꾸미기</h2>
         <p>
-          내 장식 {mine.length}/{DECORATIONS_PER_PARTICIPANT} · 모두 {snapshot.decorations.length}개
+          내 장식 {mine.length}개 · 모두 {snapshot.decorations.length}개
         </p>
       </header>
 
@@ -300,8 +328,15 @@ function TreeEditor({
           backgroundPosition: `${(CROP.x / (SCENE.width - CROP.width)) * 100}% ${(CROP.y / (SCENE.height - CROP.height)) * 100}%`,
         }}
         data-mode={selected ? "move" : tool ? "add" : "idle"}
+        role="application"
+        aria-roledescription="트리"
+        aria-label={selected ? `내 ${withObject(KIND_LABELS[selected.kind])} 옮길 자리 고르기` : "장식을 달 자리 고르기"}
+        aria-describedby={keyboardHelpId}
+        tabIndex={disabled ? -1 : 0}
         onClick={disabled ? undefined : onCanvasClick}
+        onKeyDown={disabled ? undefined : onCanvasKeyDown}
       >
+        <span className="tree-editor__cursor" style={placeStyle(cursor, CROP)} aria-hidden="true" />
         {snapshot.decorations.map((d) => {
           const own = d.participantId === meId;
           const at = drag?.id === d.id ? drag : d;
@@ -349,6 +384,9 @@ function TreeEditor({
       )}
       <p className="tree-editor__status" role="status">
         {message ?? (selected ? "트리를 눌러 옮길 자리를 고르세요." : tool ? "트리를 눌러 장식을 다세요." : "")}
+      </p>
+      <p id={keyboardHelpId} className="tree-editor__keys">
+        키보드: 트리에서 방향키(Shift는 5칸)로 자리를 고르고 Enter로 달거나 옮겨요. 내 장식에서 Enter로 고르고 Delete로 떼요.
       </p>
 
       {selected ? (

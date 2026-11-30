@@ -2,23 +2,29 @@
 //
 // - 화면이 보이는 동안 pollMs마다 목록을 다시 읽는다(ETag가 같으면 304). 숨겨지면 멈추고, 다시 보이면 바로 읽는다.
 // - 읽기에 실패하면 간격을 두 배씩(최대 maxBackoffMs) 늘려 다시 시도하고, 성공하면 원래 간격으로 돌아간다.
-// - 내 변경(달기·옮기기·떼기)은 화면에 먼저 반영하고, 실패하면 되돌리며 이유를 notice로 알린다.
+// - 내 변경(달기·옮기기·떼기)은 화면에 먼저 반영하고, 거절되면 되돌리며 이유를 notice로 알린다.
 // - 변경이 진행 중이거나 목록 요청이 출발한 뒤 변경이 끝났으면 그 목록은 버린다. 낡은 목록이 방금 단 장식을 지우지 않게 한다.
+// - 읽기와 쓰기 모두 requestTimeoutMs 안에 끝낸다. 쓰기의 응답을 못 받으면(시간 초과·연결 끊김·5xx) 저장됐는지 모르므로
+//   화면 변경을 되돌리고 서버 목록을 다시 읽어 실제 상태로 맞춘다. 연결이 돌아오면(reconnect) 기다리던 쓰기를 끊고 바로 읽는다.
+// - 달기는 화면이 만든 장식 ID로 보낸다. 서버는 같은 ID를 한 번만 저장하므로 응답만 잃은 추가를 다시 보내도 중복이 없다.
+// - 같은 장식의 쓰기는 하나씩 차례로 보낸다(달기 → 옮기기 → 떼기 순서 유지). 옮기기에는 늘어나는 seq를 붙여, 끊어 둔 옛 요청이
+//   서버에 늦게 도착해도 새 위치를 덮지 못한다.
 import type { Decoration, DecorationKind } from "../../../shared/decorations.ts";
 import { ApiFailure } from "../../lib/api.ts";
 
 export type DecorationApi = {
   list(roomId: string, etag: string | null, signal: AbortSignal): Promise<{ decorations: Decoration[]; etag: string | null } | "not-modified">;
-  add(roomId: string, input: { kind: DecorationKind; x: number; y: number }): Promise<Decoration>;
-  move(roomId: string, id: string, position: { x: number; y: number }): Promise<Decoration>;
-  remove(roomId: string, id: string): Promise<void>;
+  add(roomId: string, input: { id: string; kind: DecorationKind; x: number; y: number }, signal: AbortSignal): Promise<Decoration>;
+  move(roomId: string, id: string, input: { x: number; y: number; seq: number }, signal: AbortSignal): Promise<Decoration>;
+  remove(roomId: string, id: string, signal: AbortSignal): Promise<void>;
 };
 
-export type NoticeKind = "limit" | "not_owner" | "gone" | "off_tree" | "save_failed";
+// unconfirmed: 응답을 못 받아 저장됐는지 모른다(서버 목록으로 다시 맞춘다).
+export type NoticeKind = "not_owner" | "gone" | "off_tree" | "unconfirmed";
 
 export type SyncSnapshot = {
   decorations: readonly Decoration[];
-  // 저장 중인 장식 ID(달기 중인 장식은 "pending:" 임시 ID).
+  // 쓰기를 보내는 중이거나 차례를 기다리는 장식 ID.
   pending: ReadonlySet<string>;
   // loading: 아직 한 번도 못 읽음, ready: 읽음, denied: 세션이 방 참여자가 아님(재조회 중단)
   phase: "loading" | "ready" | "denied";
@@ -41,9 +47,10 @@ export type SyncOptions = {
   requestTimeoutMs?: number;
   timers?: Timers;
   now?: () => number;
+  newId?: () => string;
 };
 
-export const PENDING_PREFIX = "pending:";
+type Outcome = "ok" | "rejected" | "unconfirmed" | "denied";
 
 export class DecorationSync {
   readonly #roomId: string;
@@ -53,6 +60,7 @@ export class DecorationSync {
   readonly #requestTimeoutMs: number;
   readonly #timers: Timers;
   readonly #now: () => number;
+  readonly #newId: () => string;
   readonly #listeners = new Set<() => void>();
 
   #snapshot: SyncSnapshot = {
@@ -73,8 +81,13 @@ export class DecorationSync {
   // 변경이 시작되거나 끝날 때마다 늘어난다. 목록 요청이 출발할 때 값과 도착할 때 값이 다르면 그 목록을 버린다.
   #epoch = 0;
   #inFlight = 0;
-  #tempIds = 0;
   #noticeIds = 0;
+  #lastSeq = 0;
+  // 장식마다 차례를 기다리는 쓰기 사슬과, 지금 보내는 쓰기 요청들.
+  readonly #queues = new Map<string, Promise<void>>();
+  readonly #writing = new Set<AbortController>();
+  // 달기가 저장되지 않았거나 확인되지 않은 장식. 그 뒤에 줄 선 옮기기·떼기는 보내지 않는다.
+  readonly #dropped = new Set<string>();
 
   constructor(options: SyncOptions) {
     this.#roomId = options.roomId;
@@ -84,6 +97,7 @@ export class DecorationSync {
     this.#requestTimeoutMs = options.requestTimeoutMs ?? 10_000;
     this.#timers = options.timers ?? { set: (cb, ms) => setTimeout(cb, ms), clear: (h) => clearTimeout(h as number) };
     this.#now = options.now ?? Date.now;
+    this.#newId = options.newId ?? randomUuid;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -104,6 +118,7 @@ export class DecorationSync {
     this.#clearTimer();
     this.#listing?.abort();
     this.#listing = null;
+    for (const controller of this.#writing) controller.abort();
   }
 
   // 화면이 보이는지. 숨겨지면 예약된 재조회를 멈추고, 다시 보이면 바로 읽는다.
@@ -112,6 +127,13 @@ export class DecorationSync {
     this.#active = active;
     if (active) void this.refresh();
     else this.#clearTimer();
+  }
+
+  // 연결이 돌아왔을 때. 끊긴 동안 기다리던 쓰기는 결과를 알 수 없으니 끊고(되돌린 뒤) 서버 목록으로 바로 맞춘다.
+  reconnect(): void {
+    for (const controller of this.#writing) controller.abort();
+    this.#failures = 0;
+    this.#relist();
   }
 
   // 지금 목록을 읽는다. 이미 읽는 중이면 끝난 뒤 한 번 더 읽는다.
@@ -129,7 +151,7 @@ export class DecorationSync {
     let ok = false;
     try {
       const result = await this.#api.list(this.#roomId, this.#etag, controller.signal);
-      if (this.#listing !== controller) return; // stop()으로 버려진 요청
+      if (this.#listing !== controller) return; // stop()·reconnect()로 버려진 요청
       ok = true;
       if (startedEpoch !== this.#epoch || this.#inFlight > 0) {
         // 낡았을 수 있는 목록. 변경이 모두 끝나면 다시 읽는다(변경이 끝날 때 refresh를 부른다).
@@ -169,89 +191,127 @@ export class DecorationSync {
     return Math.min(this.#maxBackoffMs, this.#pollMs * 2 ** this.#failures);
   }
 
-  async add(kind: DecorationKind, x: number, y: number, participantId: string): Promise<boolean> {
-    const tempId = `${PENDING_PREFIX}${++this.#tempIds}`;
-    const temp: Decoration = { id: tempId, participantId, kind, x, y, updatedAt: new Date(this.#now()).toISOString() };
-    this.#begin(tempId, (items) => [...items, temp]);
-    try {
-      const saved = await this.#api.add(this.#roomId, { kind, x, y });
-      this.#settle(tempId, (items) => items.map((d) => (d.id === tempId ? saved : d)));
-      return true;
-    } catch (error) {
-      this.#settle(tempId, (items) => items.filter((d) => d.id !== tempId), error);
-      return false;
-    }
+  // 새 장식을 단다. 저장이 확인되면 true.
+  add(kind: DecorationKind, x: number, y: number, participantId: string): Promise<boolean> {
+    const id = this.#newId();
+    const draft: Decoration = { id, participantId, kind, x, y, updatedAt: new Date(this.#now()).toISOString() };
+    this.#apply((items) => [...items, draft]);
+    return this.#enqueue(id, async (signal) => {
+      try {
+        const saved = await this.#api.add(this.#roomId, { id, kind, x, y }, signal);
+        this.#apply((items) => items.map((d) => (d.id === id ? { ...saved, x: d.x, y: d.y } : d)));
+        return "ok";
+      } catch (error) {
+        // 거절됐거나 저장됐는지 모른다. 화면에서 빼고, 저장됐다면 다음 목록에 같은 ID로 다시 나타난다.
+        this.#dropped.add(id);
+        this.#apply((items) => items.filter((d) => d.id !== id));
+        return this.#fail(error);
+      }
+    });
   }
 
-  async move(id: string, x: number, y: number): Promise<boolean> {
+  move(id: string, x: number, y: number): Promise<boolean> {
     const before = this.#snapshot.decorations.find((d) => d.id === id);
-    if (!before || id.startsWith(PENDING_PREFIX)) return false;
-    if (before.x === x && before.y === y) return true;
-    this.#begin(id, (items) => items.map((d) => (d.id === id ? { ...d, x, y } : d)));
-    try {
-      const saved = await this.#api.move(this.#roomId, id, { x, y });
-      this.#settle(id, (items) => items.map((d) => (d.id === id ? saved : d)));
-      return true;
-    } catch (error) {
-      const gone = error instanceof ApiFailure && error.code === "decoration_not_found";
-      this.#settle(
-        id,
-        (items) =>
+    if (!before) return Promise.resolve(false);
+    if (before.x === x && before.y === y) return Promise.resolve(true);
+    const seq = (this.#lastSeq = Math.max(this.#now(), this.#lastSeq + 1));
+    this.#apply((items) => items.map((d) => (d.id === id ? { ...d, x, y } : d)));
+    return this.#enqueue(id, async (signal) => {
+      try {
+        const saved = await this.#api.move(this.#roomId, id, { x, y, seq }, signal);
+        // 뒤에 줄 선 이동이 있으면 화면 위치는 그 이동의 것을 남긴다.
+        this.#apply((items) => items.map((d) => (d.id === id && d.x === x && d.y === y ? saved : d)));
+        return "ok";
+      } catch (error) {
+        const gone = error instanceof ApiFailure && error.code === "decoration_not_found";
+        this.#apply((items) =>
           gone
             ? items.filter((d) => d.id !== id)
             : // 그 사이 다시 옮겼으면 나중 위치를 남긴다.
               items.map((d) => (d.id === id && d.x === x && d.y === y ? { ...d, x: before.x, y: before.y } : d)),
-        error,
-      );
-      return false;
-    }
+        );
+        return this.#fail(error);
+      }
+    });
   }
 
-  async remove(id: string): Promise<boolean> {
+  remove(id: string): Promise<boolean> {
     const index = this.#snapshot.decorations.findIndex((d) => d.id === id);
     const before = this.#snapshot.decorations[index];
-    if (!before || id.startsWith(PENDING_PREFIX)) return false;
-    this.#begin(id, (items) => items.filter((d) => d.id !== id));
-    try {
-      await this.#api.remove(this.#roomId, id);
-      this.#settle(id, (items) => items);
-      return true;
-    } catch (error) {
-      const gone = error instanceof ApiFailure && error.code === "decoration_not_found";
-      this.#settle(
-        id,
-        (items) => (gone || items.some((d) => d.id === id) ? items : insertAt(items, index, before)),
-        gone ? undefined : error,
-      );
-      return gone;
-    }
+    if (!before) return Promise.resolve(false);
+    this.#apply((items) => items.filter((d) => d.id !== id));
+    return this.#enqueue(id, async (signal) => {
+      try {
+        await this.#api.remove(this.#roomId, id, signal);
+        return "ok";
+      } catch (error) {
+        if (error instanceof ApiFailure && error.code === "decoration_not_found") return "ok";
+        this.#apply((items) => (items.some((d) => d.id === id) ? items : insertAt(items, index, before)));
+        return this.#fail(error);
+      }
+    });
   }
 
   dismissNotice(): void {
     if (this.#snapshot.notice) this.#update({ notice: null });
   }
 
-  #begin(id: string, apply: (items: readonly Decoration[]) => readonly Decoration[]): void {
+  // 같은 장식의 쓰기를 차례로 보낸다. 줄을 서는 순간부터 끝날 때까지 inFlight로 세어 그 사이 읽은 목록을 버린다.
+  #enqueue(id: string, task: (signal: AbortSignal) => Promise<Outcome>): Promise<boolean> {
     this.#epoch++;
     this.#inFlight++;
-    const pending = new Set(this.#snapshot.pending).add(id);
-    this.#update({ decorations: apply(this.#snapshot.decorations), pending });
+    this.#update({ pending: new Set(this.#snapshot.pending).add(id) });
+    const previous = this.#queues.get(id) ?? Promise.resolve();
+    let result = false;
+    const run = previous.then(async () => {
+      if (this.#dropped.has(id) || !this.#running) return;
+      const controller = new AbortController();
+      this.#writing.add(controller);
+      const timeout = this.#timers.set(() => controller.abort(), this.#requestTimeoutMs);
+      try {
+        result = (await task(controller.signal)) === "ok";
+      } finally {
+        this.#timers.clear(timeout);
+        this.#writing.delete(controller);
+      }
+    });
+    this.#queues.set(id, run);
+    return run.then(() => {
+      if (this.#queues.get(id) === run) {
+        this.#queues.delete(id);
+        this.#dropped.delete(id);
+        const pending = new Set(this.#snapshot.pending);
+        pending.delete(id);
+        this.#update({ pending });
+      }
+      this.#epoch++;
+      this.#inFlight--;
+      // 서버 상태로 맞춘다. 다른 사람의 변경도 이때 함께 들어온다. 이미 출발한 목록 요청은 낡았으니 끊고 새로 읽는다.
+      this.#etag = null;
+      if (this.#inFlight === 0) this.#relist();
+      return result;
+    });
   }
 
-  #settle(id: string, apply: (items: readonly Decoration[]) => readonly Decoration[], error?: unknown): void {
-    this.#epoch++;
-    this.#inFlight--;
-    const pending = new Set(this.#snapshot.pending);
-    pending.delete(id);
-    const patch: Partial<SyncSnapshot> = { decorations: apply(this.#snapshot.decorations), pending };
-    if (error !== undefined) {
-      if (error instanceof ApiFailure && error.status === 404 && error.code === "room_not_found") patch.phase = "denied";
-      else patch.notice = { kind: noticeKind(error), id: ++this.#noticeIds };
+  #relist(): void {
+    this.#listing?.abort();
+    this.#listing = null;
+    this.#refreshAgain = false;
+    void this.refresh();
+  }
+
+  #fail(error: unknown): Outcome {
+    if (error instanceof ApiFailure && error.status === 404 && error.code === "room_not_found") {
+      this.#update({ phase: "denied" });
+      return "denied";
     }
-    this.#update(patch);
-    // 서버 상태로 맞춘다. 다른 사람의 변경도 이때 함께 들어온다.
-    this.#etag = null;
-    if (this.#inFlight === 0) void this.refresh();
+    const kind = noticeKind(error);
+    this.#update({ notice: { kind, id: ++this.#noticeIds } });
+    return kind === "unconfirmed" ? "unconfirmed" : "rejected";
+  }
+
+  #apply(change: (items: readonly Decoration[]) => readonly Decoration[]): void {
+    this.#update({ decorations: change(this.#snapshot.decorations) });
   }
 
   #schedule(): void {
@@ -276,11 +336,10 @@ export class DecorationSync {
   }
 }
 
+// 거절(4xx)은 이유를 알리고, 그 밖(연결 끊김·시간 초과·5xx)은 저장됐는지 모르는 것으로 본다.
 function noticeKind(error: unknown): NoticeKind {
-  if (!(error instanceof ApiFailure)) return "save_failed";
+  if (!(error instanceof ApiFailure) || error.status === 0 || error.status >= 500) return "unconfirmed";
   switch (error.code) {
-    case "decoration_limit":
-      return "limit";
     case "not_owner":
       return "not_owner";
     case "decoration_not_found":
@@ -288,7 +347,7 @@ function noticeKind(error: unknown): NoticeKind {
     case "invalid_decoration":
       return "off_tree";
     default:
-      return "save_failed";
+      return "unconfirmed";
   }
 }
 
@@ -296,4 +355,13 @@ function insertAt<T>(items: readonly T[], index: number, item: T): T[] {
   const copy = [...items];
   copy.splice(Math.min(index, copy.length), 0, item);
   return copy;
+}
+
+// crypto.randomUUID는 https·localhost에서만 있다. 휴대폰으로 LAN 주소(http)를 열어도 되도록 getRandomValues로 만든다.
+export function randomUuid(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6]! & 0x0f) | 0x40;
+  b[8] = (b[8]! & 0x3f) | 0x80;
+  const h = [...b].map((v) => v.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }

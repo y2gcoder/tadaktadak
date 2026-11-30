@@ -19,8 +19,8 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   return res;
 }
 
-function jsonInit(method: "POST" | "PATCH", body: unknown): RequestInit {
-  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+function jsonInit(method: "POST" | "PATCH", body: unknown, signal: AbortSignal): RequestInit {
+  return { method, signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
 const base = (roomId: string) => `/api/rooms/${roomId}/decorations`;
@@ -33,15 +33,15 @@ export const decorationApi: DecorationApi = {
     const body = (await res.json()) as DecorationsResponse;
     return { decorations: body.decorations, etag: res.headers.get("ETag") };
   },
-  async add(roomId, input) {
-    const res = await send(base(roomId), jsonInit("POST", input));
+  async add(roomId, input, signal) {
+    const res = await send(base(roomId), jsonInit("POST", input, signal));
     return ((await res.json()) as DecorationResponse).decoration;
   },
-  async move(roomId, id, position) {
-    const res = await send(`${base(roomId)}/${id}`, jsonInit("PATCH", position));
+  async move(roomId, id, input, signal) {
+    const res = await send(`${base(roomId)}/${id}`, jsonInit("PATCH", input, signal));
     return ((await res.json()) as DecorationResponse).decoration;
   },
-  async remove(roomId, id) {
-    await send(`${base(roomId)}/${id}`, { method: "DELETE" });
+  async remove(roomId, id, signal) {
+    await send(`${base(roomId)}/${id}`, { method: "DELETE", signal });
   },
 };
