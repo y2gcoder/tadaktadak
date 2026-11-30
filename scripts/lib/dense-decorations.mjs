@@ -1,0 +1,170 @@
+// #38: 같은 좌표 배치를 두 화면에서 비교하고, 겹친 유효 영역을 실제 터치로 누른다.
+import assert from "node:assert/strict";
+
+const canvas = ".tree-editor__canvas";
+const layer = ".tree-decorations";
+const item = (id) => `.tree-editor__item[data-decoration-id="${id}"]`;
+const labels = ["방울", "별", "종", "하트"];
+
+async function tapElement(page, expression) {
+  const point = await page.waitFor(`(() => {
+    const e = ${expression};
+    if (!e) return null;
+    e.scrollIntoView({ block: "nearest" });
+    const r = e.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  await page.tap(point.x, point.y);
+}
+
+const button = (page, label, scope = "dialog[open]") => tapElement(page,
+  `[...document.querySelectorAll(${JSON.stringify(scope + " button")})].find(b => b.textContent.trim() === ${JSON.stringify(label)})`);
+
+async function fill(page, section, label, value) {
+  await tapElement(page, `(() => {
+    const s = [...document.querySelectorAll("section")].find(e => e.querySelector("h2")?.textContent === "${section}");
+    if (!s) return null;
+    const l = [...s.querySelectorAll("label")].find(e => e.textContent.trim() === "${label}");
+    return l && document.getElementById(l.htmlFor);
+  })()`);
+  await page.send("Input.insertText", { text: value });
+}
+
+async function openEditor(page) {
+  await button(page, "트리", ".winter-room__scene");
+  await page.waitFor('document.querySelector(".winter-room__dialog")?.open');
+  await button(page, "장식 달기");
+  await page.waitFor('document.querySelector(".tree-editor")?.open');
+}
+
+async function tabTo(page, selector) {
+  for (let i = 0; i < 30; i++) {
+    if (await page.eval(`document.activeElement.matches(${JSON.stringify(selector)})`)) return;
+    await page.press("Tab");
+  }
+  throw new Error("Tab으로 도달하지 못함: " + selector);
+}
+
+async function point(page, x, y) {
+  await page.eval(`document.querySelector("${canvas}").scrollIntoView({ block: "nearest" })`);
+  const r = await page.rect(canvas);
+  return { x: r.left + (x + 0.5 - 72) * r.w / 56, y: r.top + (y + 0.5 - 30) * r.h / 76 };
+}
+
+// 화면에서 잰 중심을 거실 그림의 좌표로 역산한다. 테두리 모양·그림 크기에 의존하지 않는다.
+async function measure(page, rows, editing) {
+  const parent = editing ? canvas : layer;
+  const r = await page.rect(parent);
+  const scale = r.w / (editing ? 56 : 128);
+  let width;
+  for (const d of rows) {
+    const b = await page.rect(`${parent} [data-decoration-id="${d.id}"]`);
+    const x = (b.x - r.left) / scale + (editing ? 72 : 0) - 0.5;
+    const y = (b.y - r.top) / scale + (editing ? 30 : 0) - 0.5;
+    assert.ok(Math.abs(x - d.x) < 0.03 && Math.abs(y - d.y) < 0.03, "저장 위치와 그림 중심");
+    width = b.w;
+  }
+  return { cssPx: +width.toFixed(2), scenePx: +(width / scale).toFixed(2) };
+}
+
+export async function verifyDenseDecorations({ open, base, check }) {
+  const pages = [await open("320", 320, 568, true), await open("390", 390, 844, true)];
+  const [owner, friend] = pages;
+  await owner.goto(base);
+  await fill(owner, "새 방 만들기", "방에서 쓸 이름", "방장");
+  await button(owner, "방 만들기", "main");
+  const code = await owner.waitFor('document.querySelector(".room-code")?.textContent.replace(/\\D/g, "")');
+  await friend.goto(base);
+  await fill(friend, "입장 코드로 들어가기", "방 입장 코드 (숫자 8자리)", code);
+  await fill(friend, "입장 코드로 들어가기", "방에서 쓸 이름", "친구");
+  await button(friend, "들어가기", "main");
+  await owner.waitFor(`!!document.querySelector('button[aria-label="친구의 양말"]')`);
+  const list = 'fetch("/api" + location.pathname + "/decorations").then(r => r.json()).then(b => b.decorations)';
+  function savedAt(page, x, y, id) {
+    const identity = id ? ` && d.id === ${JSON.stringify(id)}` : "";
+    return page.waitFor(`${list}.then(rows => rows.find(d => d.x === ${x} && d.y === ${y}${identity}))`);
+  }
+  const rows = [];
+  for (const [i, page] of pages.entries()) {
+    await openEditor(page);
+    const outside = await point(page, 74, 34);
+    await page.tap(outside.x, outside.y);
+    await page.waitFor('document.querySelector(".tree-editor__status")?.textContent.includes("초록 트리")');
+    assert.equal((await owner.eval(list)).length, rows.length);
+    for (const [j, label] of labels.entries()) {
+      const x = 92 + j * 6, y = 82 + i * 6;
+      if (j) await button(page, label, ".tree-editor__palette");
+      const p = await point(page, x, y);
+      await page.tap(p.x, p.y);
+      const saved = await savedAt(page, x, y);
+      rows.push(saved);
+    }
+    await button(page, "다 꾸몄어요");
+  }
+  for (const page of pages) {
+    await page.goto(await page.eval("location.href"));
+    await page.waitFor(`document.querySelector("${layer}")?.dataset.count === "8"`);
+    const roomSize = await measure(page, rows, false);
+    await page.shot(page.label + "-room.png", ".winter-room__scene");
+    await openEditor(page);
+    const editorSize = await measure(page, rows, true);
+    await page.shot(page.label + "-editor.png", ".tree-editor");
+    assert.equal(roomSize.scenePx, 5);
+    assert.equal(editorSize.scenePx, 5);
+    assert.deepEqual(rows.map(d => d.kind), ["ball", "star", "bell", "heart", "ball", "star", "bell", "heart"]);
+    const colors = await page.eval(`[...new Set([...document.querySelectorAll("${layer} svg")].map(svg => svg.querySelectorAll("path")[1].getAttribute("fill")))]`);
+    assert.equal(colors.length, 2);
+    check(page.label + " 두 색·네 모양 8개 재방문 좌표와 크기", true, { roomSize, editorSize, colors });
+  }
+
+  for (const [i, page] of pages.entries()) {
+    const other = pages[1 - i];
+    const [first, second, third, fourth] = rows.slice(i * 4, i * 4 + 4);
+    const center = await point(page, first.x, first.y);
+    const edge = { x: center.x - 21, y: center.y - 21 };
+    const hits = (p) => page.eval(`document.elementsFromPoint(${p.x}, ${p.y}).filter(e => e.matches(".tree-editor__item--own")).map(e => e.dataset.decorationId)`);
+    const size = await page.eval(`(() => {
+      const halo = getComputedStyle(document.querySelector('${item(first.id)}'), "::before");
+      return [halo.width, halo.height];
+    })()`);
+    assert.deepEqual(size, ["44px", "44px"]);
+    assert.ok((await hits(edge)).includes(first.id));
+    assert.ok(!(await hits({ x: center.x - 24, y: center.y - 24 })).includes(first.id));
+    await page.tap(edge.x, edge.y);
+    await page.waitFor(`document.querySelector('${item(first.id)}').getAttribute("aria-pressed") === "true"`);
+    await button(page, "선택 해제");
+    const probe = await point(page, first.x + 2.45, first.y);
+    const candidates = [...new Set(await hits(probe))];
+    assert.ok(candidates.includes(first.id) && candidates.includes(second.id));
+    await page.tap(probe.x, probe.y);
+    const winner = await page.eval('document.querySelector(".tree-editor__item--own[aria-pressed=true]")?.dataset.decorationId');
+    check(page.label + " 44px 영역 모서리와 겹친 영역에서 더 가까운 장식 선택", winner === first.id,
+      { candidates: candidates.length, expected: "방울", selected: winner === first.id ? "방울" : "다른 장식" });
+    await page.shot(page.label + "-overlap.png", ".tree-editor");
+    const closerToSecond = await point(page, second.x - 2.45, second.y);
+    await page.tap(closerToSecond.x, closerToSecond.y);
+    await page.waitFor(`document.querySelector('${item(second.id)}').getAttribute("aria-pressed") === "true"`);
+    const from = await point(page, first.x + 2.45, first.y);
+    const to = await point(page, second.x + 2.45, second.y);
+    await page.drag(from, to);
+    await savedAt(page, second.x, second.y, first.id);
+    await page.shot(page.label + "-drag-stack.png", ".tree-editor");
+    await button(page, "겹친 다음 장식 고르기");
+    await page.waitFor(`document.querySelector('${item(second.id)}').getAttribute("aria-pressed") === "true"`);
+    await page.shot(page.label + "-switch.png", ".tree-editor");
+    await button(page, "떼기");
+    await other.waitFor(`!document.querySelector('${layer} [data-decoration-id="${second.id}"]')`, 4000);
+    await tabTo(page, item(third.id));
+    await page.press("Enter");
+    await page.press("ArrowLeft");
+    await savedAt(page, third.x - 1, third.y, third.id);
+    await page.shot(page.label + "-keyboard-move.png", ".tree-editor");
+    await page.press("Delete");
+    await other.waitFor(`!document.querySelector('${layer} [data-decoration-id="${third.id}"]')`, 4000);
+    await page.shot(page.label + "-removed.png", ".tree-editor");
+    const remaining = await owner.eval(list);
+    assert.ok(remaining.some(d => d.id === first.id && d.x === second.x && d.y === second.y));
+    assert.ok(remaining.some(d => d.id === fourth.id && d.x === fourth.x && d.y === fourth.y));
+    check(page.label + " 겹침 드래그·동일 좌표에서 바꿔 떼기·Tab/Enter/방향키/Delete·친구 반영", true);
+  }
+}
