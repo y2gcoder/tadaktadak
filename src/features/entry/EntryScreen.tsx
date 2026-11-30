@@ -67,6 +67,7 @@ function JoinForm() {
   const [name, setName] = useState("");
   const [failure, setFailure] = useState<FailureMessage | null>(null);
   const [pending, setPending] = useState(false);
+  const [codeHint, setCodeHint] = useState<string | null>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
@@ -94,7 +95,7 @@ function JoinForm() {
         <Field
           id={`${id}-code`}
           label="방 입장 코드 (숫자 8자리)"
-          error={failure?.field === "code" ? failure.text : null}
+          error={failure?.field === "code" ? failure.text : codeHint}
           ref={codeRef}
           className="code-input"
           inputMode="numeric"
@@ -102,7 +103,16 @@ function JoinForm() {
           pattern="[0-9]{8}"
           required
           value={code}
-          onChange={(event) => setCode(normalizeRoomCode(event.target.value))}
+          onChange={(event) => {
+            // 영문이 섞였으면 개인 코드를 잘못 넣은 것이다. 숫자만 남겨 엉뚱한 방 코드를 만들지 않고 알맞은 칸을 알려 준다.
+            if (/[A-Za-z]/.test(event.target.value)) {
+              setCode("");
+              setCodeHint("영문이 섞인 코드는 개인 코드예요. 아래 \"개인 코드로 다시 들어가기\"에 넣어 주세요.");
+              return;
+            }
+            setCodeHint(null);
+            setCode(normalizeRoomCode(event.target.value));
+          }}
           placeholder="12345678"
         />
         <Field

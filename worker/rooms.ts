@@ -9,7 +9,7 @@ import {
 } from "../shared/rooms";
 import { issuePersonalCode } from "../shared/personal-code";
 import { apiError, clientIp, json, readJsonBody } from "./http";
-import { personalCodeHash, sealPersonalCode } from "./personal-code";
+import { isPersonalCodeCollision, personalCodeHash, sealPersonalCode } from "./personal-code";
 import { consume, CREATE_RULE, JOIN_RULE, type RateLimitRule } from "./rate-limit";
 import { prepareSession, readSession, type Session } from "./session";
 
@@ -47,7 +47,8 @@ export async function createRoom(request: Request, env: Env): Promise<Response> 
       break;
     } catch (error) {
       // 이미 쓰인 코드가 나오면 새 코드로 다시 시도한다. batch는 트랜잭션이라 앞 시도는 남지 않는다.
-      if (attempt < CODE_ISSUE_ATTEMPTS && String(error).includes("rooms.code")) continue;
+      // 개인 코드가 겹친 경우도 같다(insertParticipant가 시도마다 새 개인 코드를 만든다).
+      if (attempt < CODE_ISSUE_ATTEMPTS && (String(error).includes("rooms.code") || isPersonalCodeCollision(error))) continue;
       throw error;
     }
   }
@@ -82,16 +83,20 @@ export async function joinRoom(request: Request, env: Env): Promise<Response> {
 
   const now = new Date().toISOString();
   const { session, insert: insertSession, cookie } = await prepareSession(env.DB, request, existingSession, now);
-  try {
-    await env.DB.batch([
-      ...(insertSession ? [insertSession] : []),
-      ...(await insertParticipant(env.DB, { roomId: room.id, participantId: crypto.randomUUID(), session, name, role: "member", now })),
-    ]);
-  } catch (error) {
-    // 같은 브라우저에서 동시에 두 번 들어오면 (session_id, room_id) 기본 키가 두 번째를 막는다. 먼저 만든 참여자로 잇는다.
-    const state = await loadRoomState(env.DB, session, room.id);
-    if (state) return json({ ...state, rejoined: true } satisfies JoinResponse);
-    throw error;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await env.DB.batch([
+        ...(insertSession ? [insertSession] : []),
+        ...(await insertParticipant(env.DB, { roomId: room.id, participantId: crypto.randomUUID(), session, name, role: "member", now })),
+      ]);
+      break;
+    } catch (error) {
+      if (attempt < CODE_ISSUE_ATTEMPTS && isPersonalCodeCollision(error)) continue;
+      // 같은 브라우저에서 동시에 두 번 들어오면 (session_id, room_id) 기본 키가 두 번째를 막는다. 먼저 만든 참여자로 잇는다.
+      const state = await loadRoomState(env.DB, session, room.id);
+      if (state) return json({ ...state, rejoined: true } satisfies JoinResponse);
+      throw error;
+    }
   }
 
   const state = await loadRoomState(env.DB, session, room.id);
@@ -129,6 +134,7 @@ export async function listMyRooms(request: Request, env: Env): Promise<Response>
 }
 
 // 세션과 참여자 관계를 먼저 확인하고, 관계가 있을 때만 방과 참여자 목록을 읽는다.
+// 내보내기(#11)는 여기와 worker/reentry.ts에서 내보낸 참여자를 걸러 기존 세션과 개인 코드를 함께 무효로 만든다.
 export async function loadRoomState(db: D1Database, session: Session, roomId: string): Promise<RoomState | null> {
   const me = await db
     .prepare(
@@ -163,7 +169,7 @@ async function insertParticipant(
   return [
     db
       .prepare("insert into participants (id, room_id, name, role, joined_at, personal_code_hash) values (?, ?, ?, ?, ?, ?)")
-      .bind(p.participantId, p.roomId, p.name, p.role, p.now, await personalCodeHash(p.roomId, personalCode)),
+      .bind(p.participantId, p.roomId, p.name, p.role, p.now, await personalCodeHash(personalCode)),
     db
       .prepare(
         "insert into participant_sessions (session_id, room_id, participant_id, created_at, personal_code_box) values (?, ?, ?, ?, ?)",

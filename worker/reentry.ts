@@ -1,53 +1,47 @@
 import { formatPersonalCode, issuePersonalCode, normalizePersonalCode } from "../shared/personal-code";
-import { isRoomCode, type JoinResponse, type PersonalCodeResponse } from "../shared/rooms";
+import { type JoinResponse, type PersonalCodeResponse } from "../shared/rooms";
 import { apiError, clientIp, json, readJsonBody } from "./http";
-import { openPersonalCode, personalCodeHash, sealPersonalCode } from "./personal-code";
-import { consume, JOIN_RULE, REENTER_RULE } from "./rate-limit";
+import { isPersonalCodeCollision, openPersonalCode, personalCodeHash, sealPersonalCode } from "./personal-code";
+import { consume, REENTER_RULE } from "./rate-limit";
 import { loadRoomState, tooManyAttempts } from "./rooms";
 import { prepareSession, readSession, type Session } from "./session";
 
-// POST /api/rooms/reenter {roomCode, personalCode} → 두 코드가 같은 방의 한 참여자를 가리키면 이 브라우저 세션을 그 참여자에 잇는다.
-// 방 입장 코드만으로는 기존 참여자가 될 수 없다(그건 /api/rooms/join의 새 참여자 입장뿐이다).
+// POST /api/rooms/reenter {personalCode} → 개인 코드 하나로 참여자와 방을 찾아 이 브라우저 세션을 그 참여자에 잇는다.
+// - 빈 브라우저(세션이 없거나 그 방 연결이 없는 세션): 새로 잇는다. 이 브라우저의 다른 방 연결은 그대로다.
+// - 이미 같은 참여자로 이어진 브라우저: 그대로 들어간다.
+// - 그 방에 이미 다른 참여자로 이어진 브라우저: 아무것도 바꾸지 않고 409 personal_code_conflict(자기 멤버십과 방장 권한을 지킨다).
+// 방 입장 코드로는 기존 참여자가 될 수 없다(그건 /api/rooms/join의 새 참여자 입장뿐이다).
 export async function reenterRoom(request: Request, env: Env): Promise<Response> {
   const body = await readJsonBody(request);
   if (body instanceof Response) return body;
-  // 형식이 틀린 값은 어떤 방·참여자와도 맞지 않으므로 DB를 보지 않고 거절한다(시도 횟수에 넣지 않는다).
-  if (!isRoomCode(body.roomCode)) return apiError(400, "invalid_code");
+  // 형식이 틀린 값(숫자 8자리 방 입장 코드 포함)은 어떤 참여자와도 맞지 않으므로 DB를 보지 않고 거절한다(시도 횟수에 넣지 않는다).
   const personalCode = normalizePersonalCode(body.personalCode);
   if (!personalCode) return apiError(400, "invalid_personal_code");
 
-  const ip = clientIp(request);
-  const roomLimit = await consume(env.DB, JOIN_RULE, ip);
-  if (!roomLimit.allowed) return tooManyAttempts(roomLimit.retryAfterSeconds);
-  const room = await env.DB.prepare("select id from rooms where code = ?").bind(body.roomCode).first<{ id: string }>();
-  if (!room) return apiError(404, "code_not_found");
-  await roomLimit.refund();
-
-  const codeLimit = await consume(env.DB, REENTER_RULE, ip);
-  if (!codeLimit.allowed) return tooManyAttempts(codeLimit.retryAfterSeconds);
-  const participant = await env.DB.prepare("select id from participants where room_id = ? and personal_code_hash = ?")
-    .bind(room.id, await personalCodeHash(room.id, personalCode))
-    .first<{ id: string }>();
+  const limit = await consume(env.DB, REENTER_RULE, clientIp(request));
+  if (!limit.allowed) return tooManyAttempts(limit.retryAfterSeconds);
+  const participant = await findByPersonalCode(env.DB, personalCode);
   if (!participant) return apiError(404, "personal_code_not_found");
-  await codeLimit.refund();
+  await limit.refund();
+  const roomId = participant.room_id;
 
   const now = new Date().toISOString();
   const existing = await readSession(env.DB, request);
   const { session, insert: insertSession, cookie } = await prepareSession(env.DB, request, existing, now);
-  const box = await sealPersonalCode({ session, roomId: room.id, participantId: participant.id }, personalCode);
-  // 이 브라우저가 이미 이 방에 다른 참여자로 들어와 있었다면(새 기기에서 실수로 새로 입장한 경우) 개인 코드의 참여자로 바꿔 잇는다.
-  // 원래 브라우저의 세션은 그대로 남아 두 브라우저가 같은 참여자가 된다.
+  const box = await sealPersonalCode({ session, roomId, participantId: participant.id }, personalCode);
+  // 빈 자리면 잇고, 같은 참여자면 다시 보기용 상자만 새로 쓰고, 다른 참여자면 건드리지 않는다(where 절). 한 문장이라 동시 요청에도 안전하다.
   await env.DB.batch([
     ...(insertSession ? [insertSession] : []),
     env.DB.prepare(
       `insert into participant_sessions (session_id, room_id, participant_id, created_at, personal_code_box) values (?, ?, ?, ?, ?)
-       on conflict (session_id, room_id) do update
-         set participant_id = excluded.participant_id, personal_code_box = excluded.personal_code_box, created_at = excluded.created_at`,
-    ).bind(session.id, room.id, participant.id, now, box),
+       on conflict (session_id, room_id) do update set personal_code_box = excluded.personal_code_box
+        where participant_sessions.participant_id = excluded.participant_id`,
+    ).bind(session.id, roomId, participant.id, now, box),
   ]);
 
-  const state = await loadRoomState(env.DB, session, room.id);
+  const state = await loadRoomState(env.DB, session, roomId);
   if (!state) throw new Error("재입장 직후 방 상태를 읽지 못했습니다");
+  if (state.me.id !== participant.id) return apiError(409, "personal_code_conflict");
   return json({ ...state, rejoined: true } satisfies JoinResponse, { headers: cookie ? { "Set-Cookie": cookie } : undefined });
 }
 
@@ -58,14 +52,14 @@ export async function getPersonalCode(request: Request, env: Env, roomId: string
   if (!session) return apiError(404, "room_not_found");
 
   // 0002 마이그레이션 전에 들어온 참여자는 코드가 없다. 처음 볼 때 한 번 발급하고, 동시에 두 요청이 와도 먼저 쓴 쪽만 남는다.
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const link = await readLink(env.DB, session, roomId);
     if (!link) return apiError(404, "room_not_found");
     const owner = { session, roomId, participantId: link.participant_id };
 
     if (link.personal_code_box && link.personal_code_hash) {
       const code = await openPersonalCode(owner, link.personal_code_box);
-      if (code && (await personalCodeHash(roomId, code)) === link.personal_code_hash) {
+      if (code && (await personalCodeHash(code)) === link.personal_code_hash) {
         return json({ personalCode: formatPersonalCode(code) } satisfies PersonalCodeResponse);
       }
     }
@@ -73,21 +67,32 @@ export async function getPersonalCode(request: Request, env: Env, roomId: string
     if (link.personal_code_hash) break;
 
     const code = issuePersonalCode();
-    const hash = await personalCodeHash(roomId, code);
-    await env.DB.batch([
-      env.DB.prepare("update participants set personal_code_hash = ? where id = ? and room_id = ? and personal_code_hash is null").bind(
-        hash,
-        link.participant_id,
-        roomId,
-      ),
-      env.DB.prepare(
-        `update participant_sessions set personal_code_box = ?
-          where session_id = ? and room_id = ? and participant_id = ?
-            and exists (select 1 from participants where id = ? and personal_code_hash = ?)`,
-      ).bind(await sealPersonalCode(owner, code), session.id, roomId, link.participant_id, link.participant_id, hash),
-    ]);
+    const hash = await personalCodeHash(code);
+    try {
+      await env.DB.batch([
+        env.DB.prepare("update participants set personal_code_hash = ? where id = ? and room_id = ? and personal_code_hash is null").bind(
+          hash,
+          link.participant_id,
+          roomId,
+        ),
+        env.DB.prepare(
+          `update participant_sessions set personal_code_box = ?
+            where session_id = ? and room_id = ? and participant_id = ?
+              and exists (select 1 from participants where id = ? and personal_code_hash = ?)`,
+        ).bind(await sealPersonalCode(owner, code), session.id, roomId, link.participant_id, link.participant_id, hash),
+      ]);
+    } catch (error) {
+      if (!isPersonalCodeCollision(error)) throw error;
+    }
   }
   return apiError(409, "personal_code_unavailable");
+}
+
+// 개인 코드의 주인. 내보내기(#11)를 붙일 때 이 조회에서 내보낸 참여자를 거르면 그 개인 코드로는 재입장하지 못한다.
+function findByPersonalCode(db: D1Database, personalCode: string): Promise<{ id: string; room_id: string } | null> {
+  return personalCodeHash(personalCode).then((hash) =>
+    db.prepare("select id, room_id from participants where personal_code_hash = ?").bind(hash).first<{ id: string; room_id: string }>(),
+  );
 }
 
 type LinkRow = { participant_id: string; personal_code_box: string | null; personal_code_hash: string | null };

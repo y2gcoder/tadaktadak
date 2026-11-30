@@ -2,11 +2,16 @@ import { sha256Hex } from "./http";
 import type { Session } from "./session";
 
 // 개인 코드를 DB에 두는 두 가지 형태(migrations/0002_personal_codes.sql).
-// - 찾는 값: 방 ID를 섞은 해시. 재입장 요청의 코드를 이 값으로 찾는다.
+// - 찾는 값: 코드의 해시. 모든 방을 통틀어 고유하고, 재입장 요청의 코드 하나로 참여자와 방을 찾는다.
 // - 다시 보여 줄 값: 세션 쿠키 토큰에서 만든 키로 암호화한 상자. 그 브라우저의 쿠키가 있어야 풀린다.
 
-export function personalCodeHash(roomId: string, code: string): Promise<string> {
-  return sha256Hex(`tadak-personal-code:v1:${roomId}:${code}`);
+export function personalCodeHash(code: string): Promise<string> {
+  return sha256Hex(`tadak-personal-code:v1:${code}`);
+}
+
+// 새로 발급한 코드가 이미 쓰인 코드와 겹치면(60비트라 사실상 없다) 고유 인덱스가 막는다. 호출한 쪽은 새 코드로 다시 시도한다.
+export function isPersonalCodeCollision(error: unknown): boolean {
+  return String(error).includes("participants.personal_code_hash");
 }
 
 type BoxOwner = { session: Session; roomId: string; participantId: string };

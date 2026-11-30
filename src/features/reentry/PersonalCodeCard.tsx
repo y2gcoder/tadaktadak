@@ -36,7 +36,8 @@ export function PersonalCodeCard({ roomId }: { roomId: string }) {
         </p>
       ) : null}
       <p className="hint">
-        나만 쓰는 코드예요. 함께 나누는 입장 코드와 달리 다른 사람에게 보내지 마세요. 다른 기기에서는 입장 코드와 함께 넣어요.
+        나만 쓰는 영문·숫자 코드예요. 함께 나누는 숫자 8자리 방 입장 코드와 달리 다른 사람에게 보내지 마세요. 다른 휴대폰이나
+        브라우저에서는 처음 화면의 "개인 코드로 다시 들어가기"에 이 코드만 넣으면 돼요. 방 입장 코드가 바뀌어도 쓸 수 있어요.
       </p>
       {load.state === "loading" ? <p role="status">개인 코드를 불러오는 중…</p> : null}
       {load.state === "unavailable" ? (

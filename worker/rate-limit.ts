@@ -5,7 +5,7 @@ export type RateLimitRule = { scope: string; limit: number; windowSeconds: numbe
 // 입장: 클라이언트 IP마다 10분에 10번까지. 맞는 코드로 들어간 시도는 되돌려 주므로 실제로는 틀린 코드만 센다.
 export const JOIN_RULE: RateLimitRule = { scope: "join", limit: 10, windowSeconds: 10 * 60 };
 // 개인 코드 재입장: 클라이언트 IP마다 10분에 10번까지. 맞는 코드로 들어간 시도는 되돌려 주므로 틀린 개인 코드만 센다.
-// 재입장 요청의 방 입장 코드는 JOIN_RULE로 따로 센다(재입장 경로로 입장 코드를 더 많이 맞혀 보지 못하게).
+// 개인 코드는 60비트라 이 속도로는 어느 참여자의 코드도 맞힐 수 없다.
 export const REENTER_RULE: RateLimitRule = { scope: "reenter", limit: 10, windowSeconds: 10 * 60 };
 // 방 만들기: 클라이언트 IP마다 1시간에 10개까지. 입장 코드 공간을 한 곳에서 채우지 못하게 한다.
 export const CREATE_RULE: RateLimitRule = { scope: "create", limit: 10, windowSeconds: 60 * 60 };

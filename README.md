@@ -32,7 +32,7 @@ mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 - `src/` 화면(React), `worker/` API(Cloudflare Worker), `shared/` 둘이 함께 쓰는 타입, `migrations/` D1 스키마
 - 화면 경로: `/` 입장(방 만들기, 입장 코드로 들어가기, 개인 코드로 다시 들어가기, 이어서 들어가기), `/rooms/:roomId` 방(방 입장 코드, 내 개인 코드)
 - API: `POST /api/rooms`, `POST /api/rooms/join`, `POST /api/rooms/reenter`, `GET /api/rooms/:roomId`, `GET /api/rooms/:roomId/personal-code`, `GET /api/me/rooms`. 신원은 HttpOnly 세션 쿠키(`tadak_session`)로 서버가 정하고, 방 데이터와 개인 코드는 그 세션이 방 참여자일 때만 준다
-- 두 가지 코드: **방 입장 코드**(숫자 8자리, 방 전체가 공유, 새 참여자로 입장)와 **개인 재입장 코드**(영문·숫자 12자리 `XXXX-XXXX-XXXX`, 참여자 한 명만 앎). 다른 브라우저에서는 두 코드를 함께 넣어야 기존 참여자로 이어진다. 개인 코드는 DB에 원문 없이 방 ID를 섞은 해시(찾기용)와 세션 쿠키로만 풀리는 암호문(원래 브라우저에서 다시 보기용)으로 둔다(`migrations/0002_personal_codes.sql`). 별도 비밀값은 필요 없다
+- 두 가지 코드: **방 입장 코드**(숫자 8자리, 방 전체가 공유, 새 참여자 입장에만 씀)와 **개인 재입장 코드**(영문·숫자 12자리 `XXXX-XXXX-XXXX`, 참여자 한 명만 앎). 다른 브라우저에서는 개인 코드 하나만 넣으면 서버가 참여자와 방을 찾아 잇는다(방 입장 코드가 바뀌어도 된다). 그 브라우저가 그 방에 이미 다른 참여자로 들어와 있으면 연결을 바꾸지 않고 409로 알린다. 개인 코드는 DB에 원문 없이 전역 고유 해시(찾기용)와 세션 쿠키로만 풀리는 암호문(원래 브라우저에서 다시 보기용)으로 둔다(`migrations/0002_personal_codes.sql`). 별도 비밀값은 필요 없다
 - `wrangler.jsonc` Worker 설정. `/api/*`는 Worker가, 나머지는 정적 자산과 SPA 대체(`index.html`)가 처리한다
 - 버전: 도구는 `mise.toml`, 의존성은 `pnpm-lock.yaml`. `pnpm-workspace.yaml`이 7일 숙성(`minimumReleaseAge`)과 설치 스크립트 허용 목록을 정한다
 
