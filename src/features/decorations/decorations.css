@@ -157,6 +157,11 @@
   translate: -50% -50%;
 }
 
+/* 팔레트에서 모양을 고른 직후 한 번은 겹친 버튼 영역도 트리의 달 자리로 받는다. */
+.tree-editor__canvas[data-mode="place-next"] .tree-editor__item--own {
+  pointer-events: none;
+}
+
 .tree-editor__item--own[data-selected="true"] {
   outline: 2px dashed var(--editor-gold);
   outline-offset: 2px;

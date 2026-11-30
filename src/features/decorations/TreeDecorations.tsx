@@ -19,7 +19,7 @@ import {
 } from "../../../shared/decorations.ts";
 import winterRoom from "../living-room/assets/winter-room.png";
 import { DecorationSprite } from "./DecorationSprite.tsx";
-import { KIND_LABELS, paletteFor, SPRITE_SIZE } from "./sprites.ts";
+import { KIND_LABELS, paletteFor } from "./sprites.ts";
 import type { NoticeKind, SyncSnapshot } from "./sync.ts";
 import { useDecorationSync } from "./useDecorationSync.ts";
 import "./decorations.css";
@@ -27,6 +27,8 @@ import "./decorations.css";
 // 거실 그림 크기와, 꾸미기 화면에서 크게 보여 줄 트리 주변 영역(그림 픽셀 단위).
 const SCENE = { width: 128, height: 144 } as const;
 const CROP = { x: 72, y: 30, width: 56, height: 76 } as const;
+// 7×7 원본 픽셀 그림을 거실 좌표 5칸에 담는다. 꾸미기 창도 같은 비율로 확대한다.
+const PLACED_SIZE = 5;
 const NUDGE_SAVE_MS = 500;
 const DRAG_THRESHOLD_PX = 6;
 
@@ -101,10 +103,10 @@ function SceneLayer({ snapshot, participantIds }: { snapshot: SyncSnapshot; part
 
 function placeStyle(d: { x: number; y: number }, area: { x: number; y: number; width: number; height: number }) {
   return {
-    left: `${((d.x + 0.5 - SPRITE_SIZE / 2 - area.x) / area.width) * 100}%`,
-    top: `${((d.y + 0.5 - SPRITE_SIZE / 2 - area.y) / area.height) * 100}%`,
-    width: `${(SPRITE_SIZE / area.width) * 100}%`,
-    height: `${(SPRITE_SIZE / area.height) * 100}%`,
+    left: `${((d.x + 0.5 - PLACED_SIZE / 2 - area.x) / area.width) * 100}%`,
+    top: `${((d.y + 0.5 - PLACED_SIZE / 2 - area.y) / area.height) * 100}%`,
+    width: `${(PLACED_SIZE / area.width) * 100}%`,
+    height: `${(PLACED_SIZE / area.height) * 100}%`,
   };
 }
 
@@ -126,7 +128,25 @@ function describeSpot(p: { x: number; y: number }): string {
   return `${side}, 꼭대기에서 ${p.y - TREE_BOUNDS.topY}칸 아래`;
 }
 
-type Drag = { id: string; x: number; y: number; pointerId: number | null; startX: number; startY: number; moved: boolean };
+type Position = { x: number; y: number };
+type Drag = Position & { id: string; pointerId: number | null; startX: number; startY: number; moved: boolean; offset: Position };
+
+// 투명한 44px 영역은 서로 겹칠 수 있다. 실제로 눌린 내 버튼들 중 그림 중심이 가장 가까운 것을 고른다.
+// 중심까지 거리도 같으면 화면 맨 위의 버튼(선택돼 있으면 그 버튼)이 우선이다.
+function nearestOwnButton(event: PointerEvent<HTMLButtonElement>) {
+  let nearest = event.currentTarget;
+  let distance = Infinity;
+  for (const element of document.elementsFromPoint(event.clientX, event.clientY)) {
+    if (!(element instanceof HTMLButtonElement) || !element.classList.contains("tree-editor__item--own")) continue;
+    const rect = element.getBoundingClientRect();
+    const next = Math.hypot(event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2);
+    if (next < distance) {
+      nearest = element;
+      distance = next;
+    }
+  }
+  return nearest;
+}
 
 function TreeEditor({
   open,
@@ -154,6 +174,7 @@ function TreeEditor({
   const canvas = useRef<HTMLDivElement>(null);
   const nudgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tool, setTool] = useState<DecorationKind | null>("ball");
+  const [placingNext, setPlacingNext] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [hint, setHint] = useState<string | null>(null);
@@ -163,6 +184,9 @@ function TreeEditor({
   const myPalette = paletteFor(meId, participantIds);
   const mine = snapshot.decorations.filter((d) => d.participantId === meId);
   const selected = mine.find((d) => d.id === selectedId) ?? null;
+
+  const stack = selected ? mine.filter((d) => d.x === selected.x && d.y === selected.y) : [];
+  const nextInStack = stack.length > 1 ? stack[(stack.findIndex((d) => d.id === selectedId) + 1) % stack.length] : null;
 
   useLayoutEffect(() => {
     const panel = dialog.current;
@@ -208,6 +232,7 @@ function TreeEditor({
       say("아래에서 장식을 고르거나 내 장식을 눌러 보세요.");
       return;
     }
+    setPlacingNext(false);
     onAdd(tool, point.x, point.y);
     say(`${withObject(KIND_LABELS[tool])} 달았어요.`);
   }
@@ -235,15 +260,23 @@ function TreeEditor({
   }
 
   function select(id: string | null) {
+    setPlacingNext(false);
     setSelectedId(id);
     if (id) setTool(null);
     say(id ? "트리를 누르거나 끌어서 옮기고, 떼려면 ‘떼기’를 누르세요." : null);
   }
 
-  function onItemPointerDown(event: PointerEvent<HTMLButtonElement>, d: Decoration) {
-    if (event.button !== 0) return;
+  function onItemPointerDown(event: PointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    const button = nearestOwnButton(event);
+    const d = mine.find((item) => item.id === button.dataset.decorationId);
+    if (!d) return;
+    event.preventDefault();
+    button.focus({ preventScroll: true });
+    const press = toScene(event.clientX, event.clientY);
+    const offset = { x: d.x - press.x, y: d.y - press.y };
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDrag({ id: d.id, x: d.x, y: d.y, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, moved: false });
+    setDrag({ id: d.id, x: d.x, y: d.y, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, offset, moved: false });
   }
 
   function onItemPointerMove(event: PointerEvent<HTMLButtonElement>) {
@@ -251,7 +284,7 @@ function TreeEditor({
     const moved = drag.moved || Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > DRAG_THRESHOLD_PX;
     if (!moved) return;
     const point = toScene(event.clientX, event.clientY);
-    setDrag({ ...drag, ...clampToTree(point.x, point.y), moved });
+    setDrag({ ...drag, ...clampToTree(point.x + drag.offset.x, point.y + drag.offset.y), moved });
   }
 
   function onItemPointerUp(event: PointerEvent<HTMLButtonElement>) {
@@ -281,9 +314,10 @@ function TreeEditor({
     event.preventDefault();
     const from = drag?.id === d.id ? drag : d;
     const next = clampToTree(from.x + delta[0], from.y + delta[1]);
-    setDrag({ id: d.id, ...next, pointerId: null, startX: 0, startY: 0, moved: true });
+    setDrag({ id: d.id, ...next, pointerId: null, startX: 0, startY: 0, offset: { x: 0, y: 0 }, moved: true });
     setSelectedId(d.id);
     setTool(null);
+    setPlacingNext(false);
     if (nudgeTimer.current) clearTimeout(nudgeTimer.current);
     nudgeTimer.current = setTimeout(() => {
       nudgeTimer.current = null;
@@ -311,6 +345,7 @@ function TreeEditor({
       className="tree-editor"
       aria-labelledby={titleId}
       onClose={() => {
+        setPlacingNext(false);
         setDrag(null);
         setSelectedId(null);
         setHint(null);
@@ -332,7 +367,7 @@ function TreeEditor({
           backgroundSize: `${(SCENE.width / CROP.width) * 100}% ${(SCENE.height / CROP.height) * 100}%`,
           backgroundPosition: `${(CROP.x / (SCENE.width - CROP.width)) * 100}% ${(CROP.y / (SCENE.height - CROP.height)) * 100}%`,
         }}
-        data-mode={selected ? "move" : tool ? "add" : "idle"}
+        data-mode={selected ? "move" : placingNext ? "place-next" : tool ? "add" : "idle"}
         role="application"
         aria-roledescription="트리"
         aria-label={selected ? `내 ${withObject(KIND_LABELS[selected.kind])} 옮길 자리 고르기` : "장식을 달 자리 고르기"}
@@ -363,14 +398,14 @@ function TreeEditor({
               data-selected={d.id === selectedId}
               data-pending={snapshot.pending.has(d.id)}
               aria-pressed={d.id === selectedId}
-              aria-label={`내 ${KIND_LABELS[d.kind]}${snapshot.pending.has(d.id) ? " (저장 중)" : ""}`}
+              aria-label={`내 ${KIND_LABELS[d.kind]}, ${describeSpot(d)}${snapshot.pending.has(d.id) ? " (저장 중)" : ""}`}
               disabled={disabled}
               onClick={(event) => {
                 event.stopPropagation();
                 // 키보드(Enter·Space)로 누른 경우. 손가락·마우스 선택은 pointerup에서 처리한다.
                 if (event.detail === 0) select(selectedId === d.id ? null : d.id);
               }}
-              onPointerDown={(event) => onItemPointerDown(event, d)}
+              onPointerDown={onItemPointerDown}
               onPointerMove={onItemPointerMove}
               onPointerUp={onItemPointerUp}
               onPointerCancel={() => setDrag(null)}
@@ -396,6 +431,18 @@ function TreeEditor({
 
       {selected ? (
         <div className="tree-editor__actions" role="group" aria-label="고른 장식">
+          {nextInStack && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedId(nextInStack.id);
+                canvas.current?.querySelector<HTMLButtonElement>(`[data-decoration-id="${nextInStack.id}"]`)?.focus({ preventScroll: true });
+                say(`겹친 내 장식 ${stack.indexOf(nextInStack) + 1}/${stack.length} · ${KIND_LABELS[nextInStack.kind]}`);
+              }}
+            >
+              겹친 다음 장식 고르기
+            </button>
+          )}
           <button
             type="button"
             className="tree-editor__danger"
@@ -421,8 +468,10 @@ function TreeEditor({
               aria-pressed={tool === kind}
               disabled={disabled}
               onClick={() => {
-                setTool(tool === kind ? null : kind);
-                say(null);
+                const place = !(placingNext && tool === kind);
+                setTool(place ? kind : null);
+                setPlacingNext(place);
+                say(place ? "달 자리를 누르세요. 장식이 있는 자리에도 달 수 있어요." : null);
               }}
             >
               <DecorationSprite kind={kind} palette={myPalette} />

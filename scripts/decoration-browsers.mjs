@@ -1,22 +1,25 @@
 #!/usr/bin/env node
-// 두 브라우저 트리 장식 여정과 실제 갱신 시각(#8): node scripts/decoration-browsers.mjs <base-url> [캡처-디렉터리]
+// 두 브라우저 트리 장식 여정과 실제 갱신 시각(#8): node scripts/decoration-browsers.mjs <base-url> [캡처-디렉터리] [--dense]
 // Chrome·Chromium(CHROME_PATH, 없으면 PATH의 google-chrome·chromium 등)을 헤드리스로 띄우고 CDP로 쿠키 저장소가 분리된
 // 브라우저 컨텍스트를 조종한다.
 //   A: 390×844 휴대폰, 터치 입력(탭·끌기)   B: 320×568 휴대폰, 키보드 입력만(Tab·방향키·Enter·Delete)
 //   C: 390×844, A와 같은 참여자로 개인 코드 재입장한 다른 기기(A는 끝에서 기기 시계를 7일 앞당긴다)
+// --dense: 두 화면 모두 터치와 키보드를 사용해 가까운 8개 장식의 표시·선택·이동·떼기를 확인한다.
 // 시각은 같은 기기의 Date.now()다. 한쪽이 저장 응답을 받은 시각부터 다른 쪽 거실 장식 레이어에 DOM 변화가 생긴 시각(MutationObserver)까지를 잰다.
 // 네트워크 끊김은 CDP 오프라인 흉내, 응답 유실·무응답은 CDP Fetch로 응답(서버 저장 뒤)이나 요청(서버 도착 전)을 붙잡아 만든다.
 // 판정: 모든 항목이 ok면 종료 코드 0, 하나라도 어긋나면 1. 측정값은 마지막에 JSON으로 출력한다.
 // 대상 서버는 먼저 띄워 둔다(예: 임시 D1로 vite preview 또는 mise run dev). 실제 Cloudflare 리소스는 쓰지 않는다.
 
+import { verifyDenseDecorations } from "./lib/dense-decorations.mjs";
 import { spawn } from "node:child_process";
 import { accessSync, constants, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-const [base, shots] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const [base, shots] = args.filter((arg) => arg !== "--dense");
 if (!base) {
-  console.error("사용법: node scripts/decoration-browsers.mjs <base-url> [캡처-디렉터리]");
+  console.error("사용법: node scripts/decoration-browsers.mjs <base-url> [캡처-디렉터리] [--dense]");
   process.exit(2);
 }
 const CHROME = process.env.CHROME_PATH || findOnPath(["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"]);
@@ -116,10 +119,32 @@ class Page {
       await sleep(50);
     }
   }
-  async shot(name) {
+  async shot(name, selector) {
     if (!shots) return;
-    const { data } = await this.send("Page.captureScreenshot", { format: "png" });
+    const clip = selector && await this.eval(`(() => {
+      const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height, scale: 1 };
+    })()`);
+    const { data } = await this.send("Page.captureScreenshot", { format: "png", ...(clip && { clip }) });
     writeFileSync(join(shots, name), Buffer.from(data, "base64"));
+    if (selector) {
+      const { root } = await this.send("DOM.getDocument");
+      const { nodeId } = await this.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+      const { node } = await this.send("DOM.describeNode", { nodeId });
+      const { nodes } = await this.send("Accessibility.getFullAXTree");
+      const byId = new Map(nodes.map(n => [n.nodeId, n]));
+      const lines = [];
+      function visit(n) {
+        if (!n) return;
+        if (!n.ignored && n.name?.value) {
+          const pressed = n.properties?.find(p => p.name === "pressed");
+          lines.push([n.role.value, n.name.value, pressed && ("pressed=" + pressed.value.value)].filter(Boolean).join(" "));
+        }
+        for (const child of n.childIds ?? []) visit(byId.get(child));
+      }
+      visit(nodes.find(n => n.backendDOMNodeId === node.backendNodeId));
+      writeFileSync(join(shots, name.replace(/\.png$/, ".txt")), lines.join("\n"));
+    }
   }
   rect(selector) {
     return this.eval(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, left: r.left, top: r.top }; })()`);
@@ -217,6 +242,9 @@ async function main() {
     pages.push(page);
     return page;
   }
+  if (args.includes("--dense")) {
+    return verifyDenseDecorations({ open, base, check });
+  }
   const A = await open("A(방장·터치 390×844)", 390, 844, true);
   const B = await open("B(친구·키보드 320×568)", 320, 568, false);
   const offline = (p, on) => p.send("Network.emulateNetworkConditions", { offline: on, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
@@ -253,6 +281,13 @@ async function main() {
     const c = await p.rect(".tree-editor__canvas");
     return { x: c.left + ((ax + 0.5 - 72) / 56) * c.w, y: c.top + ((ay + 0.5 - 30) / 76) * c.h };
   };
+  const editorAt = (id, x, y) => `(() => {
+    const canvas = document.querySelector(".tree-editor__canvas").getBoundingClientRect();
+    const item = document.querySelector('.tree-editor__item[data-decoration-id="${id}"]').getBoundingClientRect();
+    const cx = 72 + ((item.left + item.width / 2 - canvas.left) / canvas.width) * 56 - 0.5;
+    const cy = 30 + ((item.top + item.height / 2 - canvas.top) / canvas.height) * 76 - 0.5;
+    return Math.abs(cx - ${x}) < 0.03 && Math.abs(cy - ${y}) < 0.03;
+  })()`;
   const tapPalette = async (p, label) => {
     const pt = await p.eval(`(() => { const b = [...document.querySelectorAll(".tree-editor__palette button")].find((b) => b.textContent.includes("${label}")); if (!b || b.getAttribute("aria-pressed") === "true") return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
     if (pt) await p.tap(pt.x, pt.y);
@@ -447,7 +482,7 @@ async function main() {
   offHang();
   await sleep(4000);
   const afterHang = (await serverList(A)).find((d) => d.id === aIds[1]);
-  const shownAfterHang = await A.eval(`(() => { const e = document.querySelector('.tree-editor__item[data-decoration-id="${aIds[1]}"]'); return Math.abs(parseFloat(e?.style.left) - ((${afterHang.x} + 0.5 - 3.5 - 72) / 56) * 100) < 0.01 && Math.abs(parseFloat(e?.style.top) - ((${afterHang.y} + 0.5 - 3.5 - 30) / 76) * 100) < 0.01; })()`);
+  const shownAfterHang = await A.eval(editorAt(aIds[1], afterHang.x, afterHang.y));
   results.timings.writeHang = { requestEndedAfter: hung.end - hangAt, outcome: hung.error ? "aborted" : hung.status, serverPosition: [afterHang.x, afterHang.y] };
   check(
     "무응답 옮기기: 10초에 끊고 서버 위치(92,82)를 유지, 화면도 서버 위치로 돌아옴",
@@ -641,7 +676,7 @@ async function main() {
   );
 
   // 9-1. 늦게 도착한 옛 이동: A의 옮기기 요청을 서버에 닿기 전에 붙잡은 사이 C가 먼저 옮기고, 그 뒤 A 요청을 풀어 준다
-  await A.waitFor(`(() => { const e = document.querySelector('.tree-editor__item[data-decoration-id="${aIds[0]}"]'); return Math.abs(parseFloat(e?.style.left) - ((104 + 0.5 - 3.5 - 72) / 56) * 100) < 0.01; })()`, POLL_LIMIT_MS + 2000);
+  await A.waitFor(editorAt(aIds[0], 104, 88), POLL_LIMIT_MS + 2000);
   await A.send("Fetch.enable", { patterns: [{ urlPattern: "*/decorations/*", requestStage: "Request" }] });
   const heldMoves = [];
   const offLate = cdp.on((m) => {
@@ -665,7 +700,7 @@ async function main() {
   await A.shot("09-a-late-move-conflict.png");
   await sleep(1500);
   const finalPos = (await serverList(A)).find((d) => d.id === aIds[0]);
-  const aShowsFinal = await A.eval(`(() => { const e = document.querySelector('.tree-editor__item[data-decoration-id="${aIds[0]}"]'); return Math.abs(parseFloat(e?.style.left) - ((100 + 0.5 - 3.5 - 72) / 56) * 100) < 0.01 && Math.abs(parseFloat(e?.style.top) - ((70 + 0.5 - 3.5 - 30) / 76) * 100) < 0.01; })()`);
+  const aShowsFinal = await A.eval(editorAt(aIds[0], 100, 70));
   results.timings.lateOldMove = { cMove: c2Patch.status, lateMove: latePatch.status, serverPosition: [finalPos.x, finalPos.y], aShowsServer: aShowsFinal, said: conflictSaid };
   check(
     "늦게 도착한 A의 옛 이동 → 409, 서버는 C의 새 이동 (100,70) 유지, A 화면은 안내 후 서버 위치로 맞춤",
