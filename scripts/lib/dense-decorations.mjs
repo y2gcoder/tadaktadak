@@ -73,7 +73,11 @@ export async function verifyDenseDecorations({ open, base, check }) {
   await owner.goto(base);
   await fill(owner, "새 방 만들기", "방에서 쓸 이름", "방장");
   await button(owner, "방 만들기", "main");
-  const code = await owner.waitFor('document.querySelector(".room-code")?.textContent.replace(/\\D/g, "")');
+  // 입장 코드는 거실 방 메뉴의 "초대하기" 대화창에서 읽는다(#33).
+  await button(owner, "초대하기", ".room-menu");
+  const code = await owner.waitFor('document.querySelector(".room-panel--invite[open] .room-code")?.textContent.replace(/\\D/g, "")');
+  await button(owner, "닫기", ".room-panel--invite[open]");
+  await owner.waitFor('!document.querySelector(".room-panel")');
   await friend.goto(base);
   await fill(friend, "입장 코드로 들어가기", "방 입장 코드 (숫자 8자리)", code);
   await fill(friend, "입장 코드로 들어가기", "방에서 쓸 이름", "친구");
