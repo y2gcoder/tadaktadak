@@ -29,13 +29,13 @@ mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 
 ## 첫 배포
 
-GitHub Actions에서 `main`의 검사를 통과한 커밋을 Wrangler로 배포한다. 첫 배포는 Cloudflare Workers Free와 D1을 사용하고 `workers.dev` 주소에서 확인한다(DNS·커스텀 도메인 없음). 실기기 검증을 마친 뒤 `main` 병합 후 자동 배포를 켜고, 커스텀 도메인은 첫 배포 확인 뒤 결정한다.
+GitHub Actions에서 `main`의 검사를 통과한 커밋을 Wrangler로 배포한다. 기존 Cloudflare Workers Paid 계정의 Worker와 D1을 사용하며, 첫 배포는 `workers.dev` 주소에서 검증했다. 실기기 검증을 마친 뒤 `main` 병합 후 자동 배포를 켜고, 커스텀 도메인은 첫 배포 확인 뒤 결정한다.
 
 1. Worker와 원격 D1을 준비하고, D1의 `DB` 바인딩과 배포 워크플로를 PR로 추가한다.
 2. 첫 워크플로는 `main`에서 수동으로 실행한다. 검사한 커밋의 D1 마이그레이션을 적용하고 Worker를 배포한 뒤 HTTPS와 `/api/health`를 확인한다. 배포한 커밋과 결과는 Actions 실행 기록에 남긴다.
 3. 실제 휴대폰에서 방 입장, 개인 코드 재입장, 카드와 선물의 현재 공개 상태를 확인한 뒤 자동 배포로 전환한다. 자정 전후의 동작은 검증용 서버에서 시각을 고정해 재현한다.
 
-현재 배포 워크플로(`.github/workflows/deploy.yml`, Actions의 `deploy`)는 있고 아직 운영에 실행한 적은 없다. 원격 Worker·D1과 `production` 환경의 값은 저장소 밖에서 준비한다.
+2026-11-30에 `main`의 `ef85025`를 처음 수동 배포했다. D1 마이그레이션과 공개 HTTPS의 앱 셸·`/api/health` 점검이 통과했다. 실기기 검증이 남아 있다. [첫 운영 배포 실행 기록](https://github.com/y2gcoder/tadaktadak/actions/runs/46377532030)
 
 ### 배포 워크플로
 
@@ -62,7 +62,7 @@ GitHub `production` 환경(배포 브랜치 `main`만)에 둔다.
 | secret | `CLOUDFLARE_D1_MIGRATION_TOKEN` | 계정 범위 `D1 Write`. 4단계에서만 쓴다 |
 | secret | `CLOUDFLARE_DEPLOY_TOKEN` | `tadaktadak` Worker 단위 `Editor`. 3·5단계에서만 쓴다 |
 
-토큰 원본은 개인 1Password의 `tadaktadak` vault에 둔다. 첫 리소스 생성에 필요한 권한은 그 작업에만 사용한다. Worker 단위 권한은 이미 있는 Worker에만 줄 수 있고, 새 Worker를 만드는 데는 Workers 제품 범위 `Admin`이 필요하므로 Worker는 배포 전에 따로 만든다([Workers 권한](https://developers.cloudflare.com/workers/authorization/workers/)). 문서상 기존 Worker 배포는 그 Worker의 `Editor`면 되고 바인딩한 D1에 대한 권한은 따로 필요 없다. 계정 ID를 설정에 넣으므로 Wrangler가 계정을 찾으려고 `/memberships`를 부르지 않는다. 고정한 Wrangler는 배포 중 Worker의 `workers.dev` 주소를 Worker 단위 API에서 받지 못하면 계정 단위 `GET /accounts/<id>/workers/subdomain`을 부른다. 이 호출이 Worker 단위 `Editor`로 허용되는지는 문서에서 확인하지 못했다. 권한 오류로 멈추면 `Admin`이 아니라 읽기 권한(Workers 제품 범위 `Metadata Read-Only`)을 더할지 먼저 검토한다.
+토큰 원본은 개인 1Password의 `tadaktadak` vault에 둔다. 첫 리소스 생성에 필요한 권한은 그 작업에만 사용한다. Worker 단위 권한은 이미 있는 Worker에만 줄 수 있고, 새 Worker를 만드는 데는 Workers 제품 범위 `Admin`이 필요하므로 Worker는 배포 전에 따로 만든다([Workers 권한](https://developers.cloudflare.com/workers/authorization/workers/)). 문서상 기존 Worker 배포는 그 Worker의 `Editor`면 되고 바인딩한 D1에 대한 권한은 따로 필요 없다. 계정 ID를 설정에 넣으므로 Wrangler가 계정을 찾으려고 `/memberships`를 부르지 않는다. 고정한 Wrangler는 배포 중 Worker의 `workers.dev` 주소를 Worker 단위 API에서 받지 못하면 계정 단위 `GET /accounts/<id>/workers/subdomain`을 부른다. 첫 운영 배포에서는 Worker 단위 API가 주소를 반환했고, 해당 Worker의 `Editor` 권한으로 배포를 완료했다.
 
 원격 호출 없이 2단계와 4단계의 마이그레이션을 가짜 값으로 재현하려면 빌드한 뒤 다음을 실행한다(실제 값과 토큰을 쓰지 않는다).
 
