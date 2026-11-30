@@ -1,5 +1,5 @@
-import { randomToken, sha256Hex } from "./http";
-import { isSessionExpired, SESSION_MAX_AGE_SECONDS } from "./session-expiry";
+import { randomToken, sha256Hex } from "./http.ts";
+import { isSessionExpired, SESSION_MAX_AGE_SECONDS } from "./session-expiry.ts";
 
 const COOKIE_NAME = "tadak_session";
 

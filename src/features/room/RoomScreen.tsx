@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
 import { navigate } from "../../lib/router";
+import { CardComposer } from "../cards/CardComposer";
 import { LivingRoom } from "../living-room/LivingRoom";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { CopyCodeButton } from "./CopyCodeButton";
@@ -57,9 +58,12 @@ export function RoomScreen({ roomId }: { roomId: string }) {
 
 function RoomView({ state }: { state: RoomState }) {
   const { room, me, participants } = state;
+  const [recipientId, setRecipientId] = useState<string | null>(null);
+  const recipient = participants.find(({ id }) => id === recipientId);
   return (
     <main data-room-id={room.id}>
-      <LivingRoom name="겨울 거실" participants={participants} currentParticipantId={me.id} />
+      <LivingRoom name="겨울 거실" participants={participants} currentParticipantId={me.id} onWriteCard={setRecipientId} />
+      {recipient && <CardComposer roomId={room.id} recipient={recipient} onClose={() => setRecipientId(null)} />}
 
       <div className="shell">
         <header className="room-header">

@@ -85,7 +85,10 @@ export function LivingRoom({
         data-own={own}
         aria-label={`${participant.name}의 양말${own ? " (나)" : ""}`}
         aria-haspopup="dialog"
-        onClick={() => setSelection({ participantId: participant.id })}
+        onClick={() => {
+          if (!own && onWriteCard) onWriteCard(participant.id);
+          else setSelection({ participantId: participant.id });
+        }}
       >
         <span className="winter-room__stocking-sprite" aria-hidden="true" />
         <span className="winter-room__stocking-name">{participant.name}</span>

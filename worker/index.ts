@@ -1,9 +1,11 @@
 import type { HealthResponse } from "../shared/health";
 import { isRoomId } from "../shared/rooms";
+import { sendCard } from "./cards";
 import { apiError } from "./http";
 import { getPersonalCode, reenterRoom } from "./reentry";
 import { createRoom, getRoom, joinRoom, listMyRooms } from "./rooms";
 
+const CARDS_PATH = /^\/api\/rooms\/([^/]+)\/cards$/;
 const ROOM_PATH = /^\/api\/rooms\/([^/]+)$/;
 const PERSONAL_CODE_PATH = /^\/api\/rooms\/([^/]+)\/personal-code$/;
 
@@ -23,6 +25,8 @@ export default {
       if (pathname === "/api/rooms/join" && method === "POST") return await joinRoom(request, env);
       if (pathname === "/api/rooms/reenter" && method === "POST") return await reenterRoom(request, env);
       if (pathname === "/api/me/rooms" && method === "GET") return await listMyRooms(request, env);
+      const cardRoomId = CARDS_PATH.exec(pathname)?.[1];
+      if (method === "POST" && cardRoomId && isRoomId(cardRoomId)) return await sendCard(request, env, cardRoomId);
       const roomId = ROOM_PATH.exec(pathname)?.[1];
       if (roomId !== undefined && isRoomId(roomId) && method === "GET") return await getRoom(request, env, roomId);
       const codeRoomId = PERSONAL_CODE_PATH.exec(pathname)?.[1];

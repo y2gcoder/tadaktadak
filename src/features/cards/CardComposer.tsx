@@ -1,0 +1,165 @@
+import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { CARD_BODY_MAX_LENGTH, normalizeCardBody } from "../../../shared/cards";
+import { api, ApiFailure } from "../../lib/api";
+import "./card-composer.css";
+
+const titles = { write: "카드 쓰기", review: "카드 확인", sent: "카드를 보냈어요" };
+
+export function CardComposer({
+  roomId,
+  recipient,
+  onClose,
+}: {
+  roomId: string;
+  recipient: { id: string; name: string };
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const bodyId = useId();
+  const hintId = useId();
+  const errorId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [step, setStep] = useState<keyof typeof titles>("write");
+  const [body, setBody] = useState("");
+  const [review, setReview] = useState<{ cardId: string; body: string } | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [failure, setFailure] = useState<{ text: string; closed?: boolean } | null>(null);
+
+  useLayoutEffect(() => {
+    const panel = dialog.current;
+    panel?.showModal();
+    return () => panel?.close();
+  }, []);
+
+  useLayoutEffect(() => {
+    title.current?.focus();
+  }, [step]);
+
+  function reviewCard(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const normalized = normalizeCardBody(body);
+    if (!normalized) {
+      setInvalid(true);
+      field.current?.focus();
+      return;
+    }
+    if (review?.body !== normalized) {
+      // 암호학적 난수는 로컬 LAN HTTP에서도 사용할 수 있다.
+      const cardId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      setReview({ cardId, body: normalized });
+    }
+    setFailure(null);
+    setStep("review");
+  }
+
+  async function send() {
+    if (!review || sending || failure?.closed) return;
+    setSending(true);
+    setFailure(null);
+    try {
+      await api.sendCard(roomId, { ...review, recipientId: recipient.id }, AbortSignal.timeout(15_000));
+      setStep("sent");
+    } catch (error) {
+      setFailure(describeSendFailure(error));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      className="card-composer"
+      aria-labelledby={titleId}
+      onClose={(event) => {
+        if (!event.currentTarget.open) onClose();
+      }}
+      onCancel={(event) => {
+        if (sending) event.preventDefault();
+      }}
+    >
+      <div className="card-composer__content">
+        <h2 id={titleId} ref={title} tabIndex={-1}>{titles[step]}</h2>
+        <p className="card-composer__recipient">받는 사람 <strong>{recipient.name}</strong></p>
+
+        {step === "write" && (
+          <form noValidate onSubmit={reviewCard}>
+            <label htmlFor={bodyId}>카드 내용</label>
+            <textarea
+              id={bodyId}
+              ref={field}
+              name="body"
+              required
+              rows={5}
+              maxLength={CARD_BODY_MAX_LENGTH * 2}
+              value={body}
+              aria-invalid={invalid || undefined}
+              aria-describedby={invalid ? `${hintId} ${errorId}` : hintId}
+              onChange={(event) => {
+                setBody(event.target.value);
+                setInvalid(false);
+              }}
+            />
+            <p id={hintId} className="card-composer__hint">{CARD_BODY_MAX_LENGTH}자까지 쓸 수 있어요.</p>
+            {invalid && <p id={errorId} role="alert">카드 내용을 1~{CARD_BODY_MAX_LENGTH}자로 적어 주세요.</p>}
+            <div className="card-composer__actions">
+              <button type="submit">내용 확인</button>
+              <button type="button" className="card-composer__secondary" onClick={() => dialog.current?.close()}>닫기</button>
+            </div>
+          </form>
+        )}
+
+        {step === "review" && review && (
+          <>
+            <p className="card-composer__preview">{review.body}</p>
+            {failure && <p role="alert">{failure.text}</p>}
+            <div className="card-composer__actions">
+              <button type="button" aria-disabled={sending || failure?.closed || undefined} onClick={() => void send()}>
+                {sending ? "보내는 중…" : "카드 보내기"}
+              </button>
+              <button type="button" className="card-composer__secondary" disabled={sending} onClick={() => setStep("write")}>수정</button>
+              <button type="button" className="card-composer__secondary" disabled={sending} onClick={() => dialog.current?.close()}>닫기</button>
+            </div>
+          </>
+        )}
+
+        {step === "sent" && (
+          <div className="card-composer__actions">
+            <button
+              type="button"
+              onClick={() => {
+                setBody("");
+                setReview(null);
+                setStep("write");
+              }}
+            >
+              한 장 더 쓰기
+            </button>
+            <button type="button" className="card-composer__secondary" onClick={() => dialog.current?.close()}>거실로</button>
+          </div>
+        )}
+      </div>
+    </dialog>
+  );
+}
+
+function describeSendFailure(error: unknown): { text: string; closed?: boolean } {
+  if (error instanceof ApiFailure) {
+    switch (error.code) {
+      case "cards_closed":
+        return { text: "카드 보내기는 12월 25일 0시(한국 시간)에 마감됐어요.", closed: true };
+      case "recipient_not_found":
+        return { text: "받는 사람을 찾을 수 없어요. 거실에서 친구의 양말을 확인해 주세요." };
+      case "room_not_found":
+        return { text: "이 방의 참여 정보를 확인할 수 없어요. 방에 다시 들어와 주세요." };
+      case "invalid_card_body":
+        return { text: "카드 내용을 확인하고 다시 보내 주세요." };
+    }
+  }
+  return { text: "전송 결과를 확인하지 못했어요. 다시 보내기를 눌러 확인해 주세요." };
+}
