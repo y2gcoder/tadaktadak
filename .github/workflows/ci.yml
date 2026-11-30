@@ -1,0 +1,34 @@
+# 깨끗한 체크아웃에서 잠금 파일 그대로 설치하고 타입 검사·빌드·로컬 Worker/D1 점검을 실행한다.
+# 도구 버전은 mise.toml, 의존성은 pnpm-lock.yaml이 정한다. 배포는 없다.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          install_args: node pnpm
+      # 잠금 파일을 바꾸지 않고 설치한다. pnpm-workspace.yaml의 7일 숙성·설치 스크립트 규칙도 여기서 확인된다.
+      - name: 의존성 설치
+        run: pnpm install --frozen-lockfile
+      - name: 타입 검사
+        run: pnpm typecheck
+      - name: 빌드
+        run: pnpm build
+      - name: 로컬 Worker·D1 점검
+        run: bash scripts/smoke.sh preview

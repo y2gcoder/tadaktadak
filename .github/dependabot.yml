@@ -12,11 +12,19 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-  # 스택에 맞춰 생태계를 추가한다. pnpm 워크스페이스는 잠금 파일이 있는 루트를 본다.
-  # - package-ecosystem: npm
-  #   directory: /
-  #   schedule: { interval: weekly, day: monday, timezone: Asia/Seoul }
-  #   cooldown: { default-days: 7 }
-  #   groups: { minor-patch: { update-types: [minor, patch] } }
-  #   open-pull-requests-limit: 5
-  # - package-ecosystem: gradle   # 위와 같은 형식
+  # pnpm(잠금 파일이 루트에 있다). pnpm-workspace.yaml의 7일 숙성 규칙과 맞추려고 cooldown을 7일로 둔다.
+  # @cloudflare/vite-plugin은 wrangler를 정확한 버전으로 의존하므로 둘을 함께 올린다.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Seoul
+    cooldown:
+      default-days: 7
+    groups:
+      cloudflare:
+        patterns: ["@cloudflare/*", "wrangler"]
+      minor-patch:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 5

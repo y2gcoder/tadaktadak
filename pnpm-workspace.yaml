@@ -1,0 +1,12 @@
+# 저장소 루트 한 패키지다. 이 파일은 pnpm 설정만 담는다.
+# wrangler는 @cloudflare/vite-plugin 1.70.1이 정확히 의존하는 4.164.0에 맞춰 workerd·miniflare가 한 벌만 설치되게 한다.
+# (https://github.com/cloudflare/workers-sdk/blob/%40cloudflare/vite-plugin%401.70.1/packages/vite-plugin-cloudflare/package.json, 확인일 2026-11-30)
+
+# 게시 후 7일(분 단위) 이상 지난 버전만 해석한다(전이 의존성 포함). 저장소 버전 정책과 같다.
+minimumReleaseAge: 10080
+
+# 설치 스크립트를 허용하는 패키지(나머지는 pnpm 기본값대로 막는다).
+# esbuild: wrangler가 Worker를 묶는 번들러 바이너리, workerd: 로컬 Workers 런타임 바이너리.
+allowBuilds:
+  esbuild: true
+  workerd: true
