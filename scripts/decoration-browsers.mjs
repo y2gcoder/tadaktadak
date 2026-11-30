@@ -511,6 +511,64 @@ async function main() {
   const nextList = await serverList(B);
   check("이어서 다른 자리에 달면 새 장식(201)으로 저장된다", nextPost.status === 201 && nextList.some((d) => d.x === 102 && d.y === 74 && d.id !== bHold.postIds[0]), nextPost.status);
 
+  // 6-2. 전송이 늦어진 첫 달기: 요청을 서버에 닿기 전에 붙잡아 오류 → 아직 비어 있는 목록을 받음 → 같은 자리 Enter
+  //      → 늦어진 첫 요청이 나중에 도착(같은 본문을 그대로 보내 흉내) → 같은 자리에는 한 행만. 확정 뒤 Enter는 새 장식.
+  await B.press("ArrowLeft", 4); // (98,74)
+  await B.send("Fetch.enable", { patterns: [{ urlPattern: "*/decorations", requestStage: "Request" }] });
+  const delayed = { body: null, requestId: null, postIds: [] };
+  const offDelay = cdp.on((m) => {
+    if (m.sessionId !== B.s || m.method !== "Fetch.requestPaused") return;
+    const { requestId, request } = m.params;
+    if (request.method === "POST") delayed.postIds.push(JSON.parse(request.postData ?? "{}").id);
+    if (request.method === "POST" && delayed.body === null) {
+      delayed.body = request.postData; // 서버에 아직 보내지 않는다
+      delayed.requestId = requestId;
+      return;
+    }
+    void B.send("Fetch.continueRequest", { requestId }).catch(() => {});
+  });
+  const delayAt = Date.now();
+  await B.press("Enter");
+  await B.waitFor(`document.querySelector(".tree-editor__status").textContent.includes("응답을 받지 못했어요")`, WRITE_TIMEOUT_MS + 3000);
+  const erroredAt = Date.now();
+  // 오류 뒤 목록을 실제로 받아 둔다(이 ID는 아직 서버에 없다).
+  await B.waitFor(`Number(document.querySelector(".tree-decorations")?.dataset.syncedAt) > ${erroredAt}`, POLL_LIMIT_MS + 2000);
+  const emptyBefore = (await serverList(B)).filter((d) => d.x === 98 && d.y === 74).length;
+  await B.press("Enter");
+  const retryPost = await lastWrite(B, "POST", erroredAt);
+  await B.send("Fetch.failRequest", { requestId: delayed.requestId, errorReason: "Aborted" }).catch(() => {});
+  await B.send("Fetch.disable");
+  offDelay();
+  const lateArrival = await B.eval(`fetch("/api/rooms/${roomId}/decorations", { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(delayed.body)} }).then((r) => r.status)`);
+  const rowsAfterLate = (await serverList(B)).filter((d) => d.x === 98 && d.y === 74);
+  await sleep(POLL_LIMIT_MS);
+  const shownAfterLate = (await layerIds(B)).filter((id) => id === delayed.postIds[0]).length;
+  const intendedAt = Date.now();
+  await B.press("Enter");
+  const intendedPost = await lastWrite(B, "POST", intendedAt);
+  const rowsAfterIntended = (await serverList(B)).filter((d) => d.x === 98 && d.y === 74);
+  results.timings.delayedFirstAdd = {
+    emptyListBeforeRetry: emptyBefore === 0,
+    retry: retryPost.status,
+    sameId: delayed.postIds[0] === delayed.postIds[1],
+    lateArrival,
+    rowsAfterLate: rowsAfterLate.length,
+    shownAfterLate,
+    intended: intendedPost.status,
+    rowsAfterIntended: rowsAfterIntended.length,
+  };
+  check(
+    "전송이 늦어진 첫 달기: 빈 목록을 받은 뒤 같은 자리 Enter도 같은 ID(201), 늦게 도착한 첫 요청은 200, 같은 자리 한 행·한 번 표시",
+    emptyBefore === 0 && retryPost.status === 201 && delayed.postIds[0] && delayed.postIds[0] === delayed.postIds[1] &&
+      lateArrival === 200 && rowsAfterLate.length === 1 && shownAfterLate === 1,
+    results.timings.delayedFirstAdd,
+  );
+  check(
+    "결과가 확정된 뒤 같은 자리 Enter는 의도한 새 장식(새 ID, 201)",
+    intendedPost.status === 201 && delayed.postIds.length === 2 && rowsAfterIntended.length === 2 && rowsAfterIntended.some((d) => d.id !== delayed.postIds[0]),
+    results.timings.delayedFirstAdd,
+  );
+
   // 7. B 네트워크 끊김과 복구, A 끊긴 채 저장
   const clear = await A.eval(`(() => { const b = [...document.querySelectorAll(".tree-editor__actions button")].find((b) => b.textContent === "선택 해제"); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   if (clear) await A.tap(clear.x, clear.y);

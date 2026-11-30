@@ -265,19 +265,54 @@ test("쓰기 응답이 10초 안에 오지 않으면 끊고, 그동안 막혀 �
   assert.deepEqual(ids(sync), ["f1", id, "f2"]);
 });
 
-test("응답을 잃은 달기(연결 끊김)는 서버에 없으면 그대로 빠지고, 다시 달면 새 ID라 중복이 아니다", async () => {
-  const { api, sync } = await startReady();
+test("전송이 늦어진 달기는 빈 목록·304를 받아도 미확인으로 남아, 같은 자리 재시도가 같은 ID를 쓴다", async () => {
+  const { timers, api, sync } = await startReady();
   const added = sync.add("ball", 100, 80, "me");
   await flush();
   const first = api.adds[0]!.input.id;
+  // 첫 요청이 네트워크에서 늦어지는 사이 화면에는 오류가 난다.
   api.adds[0]!.reply.reject(new ApiFailure(0, "network"));
   assert.equal(await added, false);
   assert.equal(sync.getSnapshot().notice?.kind, "unconfirmed");
+  // 아직 비어 있는 서버 목록과 304를 받아도 저장되지 않았다고 확정하지 않는다.
   api.lists.at(-1)!.reply.resolve({ decorations: [], etag: '"v2"' });
   await flush();
   assert.deepEqual(ids(sync), []);
+  await timers.advance(POLL);
+  assert.equal(api.lists.at(-1)!.etag, '"v2"');
+  api.lists.at(-1)!.reply.resolve("not-modified");
+  await flush();
 
+  const retried = sync.add("ball", 100, 80, "me");
+  await flush();
+  assert.equal(api.adds[1]!.input.id, first, "같은 모양·같은 자리는 같은 ID로 다시 보낸다");
+  api.adds[1]!.reply.resolve(deco(first, "me")); // 201: 이 재시도가 먼저 저장됐다(늦은 첫 요청은 서버에서 같은 ID라 중복되지 않는다)
+  assert.equal(await retried, true);
+  api.lists.at(-1)!.reply.resolve({ decorations: [deco(first, "me")], etag: '"v3"' });
+  await flush();
+  assert.deepEqual(ids(sync), [first]);
+
+  // 결과가 확정된 뒤 같은 자리에 또 달면 의도한 새 장식이다.
   void sync.add("ball", 100, 80, "me");
+  await flush();
+  assert.notEqual(api.adds[2]!.input.id, first);
+});
+
+test("미확인 달기는 목록에 그 ID가 나타나면 확정되고, 그 뒤 같은 자리 달기는 새 ID다", async () => {
+  const { timers, api, sync } = await startReady();
+  void sync.add("star", 96, 84, "me");
+  await flush();
+  const first = api.adds[0]!.input.id;
+  api.adds[0]!.reply.reject(new ApiFailure(0, "network"));
+  await flush();
+  api.lists.at(-1)!.reply.resolve({ decorations: [], etag: '"v2"' });
+  await flush();
+  // 늦어진 첫 요청이 서버에 도착해 다음 재조회 목록에 나타난다.
+  await timers.advance(POLL);
+  api.lists.at(-1)!.reply.resolve({ decorations: [deco(first, "me", 96, 84, "star")], etag: '"v3"' });
+  await flush();
+  assert.deepEqual(ids(sync), [first]);
+  void sync.add("star", 96, 84, "me");
   await flush();
   assert.notEqual(api.adds[1]!.input.id, first);
 });

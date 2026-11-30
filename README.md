@@ -34,7 +34,7 @@ mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 - API: `POST /api/rooms`, `POST /api/rooms/join`, `POST /api/rooms/reenter`, `GET /api/rooms/:roomId`, `GET /api/rooms/:roomId/personal-code`, `GET /api/me/rooms`. 신원은 HttpOnly 세션 쿠키(`tadak_session`)로 서버가 정하고, 방 데이터와 개인 코드는 그 세션이 방 참여자일 때만 준다
 - 두 가지 코드: **방 입장 코드**(숫자 8자리, 방 전체가 공유, 새 참여자 입장에만 씀)와 **개인 재입장 코드**(영문·숫자 12자리 `XXXX-XXXX-XXXX`, 참여자 한 명만 앎). 다른 브라우저에서는 개인 코드 하나만 넣으면 서버가 참여자와 방을 찾아 잇는다(방 입장 코드가 바뀌어도 된다). 그 브라우저가 그 방에 이미 다른 참여자로 들어와 있으면 연결을 바꾸지 않고 409로 알린다. 개인 코드는 DB에 원문 없이 전역 고유 해시(찾기용)와 세션 쿠키로만 풀리는 암호문(원래 브라우저에서 다시 보기용)으로 둔다(`migrations/0002_personal_codes.sql`). 별도 비밀값은 필요 없다
 - 카드 전송 API: `POST /api/rooms/:roomId/cards`. 한국 시간 2026년 12월 25일 0시부터 새 전송을 거절한다. 마감 경계만 검증하려면 `mise exec -- node scripts/card-flow.mjs`를 실행한다.
-- 트리 장식 API: `GET|POST /api/rooms/:roomId/decorations`, `PATCH|DELETE /api/rooms/:roomId/decorations/:id`. 장식 하나가 D1 한 행이라 함께 저장해도 서로 덮어쓰지 않고, 옮기기·떼기는 세션의 참여자가 단 장식에만 된다. 달기는 화면이 만든 장식 ID로 보내 응답을 잃고 다시 보내도 한 번만 저장되고, 옮기기는 늘어나는 `seq`로 늦게 도착한 옛 요청을 무시한다. 열린 거실은 3초마다 다시 읽는다(ETag가 같으면 304)
+- 트리 장식 API: `GET|POST /api/rooms/:roomId/decorations`, `PATCH|DELETE /api/rooms/:roomId/decorations/:id`. 장식 하나가 D1 한 행이라 함께 저장해도 서로 덮어쓰지 않고, 옮기기·떼기는 세션의 참여자가 단 장식에만 된다. 달기는 화면이 만든 장식 ID로 보내 응답을 잃고 다시 보내도 한 번만 저장되고(열린 화면은 결과가 확정될 때까지 같은 자리 재시도에 그 ID를 다시 쓴다), 옮기기는 화면이 본 서버 `version`이 같을 때만 반영해 늦게 도착한 옛 요청이나 다른 기기가 먼저 옮긴 경우 409로 거절한다. 열린 거실은 3초마다 다시 읽는다(ETag가 같으면 304)
 - `wrangler.jsonc` Worker 설정. `/api/*`는 Worker가, 나머지는 정적 자산과 SPA 대체(`index.html`)가 처리한다
 - 버전: 도구는 `mise.toml`, 의존성은 `pnpm-lock.yaml`. `pnpm-workspace.yaml`이 7일 숙성(`minimumReleaseAge`)과 설치 스크립트 허용 목록을 정한다
 
