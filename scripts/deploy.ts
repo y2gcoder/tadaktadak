@@ -2,6 +2,10 @@
 // 운영 배포(.github/workflows/deploy.yml)의 대상 확인과 배포 뒤 확인. 의존성 없이 Node(타입 제거 실행)로 돈다.
 //   node scripts/deploy.ts config   빌드한 Worker 설정(dist/worker/wrangler.json)을 검사하고, 운영 계정·D1 ID를 넣은
 //                                   dist/worker/wrangler.production.json을 만든다. 원격 호출은 없다.
+//   node scripts/deploy.ts deployments <file>
+//                                   wrangler deployments list --json 결과가 읽혔는지(Worker 토큰이 유효한지) 확인한다.
+//   node scripts/deploy.ts d1-target <file>
+//                                   wrangler d1 list --json 결과에서 운영 설정의 D1 ID가 tadaktadak D1 하나와 정확히 같은지 확인한다.
 //   node scripts/deploy.ts deployed <wrangler-output-file>
 //                                   wrangler deploy의 출력 파일(WRANGLER_OUTPUT_FILE_PATH)에서 새 버전이 기대한 workers.dev 주소
 //                                   하나에만 배포됐는지 확인한다.
@@ -138,6 +142,37 @@ export function prepare(env: Env, configPath: string, outputPath: string): { url
   return { url };
 }
 
+function readJsonArray(file: string, what: string): unknown[] {
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    fail(`${what}을 JSON으로 읽지 못했습니다`);
+  }
+  if (!Array.isArray(value)) fail(`${what}이 목록이 아닙니다`);
+  return value;
+}
+
+// 원격에 쓰기 전에, 운영 설정의 D1 ID가 이 계정의 tadaktadak D1 하나와 정확히 같은지 본다(wrangler d1 list --json 결과).
+// 구문만 맞는 다른 DB의 ID가 변수에 들어가도 마이그레이션이 그 DB에 쓰지 않게 한다. 다른 DB의 이름·ID는 출력하지 않는다.
+export function checkD1Target(listFile: string, config: WorkerConfig): void {
+  const [db] = config.d1_databases ?? [];
+  const id = db?.database_id;
+  if (!id || !UUID.test(id) || db.database_name !== D1_DATABASE_NAME) fail("운영 설정의 D1 대상이 올바르지 않습니다");
+  const list = readJsonArray(listFile, "D1 목록") as { uuid?: unknown; name?: unknown }[];
+  const byId = list.filter((entry) => entry?.uuid === id);
+  const byName = list.filter((entry) => entry?.name === D1_DATABASE_NAME);
+  if (byId.length === 0) fail("CLOUDFLARE_D1_DATABASE_ID의 D1이 이 계정에 없습니다");
+  if (byId.length > 1) fail("CLOUDFLARE_D1_DATABASE_ID의 D1이 목록에 여러 번 나옵니다");
+  if (byId[0].name !== D1_DATABASE_NAME) fail(`CLOUDFLARE_D1_DATABASE_ID의 D1 이름이 ${D1_DATABASE_NAME}가 아닙니다`);
+  if (byName.length !== 1) fail(`이 계정에 ${D1_DATABASE_NAME} 이름의 D1이 ${byName.length}개입니다`);
+}
+
+// Worker 토큰으로 tadaktadak의 배포 기록을 읽을 수 있는지(wrangler deployments list --json 결과). 내용은 출력하지 않는다.
+export function checkDeploymentsReadable(file: string): void {
+  readJsonArray(file, "Worker 배포 기록");
+}
+
 type OutputEntry = { type?: string; worker_name?: string | null; version_id?: string | null; targets?: string[] };
 
 // wrangler deploy는 대시보드에서 바뀐 설정 확인 등으로 업로드를 멈춰도 0으로 끝날 수 있어 출력 파일의 결과로 판정한다.
@@ -207,10 +242,16 @@ async function main(argv: string[], env: Env): Promise<void> {
     const version = checkDeployed(arg, workersDevUrl(env));
     console.log(`ok    ${WORKER_NAME} 새 버전 ${version} → ${workersDevUrl(env)}`);
     if (env.GITHUB_OUTPUT) writeFileSync(env.GITHUB_OUTPUT, `version=${version}\n`, { flag: "a" });
+  } else if (command === "d1-target" && arg) {
+    checkD1Target(arg, JSON.parse(readFileSync(production, "utf8")) as WorkerConfig);
+    console.log(`ok    CLOUDFLARE_D1_DATABASE_ID가 이 계정의 ${D1_DATABASE_NAME} D1 하나와 일치`);
+  } else if (command === "deployments" && arg) {
+    checkDeploymentsReadable(arg);
+    console.log(`ok    Worker 토큰으로 ${WORKER_NAME} 배포 기록을 읽음`);
   } else if (command === "health") {
     await waitHealthy(workersDevUrl(env));
   } else {
-    console.error("사용법: node scripts/deploy.ts config | deployed <wrangler-output-file> | health");
+    console.error("사용법: node scripts/deploy.ts config | deployments <list.json> | d1-target <list.json> | deployed <wrangler-output-file> | health");
     process.exit(2);
   }
 }

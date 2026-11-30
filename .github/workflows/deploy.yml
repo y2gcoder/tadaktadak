@@ -1,6 +1,7 @@
 # 운영 배포(수동): main에서 Actions → deploy → Run workflow. 첫 배포 계획은 README의 "첫 배포" 절.
 # 순서: main 확인 → PR CI와 같은 검사(비밀값 없음) → 대상 확인과 wrangler deploy --dry-run(원격 호출 없음)
-#       → D1 마이그레이션(D1 토큰만) → 검사한 빌드 배포(Worker 토큰만) → HTTPS GET / 와 /api/health 확인(쓰기 없음).
+#       → Worker 토큰 읽기 확인 → D1 대상 확인(d1 list)과 마이그레이션(D1 토큰만) → 검사한 빌드 배포(Worker 토큰만)
+#       → HTTPS GET / 와 /api/health 확인(쓰기 없음).
 # 운영 환경 production의 Actions 변수: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, WORKERS_DEV_URL
 #                       secret: CLOUDFLARE_D1_MIGRATION_TOKEN(D1 마이그레이션), CLOUDFLARE_DEPLOY_TOKEN(tadaktadak Worker 배포)
 name: deploy
@@ -61,6 +62,21 @@ jobs:
         run: |
           node scripts/deploy.ts config
           ./node_modules/.bin/wrangler deploy --dry-run --config dist/worker/wrangler.production.json --no-x-provision --no-autoconfig
+      # D1을 바꾸기 전에 Worker 토큰이 tadaktadak을 읽을 수 있는지 본다(읽기 전용). 토큰이 비었거나 틀리면 D1만 바뀐 채 멈추지 않는다.
+      # 출력은 파일에만 두고, 실패하면 Cloudflare 오류 코드만 보여 준다.
+      - name: Worker 토큰 확인
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CONFIG: ${{ steps.target.outputs.config }}
+        run: |
+          [[ -n $CLOUDFLARE_API_TOKEN ]] || { echo "::error::secret CLOUDFLARE_DEPLOY_TOKEN이 비어 있습니다"; exit 1; }
+          out=$RUNNER_TEMP/deployments.json err=$RUNNER_TEMP/deployments.err
+          ./node_modules/.bin/wrangler deployments list --name tadaktadak --json --config "$CONFIG" >"$out" 2>"$err" || {
+            echo "::error::Worker 토큰으로 tadaktadak 배포 기록을 읽지 못했습니다 $(grep -oE '\[code: [0-9]+\]' "$err" | sort -u | tr '\n' ' ')"
+            exit 1
+          }
+          node scripts/deploy.ts deployments "$out"
+          rm -f "$out" "$err"
       - name: D1 마이그레이션
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_MIGRATION_TOKEN }}
@@ -68,6 +84,15 @@ jobs:
         run: |
           [[ -n $CLOUDFLARE_API_TOKEN ]] || { echo "::error::secret CLOUDFLARE_D1_MIGRATION_TOKEN이 비어 있습니다"; exit 1; }
           wrangler=./node_modules/.bin/wrangler
+          # 첫 호출은 읽기 전용 목록이다. 운영 설정의 D1 ID가 이 계정의 tadaktadak D1 하나와 정확히 같아야 다음으로 간다
+          # (migrations list도 마이그레이션 표를 만들 수 있으므로 그보다 먼저). 목록은 출력하지 않는다.
+          list=$RUNNER_TEMP/d1-list.json err=$RUNNER_TEMP/d1-list.err
+          $wrangler d1 list --json --config "$CONFIG" >"$list" 2>"$err" || {
+            echo "::error::D1 목록을 읽지 못했습니다 $(grep -oE '\[code: [0-9]+\]' "$err" | sort -u | tr '\n' ' ')"
+            exit 1
+          }
+          node scripts/deploy.ts d1-target "$list"
+          rm -f "$list" "$err"
           echo "적용 전 대기 중인 마이그레이션:"
           $wrangler d1 migrations list DB --remote --config "$CONFIG"
           $wrangler d1 migrations apply DB --remote --config "$CONFIG"

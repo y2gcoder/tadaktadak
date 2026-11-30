@@ -45,9 +45,10 @@ Actions → `deploy` → Run workflow(`main`). 수동 실행(`workflow_dispatch`
 |---|---|---|
 | 1 | PR CI와 같은 설치(잠금 파일 그대로)·타입 검사·단위 테스트·빌드·`smoke.sh preview` | 없음 |
 | 2 | `node scripts/deploy.ts config`: 빌드한 `dist/worker/wrangler.json`의 Worker 이름(`tadaktadak`)·D1 바인딩(`DB` → `tadaktadak`)·`workers_dev: true`·`preview_urls: false`·routes와 KV·R2 없음·git에 원격 ID 없음을 확인하고, 계정·D1 ID만 더한 `dist/worker/wrangler.production.json`을 만든다. 이어서 `wrangler deploy --dry-run` | 변수만 |
-| 3 | `wrangler d1 migrations list` → `apply` → `list`(남은 것이 없어야 통과), `--remote --config dist/worker/wrangler.production.json` | D1 토큰만 |
-| 4 | 빌드 지문이 1의 빌드 그대로인지 확인한 뒤 `wrangler deploy --config dist/worker/wrangler.production.json`. 출력 파일로 새 버전이 `WORKERS_DEV_URL` 하나에만 배포됐는지 확인 | Worker 토큰만 |
-| 5 | `node scripts/deploy.ts health`: `WORKERS_DEV_URL`에 HTTPS GET `/`(앱 셸)와 GET `/api/health`(`ok`, Worker·D1 ok). 리디렉션 없이 200이어야 하고 5초 간격 최대 12번 | 없음 |
+| 3 | `wrangler deployments list --name tadaktadak --json`(읽기 전용, 출력은 숨김)으로 Worker 토큰이 tadaktadak을 읽을 수 있는지 확인. 토큰이 비었거나 틀려 D1만 바뀐 채 멈추지 않게 D1보다 먼저 한다 | Worker 토큰만 |
+| 4 | 첫 호출로 `wrangler d1 list --json`(읽기 전용, 출력은 숨김): 운영 설정의 D1 ID가 이 계정의 `tadaktadak` D1 하나와 정확히 같아야 한다(ID 없음·이름 다름·같은 이름 중복이면 중단). 이어서 `wrangler d1 migrations list` → `apply` → `list`(남은 것이 없어야 통과), `--remote --config dist/worker/wrangler.production.json` | D1 토큰만 |
+| 5 | 빌드 지문이 1의 빌드 그대로인지 확인한 뒤 `wrangler deploy --config dist/worker/wrangler.production.json`. 출력 파일로 새 버전이 `WORKERS_DEV_URL` 하나에만 배포됐는지 확인 | Worker 토큰만 |
+| 6 | `node scripts/deploy.ts health`: `WORKERS_DEV_URL`에 HTTPS GET `/`(앱 셸)와 GET `/api/health`(`ok`, Worker·D1 ok). 리디렉션 없이 200이어야 하고 5초 간격 최대 12번 | 없음 |
 
 마이그레이션과 배포는 같은 운영 설정 파일을 쓰므로 같은 계정·Worker·D1을 본다. 고정한 Wrangler 4.164.0은 `wrangler deploy`에서 ID 없는 바인딩의 리소스를 자동으로 만들고(`--experimental-provision` 기본값 true), D1 명령은 ID가 없으면 이름으로 찾는다. 그래서 2단계가 원격 호출 전에 ID를 채우고, 배포에는 `--no-x-provision --no-autoconfig`을 준다. 빌드 결과 위치(`dist/worker/wrangler.json`, `dist/client`)는 고정한 `@cloudflare/vite-plugin` 1.70.1의 빌드 출력과 `wrangler deploy --dry-run`으로 확인했다(확인일 2026-11-30).
 
@@ -58,12 +59,12 @@ GitHub `production` 환경(배포 브랜치 `main`만)에 둔다.
 | 변수 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 계정 ID(소문자 16진수 32자) |
 | 변수 | `CLOUDFLARE_D1_DATABASE_ID` | 운영 D1 `tadaktadak`의 ID(UUID) |
 | 변수 | `WORKERS_DEV_URL` | `https://tadaktadak.<계정 하위 도메인>.workers.dev`(경로·포트 없음) |
-| secret | `CLOUDFLARE_D1_MIGRATION_TOKEN` | 계정 범위 `D1 Write`. 3단계에서만 쓴다 |
-| secret | `CLOUDFLARE_DEPLOY_TOKEN` | `tadaktadak` Worker 단위 `Editor`. 4단계에서만 쓴다 |
+| secret | `CLOUDFLARE_D1_MIGRATION_TOKEN` | 계정 범위 `D1 Write`. 4단계에서만 쓴다 |
+| secret | `CLOUDFLARE_DEPLOY_TOKEN` | `tadaktadak` Worker 단위 `Editor`. 3·5단계에서만 쓴다 |
 
 토큰 원본은 개인 1Password의 `tadaktadak` vault에 둔다. 첫 리소스 생성에 필요한 권한은 그 작업에만 사용한다. Worker 단위 권한은 이미 있는 Worker에만 줄 수 있고, 새 Worker를 만드는 데는 Workers 제품 범위 `Admin`이 필요하므로 Worker는 배포 전에 따로 만든다([Workers 권한](https://developers.cloudflare.com/workers/authorization/workers/)). 문서상 기존 Worker 배포는 그 Worker의 `Editor`면 되고 바인딩한 D1에 대한 권한은 따로 필요 없다. 계정 ID를 설정에 넣으므로 Wrangler가 계정을 찾으려고 `/memberships`를 부르지 않는다. 고정한 Wrangler는 배포 중 Worker의 `workers.dev` 주소를 Worker 단위 API에서 받지 못하면 계정 단위 `GET /accounts/<id>/workers/subdomain`을 부른다. 이 호출이 Worker 단위 `Editor`로 허용되는지는 문서에서 확인하지 못했다. 권한 오류로 멈추면 `Admin`이 아니라 읽기 권한(Workers 제품 범위 `Metadata Read-Only`)을 더할지 먼저 검토한다.
 
-원격 호출 없이 2~3단계를 가짜 값으로 재현하려면 빌드한 뒤 다음을 실행한다(실제 값과 토큰을 쓰지 않는다).
+원격 호출 없이 2단계와 4단계의 마이그레이션을 가짜 값으로 재현하려면 빌드한 뒤 다음을 실행한다(실제 값과 토큰을 쓰지 않는다).
 
 ```sh
 mise run build
@@ -76,7 +77,7 @@ d1=$(mktemp -d)   # 같은 운영 설정으로 임시 로컬 D1에 마이그레�
 ./node_modules/.bin/wrangler d1 migrations apply DB --local --persist-to "$d1" --config dist/worker/wrangler.production.json
 ```
 
-판정 규칙과 실패 경우(다른 브랜치, 빈 변수, 다른 Worker·D1, 빌드 전 설정, 배포 중단, 응답 이상)는 `test/deploy.test.ts`가 확인한다. [모바일 출시 후보 검증](https://github.com/y2gcoder/tadaktadak/issues/13#issuecomment-7270375033) · [Cloudflare GitHub Actions 안내](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)
+판정 규칙과 실패 경우(다른 브랜치, 빈 변수, 다른 Worker·D1, 계정의 D1 목록과 ID 불일치·중복·없음, 빌드 전 설정, 배포 중단, 응답 이상)는 `test/deploy.test.ts`가 확인한다. [모바일 출시 후보 검증](https://github.com/y2gcoder/tadaktadak/issues/13#issuecomment-7270375033) · [Cloudflare GitHub Actions 안내](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)
 
 ## 구성
 

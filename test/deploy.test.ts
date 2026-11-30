@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { checkDeployed, checkOnce, DeployCheckError, prepare, waitHealthy, workersDevUrl } from "../scripts/deploy.ts";
+import { checkD1Target, checkDeployed, checkDeploymentsReadable, checkOnce, DeployCheckError, prepare, waitHealthy, workersDevUrl } from "../scripts/deploy.ts";
 
 // 형식만 맞는 가짜 값. 실제 계정·D1·주소가 아니다.
 const FAKE = {
@@ -172,6 +172,59 @@ test("wrangler 출력에서 새 버전이 기대한 workers.dev 주소 하나에
     assert.throws(() => checkDeployed(file, URL), /WORKERS_DEV_URL과 다릅니다/);
     write(session, { ...deployed, targets: [URL, "example.com/*"] });
     assert.throws(() => checkDeployed(file, URL), /WORKERS_DEV_URL과 다릅니다/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("D1 토큰의 첫 확인: 운영 설정의 D1 ID가 이 계정의 tadaktadak D1 하나와 정확히 같아야 한다", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tadak-d1-list-"));
+  const file = join(dir, "list.json");
+  const id = FAKE.CLOUDFLARE_D1_DATABASE_ID;
+  const other = "11111111-1111-4111-8111-111111111111";
+  const config = { d1_databases: [{ binding: "DB", database_name: "tadaktadak", database_id: id }] };
+  const list = (...entries: unknown[]) => writeFileSync(file, JSON.stringify(entries));
+  const check = (c: Parameters<typeof checkD1Target>[1] = config) => checkD1Target(file, c);
+  try {
+    list({ uuid: other, name: "other-app" }, { uuid: id, name: "tadaktadak", version: "production" });
+    check();
+    const cases: [() => void, RegExp][] = [
+      [() => list({ uuid: other, name: "tadaktadak" }), /D1이 이 계정에 없습니다/],
+      [() => list(), /D1이 이 계정에 없습니다/],
+      [() => list({ uuid: id, name: "other-app" }), /D1 이름이 tadaktadak가 아닙니다/],
+      [() => list({ uuid: id, name: "other-app" }, { uuid: other, name: "tadaktadak" }), /D1 이름이 tadaktadak가 아닙니다/],
+      [() => list({ uuid: id, name: "tadaktadak" }, { uuid: id, name: "tadaktadak" }), /여러 번/],
+      [() => list({ uuid: id, name: "tadaktadak" }, { uuid: other, name: "tadaktadak" }), /tadaktadak 이름의 D1이 2개/],
+      [() => writeFileSync(file, '{"uuid":"x"}'), /D1 목록이 목록이 아닙니다/],
+      [() => writeFileSync(file, " ⛅️ wrangler\n[]"), /JSON으로 읽지 못했습니다/],
+    ];
+    for (const [setup, pattern] of cases) {
+      setup();
+      assert.throws(() => check(), (error: unknown) => error instanceof DeployCheckError && pattern.test(error.message));
+      // 실패 메시지에 목록의 다른 DB 이름·ID를 싣지 않는다.
+      assert.throws(() => check(), (error: unknown) => !String((error as Error).message).match(/other-app|1111/));
+    }
+    list({ uuid: id, name: "tadaktadak" });
+    for (const bad of [{}, { d1_databases: [{ database_name: "tadaktadak" }] }, { d1_databases: [{ database_name: "other", database_id: id }] }]) {
+      assert.throws(() => check(bad), /운영 설정의 D1 대상/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Worker 토큰 확인은 배포 기록 목록이 읽혔는지만 본다", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tadak-deployments-"));
+  const file = join(dir, "deployments.json");
+  try {
+    writeFileSync(file, "[]");
+    checkDeploymentsReadable(file);
+    writeFileSync(file, JSON.stringify([{ id: "d", versions: [] }]));
+    checkDeploymentsReadable(file);
+    for (const body of ["", "{}", "Authentication error"]) {
+      writeFileSync(file, body);
+      assert.throws(() => checkDeploymentsReadable(file), DeployCheckError);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
