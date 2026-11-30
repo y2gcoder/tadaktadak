@@ -21,6 +21,9 @@ if (!base || !shots) {
   process.exit(2);
 }
 mkdirSync(shots, { recursive: true });
+// 일부만 다시 돌릴 때: MOTION_ENGINES=webkit MOTION_SIZES=320x568 (기본은 두 엔진·두 크기 전부).
+const ENGINES = (process.env.MOTION_ENGINES ?? "chromium,webkit").split(",");
+const SIZES = (process.env.MOTION_SIZES ?? "390x844,320x568").split(",").map((s) => s.split("x").map(Number));
 const results = [];
 const check = (label, ok, detail) => {
   results.push(Boolean(ok));
@@ -153,22 +156,35 @@ const focused = (page) => page.evaluate(() => {
 });
 const motionButton = (page) => page.locator(".winter-room__motion");
 
-// 움직임 캡처: 초점을 빼고 거실 그림(img 상자. 그 위에 그려진 오버레이·이름표 포함)만 gap 간격으로 n장. 장면 div는 그림보다 몇 픽셀 커서 칸이 어긋난다. 0.6초짜리 불꽃 장면을 놓치지 않게 간격을 그보다 짧게 둔다.
-async function capture(page, n, gap, path) {
+// 움직임 캡처: 초점을 빼고 거실 그림(img 상자. 그 위에 그려진 오버레이·이름표 포함)만 gap 간격으로 찍는다. 장면 div는 그림보다 몇 픽셀 커서 칸이 어긋난다.
+// 간격은 가장 짧은 장면(불꽃 0.6초)보다 짧게 두고, 최소 n장을 찍되 minMs가 지날 때까지 계속 찍는다.
+async function capture(page, n, gap, path, minMs = 0) {
   await page.evaluate(() => document.activeElement?.blur());
   const img = page.locator(".winter-room__scene > img");
   const r = await img.evaluate((e) => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; });
   const place = { ox: (r.x - Math.floor(r.x)) * DPR, oy: (r.y - Math.floor(r.y)) * DPR, sx: (r.w * DPR) / 128, sy: (r.h * DPR) / 144 };
   const frames = [];
-  for (let i = 0; i < n; i++) {
+  const start = Date.now();
+  for (let i = 0; i < n || Date.now() - start < minMs; i++) {
+    if (i > 0) await page.waitForTimeout(gap);
     const buf = await img.screenshot({ animations: "allow", caret: "initial", ...(i === 0 && path ? { path } : {}) });
     frames.push({ ...decodePng(buf), ...place });
-    if (i < n - 1) await page.waitForTimeout(gap);
   }
-  return frames;
+  return { frames, ms: Date.now() - start };
 }
-const moving = (page, geo, path) => capture(page, 10, 230, path).then((f) => analyze(f, geo.geom, geo.allowed));
-const still = (page, geo, path) => capture(page, 5, 500, path).then((f) => analyze(f, geo.geom, geo.allowed));
+
+// 모든 레이어가 한 주기 전부를 보일 때까지의 시간: 레이어마다 남은 시작 지연 + 한 주기. 새로고침 뒤 시각 0에서 재개하면
+// 두 번째 불티는 지연 1.4초 + 주기 2.8초가 지나야 한 주기(나타남·사라짐)를 다 보인다. 고정 장수로 찍으면 이걸 놓친다.
+const CYCLE_MS = `(() => Math.max(0, ...[...document.querySelectorAll(".room-ambience *")].flatMap((e) => e.getAnimations()).map((a) => {
+  const delay = a.effect.getTiming().delay, now = Number(a.currentTime ?? 0), duration = a.effect.getComputedTiming().duration;
+  return Math.max(0, delay - now) + duration;
+})))()`;
+async function moving(page, geo, path) {
+  const cycle = await page.evaluate(CYCLE_MS);
+  const { frames, ms } = await capture(page, 10, 230, path, cycle + 300);
+  return { ...analyze(frames, geo.geom, geo.allowed), observedMs: ms, cycleMs: Math.round(cycle), count: frames.length };
+}
+const still = (page, geo, path) => capture(page, 5, 500, path).then(({ frames }) => analyze(frames, geo.geom, geo.allowed));
 
 // 거실 물건·양말·이름표가 오버레이에 가리지 않는지: 각 누르는 영역의 가운데와 이름표 가운데를 elementFromPoint로 짚는다.
 const HIT_TEST = `(() => {
@@ -262,7 +278,7 @@ async function geometry(page, tag) {
 async function run(engineName, engine) {
   const browser = await engine.launch(engineName === "chromium" && process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
   console.log(`\n=== ${engineName} ${browser.version()} ===`);
-  for (const [w, h] of [[390, 844], [320, 568]]) {
+  for (const [w, h] of SIZES) {
     const tag = `${engineName} ${w}x${h}`;
     const shot = (name) => join(shots, `${engineName}-${w}x${h}-${name}.png`);
     const owner = await newPage(browser, engineName, w, h, true);
@@ -290,7 +306,7 @@ async function run(engineName, engine) {
     const layers0 = await page.evaluate(LAYERS);
     check(`${tag}: 처음엔 버튼 '움직임 멈추기', 여섯 레이어(눈 두 겹·좌우 불꽃·불티 둘)가 각각 지속 시간 있는 무한 애니메이션으로 running`, label0 === "움직임 멈추기" && layersAre(layers0, "running"), { label0, layers: layerSummary(layers0) });
     const run1 = await moving(page, geo, shot("02-running"));
-    check(`${tag}: 2.3초 캡처에서 왼쪽·오른쪽 불꽃 끝과 원래 불꽃, 불티 나타남·사라짐, 느린·빠른 눈 이동이 각각 보이고 다른 칸은 그대로`, allMoving(run1), run1);
+    check(`${tag}: 모든 레이어의 남은 지연 + 한 주기 이상 캡처에서 왼쪽·오른쪽 불꽃 끝과 원래 불꽃, 불티 나타남·사라짐, 느린·빠른 눈 이동이 각각 보이고 다른 칸은 그대로`, allMoving(run1), run1);
     await page.waitForTimeout(3000);
     const run2 = await moving(page, geo, shot("03-running-after-6s"));
     check(`${tag}: 6초 넘게 지나도 모든 레이어가 계속 움직임(5초 넘는 자동 움직임 → 정지 버튼 필요)`, allMoving(run2), run2);
@@ -427,8 +443,8 @@ async function run(engineName, engine) {
   await browser.close();
 }
 
-await run("chromium", chromium);
-await run("webkit", webkit);
+if (ENGINES.includes("chromium")) await run("chromium", chromium);
+if (ENGINES.includes("webkit")) await run("webkit", webkit);
 const failed = results.filter((ok) => !ok).length;
 console.log(`\n${results.length - failed} ok, ${failed} FAIL`);
 process.exit(failed ? 1 : 0);
