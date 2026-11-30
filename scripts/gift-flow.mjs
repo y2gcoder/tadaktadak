@@ -154,12 +154,12 @@ async function verifyClock() {
     console.log("ok    공개 정각·1ms 후: 같은 방 참여자 모두(두 기기 포함)가 남긴 순서대로 글과 보낸 사람 이름을 받는다");
     console.log("ok    공개 정각·1ms 후: 내보낸 사람의 선물은 빠지고, 세션 없음·다른 방·내보낸 참여자는 404, 선물 없는 방은 빈 목록");
 
-    // 작성 마감이 없다. 공개 뒤에 남긴 선물은 바로 열린 상태로 보인다.
+    // 작성 마감이 없다. 공개 뒤에 남긴 선물은 바로 목록 응답에 글과 보낸 사람이 포함된다.
     const late = { id: "7".repeat(32), who: "제3자 구경꾼", body: "공개 뒤에 남긴 글 e5f6" };
     await json(await leave(late.who, late.id, late.body), 201, { id: late.id });
     const after = await json(await list("친구 선물러"), 200);
     assert.deepEqual(after.gifts.at(-1), { id: late.id, from: { id: ids[late.who], name: late.who }, body: late.body });
-    console.log("ok    공개 뒤에도 선물을 남길 수 있고 바로 모두에게 열린다(작성 마감 없음)");
+    console.log("ok    공개 뒤에도 선물을 남길 수 있고 목록 API가 즉시 글과 보낸 사람을 돌려준다(작성 마감 없음)");
   } finally {
     db.close();
   }

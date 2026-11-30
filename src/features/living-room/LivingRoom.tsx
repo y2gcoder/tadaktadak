@@ -90,7 +90,11 @@ export function LivingRoom({
         className={`winter-room__object winter-room__object--${object}`}
         type="button"
         aria-haspopup="dialog"
-        onClick={() => setSelection({ object })}
+        onClick={(event) => {
+          // 터치로 연 선물함도 닫을 때 거실의 선물 버튼으로 돌아간다.
+          if (object === "gifts") event.currentTarget.focus({ preventScroll: true });
+          setSelection({ object });
+        }}
       >
         <span className="winter-room__object-label">{object === "gifts" && gifts ? gifts.label : objects[object].title}</span>
       </button>
