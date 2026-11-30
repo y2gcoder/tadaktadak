@@ -57,9 +57,9 @@ export function LivingRoom({
   useLayoutEffect(() => {
     const panel = dialog.current;
     if (!panel) return;
-    if (hasDetails && !panel.open) panel.showModal();
+    if (selection && hasDetails && !panel.open) panel.showModal();
     if (!hasDetails && panel.open) panel.close();
-  }, [hasDetails]);
+  }, [selection, hasDetails]);
 
   function renderObject(object: RoomObject) {
     return (
@@ -132,7 +132,10 @@ export function LivingRoom({
         className="winter-room__dialog"
         aria-labelledby={dialogTitleId}
         aria-describedby={dialogDescriptionId}
-        onClose={() => setSelection(null)}
+        onClose={(event) => {
+          // 이전 대화창의 닫기 이벤트가 다음 대화창을 연 뒤 도착할 수 있다.
+          if (!event.currentTarget.open) setSelection(null);
+        }}
       >
         <h2 id={dialogTitleId}>{details?.title}</h2>
         <p id={dialogDescriptionId}>{details?.description}</p>
