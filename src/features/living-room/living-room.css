@@ -131,15 +131,15 @@
 /* 불꽃 끝 몇 칸만 0.6초마다 바꾼다: 원래 그림 → 왼쪽 → 원래 그림 → 오른쪽. 밝기 차가 작은 칸만 바뀌어 번쩍이지 않는다. */
 .room-ambience__flame {
   opacity: 0;
-  animation: 2.4s step-end infinite;
 }
 
+/* 이름 없는 animation 줄임 선언은 배포 빌드(Lightning CSS)에서 animation: none으로 압축되므로 규칙마다 이름까지 모두 쓴다. */
 .room-ambience__flame--left {
-  animation-name: room-flame-left;
+  animation: room-flame-left 2.4s step-end infinite;
 }
 
 .room-ambience__flame--right {
-  animation-name: room-flame-right;
+  animation: room-flame-right 2.4s step-end infinite;
 }
 
 .room-ambience__spark {
