@@ -8,7 +8,8 @@
 //   참여자 N명·처음 화면으로가 보이고 양말·트리·선물·창문·벽난로의 누르는 영역과 겹치지 않음 → 초대하기(입장 코드·복사·방장만
 //   코드 바꾸기) → 내 개인 코드(처음엔 가림·보기/가리기·복사, 입장 코드와 다른 칸) → 참여자(방장만 내보내기) → 각 대화창을
 //   닫으면(터치는 닫기, 키보드는 Esc) 연 버튼으로 초점 복귀 → 양말·트리·선물 대화창 회귀 → 일반: 처음 화면으로와 재방문 →
-//   방장: 코드 바꾸기 확인 창(Esc로 확인 창만 닫힘)과 교체, 내보내기와 일반 참여자의 거절.
+//   방장: 두 코드 복사를 정상·권한 거부·HTTP(navigator.clipboard 없음)에서 실제 붙여넣기 값으로 판정 →
+//   코드 바꾸기 확인 창(Esc로 확인 창만 닫힘)과 교체, 내보내기와 일반 참여자의 거절.
 // 판정: 모든 항목이 ok면 종료 코드 0. 코드 값은 출력하지 않고, 캡처 전에는 화면의 코드 글자를 가린다.
 import { spawn } from "node:child_process";
 import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -153,6 +154,23 @@ class Page {
     if (this.input === "touch") await this.tap(byText(`${scope}[open]`, "닫기"), `${scope} 닫기`);
     else await this.press("Escape");
   }
+  // 브라우저의 편집 명령(복사·붙여넣기)을 키 입력으로 보낸다. 실제 클립보드를 읽고 쓰는 경로다.
+  async command(name) {
+    await this.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "v", code: "KeyV", windowsVirtualKeyCode: 86, commands: [name] });
+    await this.send("Input.dispatchKeyEvent", { type: "keyUp", key: "v", code: "KeyV", windowsVirtualKeyCode: 86 });
+  }
+  // 클립보드에 표식 글을 넣는다(대화창이 닫힌 상태에서 임시 입력란을 선택해 복사).
+  async seedClipboard(text) {
+    await this.eval(`(() => { const i = document.createElement("textarea"); i.id = "__seed"; i.value = ${JSON.stringify(text)}; document.body.append(i); i.focus(); i.select(); })()`);
+    await this.command("copy");
+    await this.eval(`document.getElementById("__seed").remove()`);
+  }
+  // 실제로 붙여넣어지는 값(대화창이 닫힌 상태에서 임시 입력란에 붙여넣기).
+  async pasted() {
+    await this.eval(`(() => { const i = document.createElement("textarea"); i.id = "__paste"; document.body.append(i); i.focus(); })()`);
+    await this.command("paste");
+    return this.eval(`(() => { const i = document.getElementById("__paste"); const v = i.value; i.remove(); return v; })()`);
+  }
   focused() {
     return this.eval(`(() => { const e = document.activeElement; return e ? (e.getAttribute("aria-label") || e.textContent.trim()) : null; })()`);
   }
@@ -235,6 +253,7 @@ async function main() {
     const owner = await open(`방장 ${tag} ${size.owner}`, size.w, size.h, size.owner, `${tag}-owner-${size.owner}`);
     const member = await open(`일반 ${tag} ${size.member}`, size.w, size.h, size.member, `${tag}-member-${size.member}`);
     const ownerName = "방장";
+    const personalOf = {};
     const memberName = "친구";
 
     // 1. 입장 화면 폼으로 방 만들기(Enter로 제출).
@@ -313,6 +332,7 @@ async function main() {
       await page.activate(byText(".room-menu", "내 개인 코드"), "내 개인 코드");
       await page.waitFor(`${PANEL("personal")}?.open && !!${PANEL("personal")}.querySelector(".personal-code-value")`);
       const personal = await page.eval(`(() => { const p = ${PANEL("personal")}; const v = p.querySelector(".personal-code-value"); return { title: p.querySelector("h2").textContent, masked: v.textContent.includes("가려 둔 개인 코드") && !/[A-Z0-9]{4}-[A-Z0-9]{4}/i.test(v.textContent), notice: p.textContent.includes("개인 코드를 받았어요"), warn: p.textContent.includes("방 입장 코드와 달리 다른 사람에게 보내지 마세요"), border: getComputedStyle(v).borderTopStyle, font: getComputedStyle(v).fontFamily }; })()`);
+      check(`${P}: 내 개인 코드 대화창의 첫 초점 '닫기'`, (await page.focused()) === "닫기", await page.focused());
       check(`${P}: 내 개인 코드는 처음에 가려 있고 공유하지 말라는 안내, 점선 칸·고정폭 글꼴`, personal.title === "내 개인 코드" && personal.masked && personal.notice && personal.warn && personal.border === "dashed" && /monospace/.test(personal.font), personal);
       await page.shot("personal-masked");
       await page.activate(byText(".room-panel--personal", "보기"), "보기");
@@ -326,6 +346,7 @@ async function main() {
       await page.waitFor(`${STATUS("personal")} === "개인 코드를 복사했어요."`);
       const pDuring = await page.eval(RECTS("personal"));
       const pClip = await page.eval(`navigator.clipboard.readText()`);
+      personalOf[role] = shown;
       check(`${P}: 가린 채 개인 코드 복사 → 클립보드가 개인 코드(입장 코드와 다름), 자리 그대로`, pClip === shown && pClip !== code && pBefore === pDuring);
       await page.dismiss(".room-panel");
       await page.waitFor(`!document.querySelector(".room-panel")`);
@@ -334,6 +355,7 @@ async function main() {
       // 7. 참여자.
       await page.activate(byText(".room-menu", "참여자 2명"), "참여자 2명");
       await page.waitFor(`${PANEL("people")}?.open`);
+      check(`${P}: 참여자 대화창의 첫 초점 '닫기'`, (await page.focused()) === "닫기", await page.focused());
       const people = await page.eval(`(() => { const p = ${PANEL("people")}; return { title: p.querySelector("h2").textContent, rows: [...p.querySelectorAll(".participants li")].map((li) => li.firstChild.textContent + [...li.querySelectorAll(".badge")].map((b) => "/" + b.textContent).join("")), remove: [...p.querySelectorAll("button[aria-label$='내보내기']")].map((b) => b.getAttribute("aria-label")) }; })()`);
       const meBadge = role === "owner" ? `${ownerName}/방장/나` : `${memberName}/나`;
       check(`${P}: 참여자 대화창 '함께 있는 사람 2명', 방장·나 표시`, people.title === "함께 있는 사람 2명" && people.rows.includes(meBadge) && people.rows.length === 2, people.rows);
@@ -368,7 +390,53 @@ async function main() {
       check(`${P}: 기존 동선 그대로(친구 양말 → 카드 쓰기, 내 양말 → 받은 카드 보기, 트리 → 장식 달기, 선물 → 선물 남기기)`, Object.values(objectActions).every(Boolean), objectActions);
     }
 
-    // 9. 일반: 처음 화면으로 → 입장 화면, 같은 브라우저로 재방문하면 개인 코드 안내는 없다.
+    // 9. 방장: 복사 경로별 실제 붙여넣기 값. 정상·권한 거부(writeText 거절)·HTTP(navigator.clipboard 없음)에서
+    //    성공 문구가 나오면 붙여넣기 값이 코드여야 하고, 아니면 실패 문구와 이전 값이어야 한다. 버튼·대화창 자리는 그대로다.
+    const MODES = {
+      normal: "",
+      denied: `navigator.clipboard.writeText = () => Promise.reject(new DOMException("denied", "NotAllowedError"))`,
+      http: `Object.defineProperty(navigator, "clipboard", { configurable: true, get: () => undefined })`,
+    };
+    for (const [mode, setup] of Object.entries(MODES)) {
+      for (const [menu, kind, label, okText] of [["초대하기", "invite", "코드 복사", "입장 코드를 복사했어요."], ["내 개인 코드", "personal", "개인 코드 복사", "개인 코드를 복사했어요."]]) {
+        await owner.goto(`${base}/rooms/${roomId}`);
+        await owner.waitFor(`!!${byLabel(`${ownerName}의 양말 (나)`)}`);
+        // 새로 연 페이지는 Galmuri 글꼴이 늦게 적용돼 버튼 폭이 바뀐다. 글꼴이 다 들어온 뒤에 자리를 잰다.
+        await owner.eval(`document.fonts.ready.then(() => true)`);
+        if (setup) await owner.eval(setup);
+        const seed = `seed-${mode}-${kind}`;
+        await owner.seedClipboard(seed);
+        await owner.eval(`document.activeElement?.blur()`);
+        await owner.activate(byText(".room-menu", menu), menu);
+        await owner.waitFor(`${PANEL(kind)}?.open && !!${byText(`.room-panel--${kind}`, label)}`);
+        const value = kind === "invite" ? await owner.eval(`${PANEL("invite")}.querySelector(".room-code").textContent.replace(/\\D/g, "")`) : personalOf.owner;
+        // 키보드는 Tab으로 버튼에 간 뒤(대화창이 스크롤될 수 있다) 자리를 잰다.
+        const copyButton = byText(`.room-panel--${kind}`, label);
+        let rectBefore;
+        if (owner.input === "touch") {
+          rectBefore = await owner.eval(RECTS(kind));
+          await owner.tap(copyButton, label);
+        } else {
+          await owner.tabTo(copyButton, label);
+          rectBefore = await owner.eval(RECTS(kind));
+          await owner.press("Enter");
+        }
+        const text = await owner.waitFor(`(${STATUS(kind)}) || null`).catch(async (error) => {
+          console.log(`진단 ${mode} ${kind}:`, JSON.stringify(await owner.eval(`({ open: !!${PANEL(kind)}?.open, focus: document.activeElement?.textContent.trim(), hasFocus: document.hasFocus(), button: !!(${copyButton}) })`)));
+          throw error;
+        });
+        const rectAfter = await owner.eval(RECTS(kind));
+        const focusAfter = await owner.focused();
+        await owner.dismiss(".room-panel");
+        await owner.waitFor(`!document.querySelector(".room-panel")`);
+        const got = await owner.pasted();
+        const ok = text === okText && got === value;
+        check(`${tag} 방장 ${kind} 복사(${mode}): ${text === okText ? "성공 문구" : "실패 문구"}, 붙여넣기 ${got === value ? "코드" : got === seed ? "이전 값" : "다른 값"}, 자리 그대로${owner.input === "keyboard" ? ", 초점 유지" : ""}`,
+          ok && rectBefore === rectAfter && (owner.input === "touch" || focusAfter === label), { layout: rectBefore === rectAfter, focusAfter, ...(rectBefore === rectAfter ? {} : { rectBefore, rectAfter }) });
+      }
+    }
+
+    // 10. 일반: 처음 화면으로 → 입장 화면, 같은 브라우저로 재방문하면 개인 코드 안내는 없다.
     await member.eval(`document.activeElement?.blur()`);
     await member.activate(byText(".winter-room", "처음 화면으로", "a"), "처음 화면으로");
     await member.waitFor(`location.pathname === "/" && document.querySelector("h1")?.textContent === "타닥타닥"`);
@@ -377,7 +445,7 @@ async function main() {
     await member.waitFor(`!!${byLabel(`${memberName}의 양말 (나)`)}`);
     check(`${tag} 일반: 재방문에는 개인 코드 안내·표시가 없음`, await member.eval(`!document.querySelector(".room-menu__notice") && !document.querySelector(".room-menu [data-fresh]")`));
 
-    // 10. 방장: 코드 바꾸기. 확인 창은 초대하기 위에 열리고 Esc는 확인 창만 닫는다.
+    // 11. 방장: 코드 바꾸기. 확인 창은 초대하기 위에 열리고 Esc는 확인 창만 닫는다.
     await owner.eval(`document.activeElement?.blur()`);
     await owner.activate(byText(".room-menu", "초대하기"), "초대하기");
     await owner.waitFor(`${PANEL("invite")}?.open`);
@@ -404,7 +472,7 @@ async function main() {
     await owner.dismiss(".room-panel");
     await owner.waitFor(`!document.querySelector(".room-panel")`);
 
-    // 11. 방장: 내보내기. 끝나면 참여자 제목으로 초점, 수가 줄고 일반 참여자는 거절된다.
+    // 12. 방장: 내보내기. 끝나면 참여자 제목으로 초점, 수가 줄고 일반 참여자는 거절된다.
     await owner.eval(`document.activeElement?.blur()`);
     await owner.activate(byText(".room-menu", "참여자 2명"), "참여자 2명");
     await owner.waitFor(`${PANEL("people")}?.open`);

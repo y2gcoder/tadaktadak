@@ -13,13 +13,14 @@ export function RoomMenu({
 }: {
   participantCount: number;
   freshEntry: boolean;
-  onOpen: (panel: RoomPanelKind) => void;
+  // 누른 버튼도 함께 넘긴다. 터치로 누르면 버튼에 초점이 가지 않는 브라우저(WebKit)가 있어 닫을 때 직접 돌려준다.
+  onOpen: (panel: RoomPanelKind, trigger: HTMLElement) => void;
 }) {
   return (
     <nav className="room-menu" aria-label="방 메뉴">
       <ul className="room-menu__items">
         <li>
-          <button type="button" className="room-menu__button" aria-haspopup="dialog" onClick={() => onOpen("invite")}>
+          <button type="button" className="room-menu__button" aria-haspopup="dialog" onClick={(event) => onOpen("invite", event.currentTarget)}>
             <PixelIcon kind="invite" />
             초대하기
           </button>
@@ -30,14 +31,14 @@ export function RoomMenu({
             className="room-menu__button room-menu__button--personal"
             aria-haspopup="dialog"
             data-fresh={freshEntry || undefined}
-            onClick={() => onOpen("personal")}
+            onClick={(event) => onOpen("personal", event.currentTarget)}
           >
             <PixelIcon kind="personal" />
             내 개인 코드
           </button>
         </li>
         <li>
-          <button type="button" className="room-menu__button" aria-haspopup="dialog" onClick={() => onOpen("people")}>
+          <button type="button" className="room-menu__button" aria-haspopup="dialog" onClick={(event) => onOpen("people", event.currentTarget)}>
             <PixelIcon kind="people" />
             참여자 {participantCount}명
           </button>
@@ -67,8 +68,8 @@ export function RoomDoorLink() {
   );
 }
 
-// 방 메뉴가 여는 대화창. 거실 대화창과 같은 픽셀 틀을 쓰고, 닫기를 맨 위에 두어 처음 초점이 내보내기 같은 동작에 가지 않게 한다.
-// 닫히면 브라우저가 연 버튼으로 초점을 돌려준다.
+// 방 메뉴가 여는 대화창. 거실 대화창과 같은 픽셀 틀을 쓴다. 처음 초점은 늘 맨 위 "닫기"다(내보내기 같은 동작에 먼저 가지 않게).
+// 닫히면(닫기·Esc·뒤로 가기·바깥 누르기) onClose가 연 버튼으로 초점을 돌려준다. 브라우저의 초점 복원은 터치에서 믿을 수 없다.
 export function RoomPanel({
   kind,
   title,
@@ -83,11 +84,13 @@ export function RoomPanel({
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
   const titleId = useId();
 
   useLayoutEffect(() => {
     const panel = dialog.current;
     panel?.showModal();
+    close.current?.focus();
     return () => panel?.close();
   }, []);
 
@@ -105,7 +108,7 @@ export function RoomPanel({
       <div className="room-panel__header">
         <h2 id={titleId} ref={titleRef} tabIndex={titleRef ? -1 : undefined}>{title}</h2>
         <form method="dialog">
-          <button type="submit" className="room-panel__close">닫기</button>
+          <button ref={close} type="submit" className="room-panel__close">닫기</button>
         </form>
       </div>
       <div className="room-panel__body">{children}</div>
