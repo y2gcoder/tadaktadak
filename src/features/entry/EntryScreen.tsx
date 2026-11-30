@@ -86,13 +86,60 @@ function hashSection(): string | null {
   return SECTION_IDS.includes(id) ? id : null;
 }
 
-// 입장 화면을 열 때의 위치. 방 화면에서 돌아오면 이전 스크롤이 남으므로 맨 위로 되돌리되,
-// 주소에 /#entry-create 같은 바로가기 해시가 있으면(복사한 링크, 새 탭, 뒤로 가기) 렌더가 끝난 뒤 그 구역으로 간다.
-// 조건부 구역(참여한 방이 없을 때의 entry-my-rooms)이나 모르는 해시는 맨 위에 둔다.
-// 방 목록이 늦게 도착해 구역이 밀리면 사용자가 아직 스크롤하지 않았을 때만 한 번 더 맞춘다.
+// 사용자가 마지막으로 보거나 만진 구역을 이 history entry의 state에 적어 둔다. 방으로 들어갔다가 일반 뒤로 가기로 돌아올 때
+// 방 목록이 위에 끼어들어 그 구역이 화면 밖으로 밀리는 것을 바로잡는 데만 쓴다(해시 딥링크나 새 이동에는 쓰지 않는다).
+const REMEMBER_KEY = "entrySection";
+
+function rememberedSection(): string | null {
+  const state: unknown = history.state;
+  const id = typeof state === "object" && state !== null ? (state as Record<string, unknown>)[REMEMBER_KEY] : null;
+  return typeof id === "string" && SECTION_IDS.includes(id) ? id : null;
+}
+
+function remember(id: string | null) {
+  if (id === null || id === rememberedSection()) return;
+  try {
+    const state: unknown = history.state;
+    history.replaceState({ ...(typeof state === "object" && state !== null ? state : {}), [REMEMBER_KEY]: id }, "");
+  } catch {
+    // replaceState가 막히면(호출 제한 등) 기억만 건너뛴다.
+  }
+}
+
+// 화면 가운데에 걸친 구역.
+function centerSection(): string | null {
+  const middle = innerHeight / 2;
+  return (
+    SECTION_IDS.find((id) => {
+      const rect = document.getElementById(id)?.getBoundingClientRect();
+      return rect !== undefined && rect.top <= middle && rect.bottom >= middle;
+    }) ?? null
+  );
+}
+
+// 구역 제목이 화면 안에 다 보이지 않으면 구역 맨 위로 한 번 옮긴다(초점은 건드리지 않는다).
+function revealSection(id: string) {
+  const section = document.getElementById(id);
+  const heading = section?.querySelector("h2");
+  if (!section || !heading) return;
+  const rect = heading.getBoundingClientRect();
+  if (rect.top >= 0 && rect.bottom <= innerHeight) return;
+  section.scrollIntoView({ behavior: "auto", block: "start" });
+}
+
+// 입장 화면을 열 때의 위치. 방 화면에서 처음 화면으로 오면 이전 스크롤이 남으므로 맨 위로 되돌리되,
+// - 주소에 /#entry-create 같은 바로가기 해시가 있으면(복사한 링크, 새 탭, 뒤로 가기) 렌더가 끝난 뒤 그 구역으로 간다.
+//   조건부 구역(참여한 방이 없을 때의 entry-my-rooms)이나 모르는 해시는 맨 위에 둔다.
+// - 해시가 없는 일반 뒤로 가기는 브라우저가 스크롤을 복원한다. 방 목록이 늦게 도착해 그 구역이 화면 밖으로 밀리면,
+//   사용자가 스크롤·터치하기 전에 한 번만 그 구역을 화면 안으로 되돌린다.
+// 방 목록이 늦게 도착해 해시 구역이 밀리면 사용자가 아직 스크롤하지 않았을 때만 한 번 더 맞춘다.
 function useHashSection(settled: boolean) {
   const touched = useRef(false);
   const placed = useRef(false);
+  const comeBackTo = useRef<string | null>(null);
+  const restoring = useRef(true); // 돌아온 직후의 짧은 구간(목록 도착 뒤 600ms까지)
+  // 마운트 때의 history entry에서만 읽는다. 해시 딥링크가 있으면 해시가 우선이므로 쓰지 않는다.
+  if (!placed.current) comeBackTo.current = hashSection() ? null : rememberedSection();
   useEffect(() => {
     const mark = () => {
       touched.current = true;
@@ -104,20 +151,51 @@ function useHashSection(settled: boolean) {
       if (id) goToSection(id, true);
     };
     addEventListener("hashchange", onHashChange);
+    // 마지막으로 만진(입력란 초점)·본(화면 가운데) 구역을 기억한다.
+    const onFocusIn = (event: FocusEvent) => {
+      const section = event.target instanceof Element ? event.target.closest("main section") : null;
+      remember(section && SECTION_IDS.includes(section.id) ? section.id : null);
+    };
+    let frame = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        remember(centerSection());
+        // 일반 뒤로 가기로 돌아온 직후에는 브라우저가 스크롤을 복원하는데, 방 목록이 그보다 먼저 들어와 있으면
+        // 복원된 위치에서는 돌아온 구역이 화면 밖일 수 있다. 사용자가 만지기 전까지 그 구역을 화면 안으로 되돌린다.
+        const target = comeBackTo.current;
+        if (target && restoring.current && !touched.current) revealSection(target);
+      });
+    };
+    addEventListener("focusin", onFocusIn);
+    addEventListener("scroll", onScroll, { passive: true });
     return () => {
       for (const name of events) removeEventListener(name, mark);
       removeEventListener("hashchange", onHashChange);
+      removeEventListener("focusin", onFocusIn);
+      removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(frame);
     };
   }, []);
   useEffect(() => {
-    // 처음 한 번: 유효한 해시의 구역으로, 없으면 맨 위로. 읽기가 끝난 뒤(settled)에는 유효한 해시일 때만 다시 맞춘다.
-    // 해시가 없는 일반 이동(뒤로·앞으로 가기)의 스크롤 복원은 브라우저가 하므로 이 두 번째 이동으로 덮어쓰지 않는다.
+    // 처음 한 번: 유효한 해시의 구역으로, 없으면 맨 위로(일반 뒤로 가기로 돌아온 경우는 브라우저 복원에 맡긴다).
+    // 읽기가 끝난 뒤(settled)에는 해시 구역 또는 돌아온 구역만 다시 맞춘다.
     const first = !placed.current;
     if (!first && (!settled || touched.current)) return;
     placed.current = true;
     const id = hashSection();
     // 본문을 중괄호로 감싼 이유: scrollTo의 반환값(최신 브라우저는 Promise)이 정리 함수로 오해되면 언마운트 때 TypeError가 난다.
     if (id && goToSection(id, false)) return;
+    if (id === null && comeBackTo.current) {
+      if (!first) {
+        revealSection(comeBackTo.current);
+        setTimeout(() => {
+          restoring.current = false;
+        }, 600);
+      }
+      return;
+    }
+    restoring.current = false;
     if (first) window.scrollTo(0, 0);
   }, [settled]);
 }

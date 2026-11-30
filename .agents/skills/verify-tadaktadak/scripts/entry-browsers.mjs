@@ -392,26 +392,36 @@ async function main() {
     await owner.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     check(`${t} 방 있는 브라우저, 목록 응답 850ms 지연: /#entry-create가 목록 도착 뒤에도 그 구역`, inView(slow, "새 방 만들기"), slow);
 
-    // 8. 해시 없는 일반 뒤로 가기: 방 목록 조회가 끝나도(정상·850ms 지연) 브라우저가 복원한 스크롤을 덮어쓰지 않는다
-    for (const latency of [0, 850]) {
-      const plain = await open(`일반 뒤로 ${t} ${latency}ms`, size);
+    // 8. 해시 없는 일반 뒤로 가기: 방 만들기 뒤 돌아오면 목록이 늦게 들어와도 폼 제목과 입력란이 화면 안에 보인다.
+    //    위치(y)가 아니라 화면 안 geometry로 판정한다. 마지막은 사용자가 만진 뒤에는 보정하지 않는 경계다.
+    const FORM_IN_VIEW = `(() => { const s = ${SECTION("새 방 만들기")}; if (!s) return null; const h = s.querySelector("h2").getBoundingClientRect(); const i = s.querySelector("input").getBoundingClientRect(); return { headingTop: Math.round(h.top), inputBottom: Math.round(i.bottom), viewportH: innerHeight, scrollY: Math.round(scrollY), hasList: !!(${SECTION("이어서 들어가기")}), visible: h.top >= 0 && h.bottom <= innerHeight && i.top >= 0 && i.bottom <= innerHeight }; })()`;
+    for (const mode of [{ latency: 0 }, { latency: 850 }, { latency: 850, touched: true }]) {
+      const label = `조회 지연 ${mode.latency}ms${mode.touched ? ", 돌아온 뒤 사용자가 만짐" : ""}`;
+      const plain = await open(`일반 뒤로 ${t} ${label}`, size);
       await plain.goto(base + "/");
       await plain.waitFor(`document.querySelector("h1")?.textContent === "타닥타닥"`);
       await sleep(1200); // 방 목록 조회가 끝난 뒤의 첫 화면에서 시작한다
-      // 방 화면으로 떠나는 순간(pushState)의 스크롤을 기록한다. 뒤로 가기는 브라우저가 이 위치를 복원한다.
-      await plain.eval(`window.__yAtPush = null; const push = history.pushState.bind(history); history.pushState = (...a) => { window.__yAtPush ??= Math.round(scrollY); return push(...a); }`);
       await plain.fill("새 방 만들기", "방에서 쓸 이름", "일반");
       await plain.tapButton("방 만들기", "main");
       await plain.waitFor(`/^\\/rooms\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('button[aria-label="일반의 양말 (나)"]')`);
-      const before = await plain.eval(`window.__yAtPush`);
-      if (latency) await plain.send("Network.enable"), await plain.send("Network.emulateNetworkConditions", { offline: false, latency, downloadThroughput: -1, uploadThroughput: -1 });
+      if (mode.latency) {
+        await plain.send("Network.enable");
+        await plain.send("Network.emulateNetworkConditions", { offline: false, latency: mode.latency, downloadThroughput: -1, uploadThroughput: -1 });
+      }
       await plain.eval(`history.back()`);
       await plain.waitFor(`location.pathname === "/" && !!document.querySelector("#entry-create")`);
+      await sleep(300); // 브라우저의 스크롤 복원이 끝나는 몇 프레임
+      const arrival = await plain.eval(FORM_IN_VIEW);
+      if (mode.touched) {
+        // 목록이 오기 전에 사용자가 화면을 만지고 맨 위로 스크롤했다면 앱이 다시 끌어내리지 않는다.
+        await plain.tap(`document.querySelector("h1")`, "제목");
+        await plain.eval(`scrollTo(0, 0)`);
+      }
       await plain.waitFor(`!!(${SECTION("이어서 들어가기")})`, 10_000);
       await sleep(1200);
-      const after = await plain.eval(`Math.round(scrollY)`);
-      // 목록이 늦게 와 레이아웃이 바뀌면 브라우저가 복원 위치를 더 아래로 둘 수 있다(앱이 맨 위로 되돌리지 않는 것이 판정이다).
-      check(`${t} 해시 없는 일반 뒤로 가기(조회 지연 ${latency}ms): 방 목록 조회가 끝나도 스크롤을 맨 위로 되돌리지 않음`, before > 0 && after >= before - 2, { before, after });
+      const after = await plain.eval(FORM_IN_VIEW);
+      if (mode.touched) check(`${t} 해시 없는 일반 뒤로 가기(${label}): 목록이 도착해도 사용자의 스크롤을 덮어쓰지 않음`, after.scrollY === 0, { arrival, after });
+      else check(`${t} 해시 없는 일반 뒤로 가기(${label}): 돌아온 직후와 목록 도착 뒤 모두 폼 제목·입력란이 화면 안`, arrival?.visible && after?.visible && after.hasList, { arrival, after });
     }
   }
 }
