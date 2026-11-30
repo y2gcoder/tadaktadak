@@ -8,7 +8,7 @@
 //   → 쿠키가 분리된 다른 브라우저는 목록이 없고 개인 코드만으로 같은 방·같은 참여자로 들어간다.
 // 판정: 모든 항목이 ok면 종료 코드 0. 입장 코드·개인 코드·쿠키는 출력하지 않는다. 캡처는 입장 화면(코드가 없는 화면)만 남긴다.
 import { spawn } from "node:child_process";
-import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -37,7 +37,6 @@ function findOnPath(names) {
   return null;
 }
 
-const PORT = Number(process.env.CDP_PORT ?? 9336);
 const SIZES = [
   { tag: "320x568", width: 320, height: 568 },
   { tag: "390x844", width: 390, height: 844 },
@@ -92,6 +91,8 @@ class Page {
     return r.result.value;
   }
   async goto(url) {
+    // 같은 문서 안의 해시 이동은 load 이벤트가 없어 기다림이 끝나지 않는다. 새 탭처럼 새로 열도록 빈 문서를 거친다.
+    if (url.includes("#") && !url.startsWith("about:")) await this.goto("about:blank");
     const loaded = new Promise((res) => this.cdp.on((m) => m.sessionId === this.s && m.method === "Page.loadEventFired" && res()));
     await this.send("Page.navigate", { url });
     await loaded;
@@ -142,8 +143,56 @@ const check = (label, ok, detail) => {
   console.log(`${ok ? "ok  " : "FAIL"}  ${label}${detail !== undefined ? ` — ${JSON.stringify(detail)}` : ""}`);
 };
 
+// 이 스크립트가 띄운 Chrome만 다룬다. 디버깅 포트는 Chrome이 빈 포트를 고르게 하고(--remote-debugging-port=0) 프로필의
+// DevToolsActivePort에서 읽으므로, 이미 떠 있는 다른 Chrome에 잘못 붙지 않는다. 자기 프로세스 그룹(detached)으로 띄워
+// 종료할 때 그 그룹에만 신호를 보내고, 실제로 끝난 것을 확인한 뒤 임시 프로필을 지운다.
 const profile = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "tadak-entry-browsers-"));
-const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
+let spawnError = null;
+const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore", detached: true });
+chrome.once("error", (error) => {
+  spawnError = error;
+});
+const chromeExited = new Promise((resolve) => {
+  chrome.once("exit", resolve);
+  chrome.once("error", resolve);
+});
+const hasExited = () => spawnError !== null || chrome.exitCode !== null || chrome.signalCode !== null;
+const signalGroup = (signal) => {
+  if (!chrome.pid) return;
+  try {
+    process.kill(-chrome.pid, signal);
+  } catch {
+    // 그룹이 이미 없다
+  }
+};
+let shuttingDown = null;
+function shutdown() {
+  shuttingDown ??= (async () => {
+    if (!hasExited()) {
+      signalGroup("SIGTERM");
+      await Promise.race([chromeExited, sleep(5000)]);
+    }
+    // 대표 프로세스가 끝나도 남은 자식이 있으면 같은 그룹에서 마저 끝낸다.
+    signalGroup("SIGKILL");
+    for (let i = 0; i < 5; i++) {
+      try {
+        rmSync(profile, { recursive: true, force: true });
+      } catch {
+        // Chrome이 마지막 파일을 쓰는 중이면 잠시 뒤 다시
+      }
+      if (!existsSync(profile)) break;
+      await sleep(200);
+    }
+    if (existsSync(profile)) console.error("임시 프로필을 지우지 못했습니다.");
+  })();
+  return shuttingDown;
+}
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+  process.on(signal, () => {
+    console.error(`${signal}: 이 스크립트가 띄운 Chrome을 종료합니다`);
+    shutdown().finally(() => process.exit(code));
+  });
+}
 
 const SECTION = (title) => `[...document.querySelectorAll("main section")].find((s) => s.querySelector("h2")?.textContent.trim() === ${JSON.stringify(title)})`;
 const NAV_NAMES = `[...document.querySelectorAll('nav[aria-label="입장 방법 바로가기"] a')].map((a) => a.textContent.trim())`;
@@ -157,16 +206,27 @@ const LAYOUT = `(() => {
   return { scrollY: Math.round(scrollY), overflowX: de.scrollWidth - de.clientWidth, viewportH: innerHeight, sceneH: Math.round(scene?.height ?? 0), sceneRight: Math.round(scene?.right ?? 0), codeInputBottom: Math.round(rect?.bottom ?? 0) };
 })()`;
 
-async function main() {
-  let ws;
-  for (let i = 0; i < 50 && !ws; i++) {
-    try {
-      ws = (await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json()).webSocketDebuggerUrl;
-    } catch {
-      await sleep(200);
+
+async function debuggerUrl() {
+  const portFile = join(profile, "DevToolsActivePort");
+  for (let i = 0; i < 100; i++) {
+    if (spawnError) throw new Error(`Chrome을 시작하지 못했습니다(${spawnError.code ?? spawnError.message}). CHROME_PATH를 확인하세요.`);
+    if (hasExited()) throw new Error("Chrome이 시작 직후 종료됐습니다.");
+    if (existsSync(portFile)) {
+      const [port] = readFileSync(portFile, "utf8").split("\n");
+      try {
+        return (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl;
+      } catch {
+        // 아직 듣기 전
+      }
     }
+    await sleep(100);
   }
-  if (!ws) throw new Error(`Chrome CDP(127.0.0.1:${PORT})에 붙지 못했습니다`);
+  throw new Error("Chrome 디버깅 포트에 붙지 못했습니다.");
+}
+
+async function main() {
+  const ws = await debuggerUrl();
   const cdp = await Cdp.connect(ws);
   console.log(`브라우저: ${(await cdp.send("Browser.getVersion")).product}, 터치 화면 ${SIZES.map((s) => s.tag).join("·")}`);
 
@@ -188,6 +248,7 @@ async function main() {
     console.log(`--- ${t} ---`);
     const owner = await open(`방장 ${t}`, size);
     const other = await open(`다른 기기 ${t}`, size);
+    const visitor = await open(`새 탭 ${t}`, size);
 
     // 1. 처음 방문: 쿠키 없음
     await owner.goto(base + "/");
@@ -256,6 +317,69 @@ async function main() {
     await other.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
     const participants = await other.eval(`document.querySelectorAll(".participants li").length`);
     check(`${t} 다른 브라우저: 개인 코드만으로 같은 방, 같은 참여자(참여자 수 1명)`, participants === 1, { participants });
+
+    // 7. 바로가기 주소(/#구역): 복사한 링크·새 탭·뒤로 가기에서도 렌더가 끝난 뒤 그 구역에 도착한다
+    const view = (title) => `(() => { const s = ${SECTION(title)}; if (!s) return null; const r = s.getBoundingClientRect(); return { top: Math.round(r.top), viewportH: innerHeight, scrollY: Math.round(scrollY), focus: document.activeElement?.textContent?.trim() ?? null, path: location.pathname + location.hash }; })()`;
+    const inView = (v, title) => v && v.focus === title && v.top >= 0 && v.top < v.viewportH && v.scrollY > 0;
+    await owner.goto(base + "/");
+    await owner.waitFor(`!!(${SECTION("이어서 들어가기")})`);
+    check(`${t} 바로가기 링크 주소: 복사·새 탭용 /#구역`, JSON.stringify(await owner.eval(`[...document.querySelectorAll('nav[aria-label="입장 방법 바로가기"] a')].map((a) => new URL(a.href).pathname + new URL(a.href).hash)`)) === JSON.stringify(["/#entry-my-rooms", "/#entry-join", "/#entry-reenter", "/#entry-create"]));
+    // Ctrl·Cmd 클릭은 막지 않는다(브라우저가 새 탭으로 연다). 문서에서 결과만 읽고 이동은 막는다.
+    const modifierPrevented = await owner.eval(`new Promise((res) => { document.addEventListener("click", (e) => { const p = e.defaultPrevented; e.preventDefault(); res(p); }, { once: true }); document.querySelector('nav[aria-label="입장 방법 바로가기"] a').dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })); })`);
+    check(`${t} 바로가기: Ctrl 클릭(새 탭 열기)은 가로채지 않음`, modifierPrevented === false);
+    // Enter: 키보드로 링크를 활성화해도 같은 구역 제목으로 초점이 간다.
+    await owner.eval(`scrollTo(0, 0); [...document.querySelectorAll('nav[aria-label="입장 방법 바로가기"] a')].find((a) => a.textContent.trim() === "개인 코드로").focus()`);
+    await owner.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+    await owner.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await owner.waitFor(`document.activeElement?.textContent?.trim() === "개인 코드로 다시 들어가기"`);
+    check(`${t} 바로가기: Enter로 활성화해도 구역 제목으로 초점`, true);
+
+    // 참여한 방이 있는 브라우저에서 새로 열기(목록은 늦게 도착한다)
+    for (const [hash, title] of [["entry-create", "새 방 만들기"], ["entry-reenter", "개인 코드로 다시 들어가기"], ["entry-join", "입장 코드로 들어가기"], ["entry-my-rooms", "이어서 들어가기"]]) {
+      await owner.goto(`${base}/#${hash}`);
+      await owner.waitFor(`document.activeElement?.textContent?.trim() === ${JSON.stringify(title)}`);
+      await owner.waitFor(`!!(${SECTION("이어서 들어가기")})`);
+      await sleep(700);
+      const v = await owner.eval(view(title));
+      check(`${t} 방 있는 브라우저에서 /#${hash} 새로 열기 → '${title}' 구역에 도착(목록 도착 뒤에도)`, inView(v, title) || (hash === "entry-my-rooms" && v?.focus === title && v.top >= 0 && v.top < v.viewportH), v);
+    }
+    await owner.shot(`${t}-04-hash-create-with-rooms.png`);
+
+    // 방 없는 새 브라우저(새 탭): 같은 해시, 조건부 구역·모르는 해시는 맨 위
+    await visitor.goto(`${base}/#entry-create`);
+    await visitor.waitFor(`document.querySelector("h1")?.textContent === "타닥타닥"`);
+    await visitor.waitFor(`document.activeElement?.textContent?.trim() === "새 방 만들기"`);
+    await sleep(700);
+    const fresh = await visitor.eval(view("새 방 만들기"));
+    check(`${t} 방 없는 새 탭에서 /#entry-create → '새 방 만들기' 구역에 도착`, inView(fresh, "새 방 만들기"), fresh);
+    await visitor.shot(`${t}-04-hash-create-first-visit.png`);
+    for (const hash of ["entry-my-rooms", "no-such-section", "%E0%A4%A"]) {
+      await visitor.goto(`${base}/#${hash}`);
+      await visitor.waitFor(`document.querySelector("h1")?.textContent === "타닥타닥"`);
+      await sleep(900);
+      const top = await visitor.eval(`({ scrollY: Math.round(scrollY), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth })`);
+      check(`${t} 방 없는 새 탭에서 /#${hash}(없는 구역·모르는 해시) → 맨 위, 오류 없음`, top.scrollY === 0 && top.overflowX <= 0, top);
+    }
+
+    // 뒤로/앞으로: /#entry-create에서 목록으로 방에 들어갔다가 뒤로 가면 그 구역, 앞으로 가면 방
+    await owner.goto(`${base}/#entry-create`);
+    await owner.waitFor(`document.activeElement?.textContent?.trim() === "새 방 만들기"`);
+    await owner.waitFor(`!!(${SECTION("이어서 들어가기")})`);
+    await owner.tap(`document.querySelector("#entry-my-rooms li a")`, "이어서 들어가기 목록 항목");
+    await owner.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
+    await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
+    await owner.eval(`history.back()`);
+    await owner.waitFor(`location.pathname === "/" && !!(${SECTION("이어서 들어가기")})`);
+    await owner.waitFor(`document.activeElement?.textContent?.trim() === "새 방 만들기"`);
+    await sleep(700);
+    const back = await owner.eval(view("새 방 만들기"));
+    check(`${t} 뒤로 가기: /#entry-create 입장 화면이 그 구역에서 열림`, inView(back, "새 방 만들기") && back.path === "/#entry-create", back);
+    await owner.eval(`history.forward()`);
+    await owner.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
+    await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
+    await owner.eval(`history.back()`);
+    await owner.waitFor(`location.pathname === "/" && document.activeElement?.textContent?.trim() === "새 방 만들기"`);
+    check(`${t} 앞으로 가기: 방 화면이 열리고 다시 뒤로 가면 같은 구역`, true);
   }
 }
 
@@ -266,9 +390,7 @@ try {
   failed = true;
   console.error("FAIL ", String(error));
 } finally {
-  chrome.kill();
-  await sleep(300);
-  rmSync(profile, { recursive: true, force: true });
+  await shutdown();
 }
 if (failed || checks.some((c) => !c.ok)) process.exit(1);
 console.log("입장 화면 처음 방문·재방문 여정 모두 통과");

@@ -11,12 +11,8 @@ import { christmasCountdown, TitleScene } from "./TitleScene";
 
 // 입장 화면: 이 브라우저가 이미 참여한 방으로 이어 들어가기, 입장 코드로 새로 들어가기, 다른 브라우저에서 개인 코드로 다시 들어가기, 새 방 만들기.
 export function EntryScreen() {
-  const rooms = useMyRooms();
-  // 방 화면에서 "처음 화면으로"로 돌아오면 이전 스크롤 위치가 남아 제목 장면과 '이어서 들어가기'가 화면 밖에 있다.
-  // 중괄호로 감싸 scrollTo의 반환값(최신 브라우저는 Promise)이 정리 함수로 오해되지 않게 한다.
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, []);
+  const { rooms, settled } = useMyRooms();
+  useHashSection(settled);
   return (
     <main className="shell entry">
       <TitleScene countdown={christmasCountdown()} />
@@ -47,33 +43,92 @@ export function EntryScreen() {
 }
 
 // 같은 브라우저의 세션으로 이미 참여한 방 목록. 못 읽어도 코드로 들어갈 수 있으므로 화면을 막지 않는다.
+// settled는 읽기가 끝났다(성공이든 실패든)는 표시다. 목록이 생기면 아래 구역이 밀리므로 위치를 다시 맞출 때 쓴다.
 function useMyRooms() {
   const [rooms, setRooms] = useState<MyRoomsResponse["rooms"]>([]);
+  const [settled, setSettled] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     api
       .myRooms(controller.signal)
       .then((res) => setRooms(res.rooms))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setSettled(true);
+      });
     return () => controller.abort();
   }, []);
-  return rooms;
+  return { rooms, settled };
 }
 
-// 같은 화면 안의 구역으로 옮긴다. 주소를 바꾸지 않고, 낭독기와 키보드 초점이 구역 제목으로 따라가게 한다.
+// 바로가기 링크가 가리키는 구역(입장 화면의 id). 주소의 해시는 이 목록에 있을 때만 따른다.
+const SECTION_IDS = ["entry-my-rooms", "entry-join", "entry-reenter", "entry-create"];
+
+// 구역 제목으로 옮긴다. 낭독기와 키보드 초점도 제목으로 따라가게 한다. 구역이 없으면(예: 참여한 방이 없을 때의 이어서 들어가기) false.
+function goToSection(id: string, smooth: boolean): boolean {
+  const section = document.getElementById(id);
+  const heading = section?.querySelector("h2");
+  if (!section || !(heading instanceof HTMLElement)) return false;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  section.scrollIntoView({ behavior: smooth && !reduced ? "smooth" : "auto", block: "start" });
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+  return true;
+}
+
+function hashSection(): string | null {
+  let id: string;
+  try {
+    id = decodeURIComponent(location.hash.slice(1));
+  } catch {
+    return null;
+  }
+  return SECTION_IDS.includes(id) ? id : null;
+}
+
+// 입장 화면을 열 때의 위치. 방 화면에서 돌아오면 이전 스크롤이 남으므로 맨 위로 되돌리되,
+// 주소에 /#entry-create 같은 바로가기 해시가 있으면(복사한 링크, 새 탭, 뒤로 가기) 렌더가 끝난 뒤 그 구역으로 간다.
+// 조건부 구역(참여한 방이 없을 때의 entry-my-rooms)이나 모르는 해시는 맨 위에 둔다.
+// 방 목록이 늦게 도착해 구역이 밀리면 사용자가 아직 스크롤하지 않았을 때만 한 번 더 맞춘다.
+function useHashSection(settled: boolean) {
+  const touched = useRef(false);
+  const placed = useRef(false);
+  useEffect(() => {
+    const mark = () => {
+      touched.current = true;
+    };
+    const events = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+    for (const name of events) addEventListener(name, mark, { passive: true, once: true });
+    const onHashChange = () => {
+      const id = hashSection();
+      if (id) goToSection(id, true);
+    };
+    addEventListener("hashchange", onHashChange);
+    return () => {
+      for (const name of events) removeEventListener(name, mark);
+      removeEventListener("hashchange", onHashChange);
+    };
+  }, []);
+  useEffect(() => {
+    // 처음 한 번, 그리고 읽기가 끝난 뒤 한 번.
+    if (placed.current && (!settled || touched.current)) return;
+    placed.current = true;
+    const id = hashSection();
+    // 본문을 중괄호로 감싼 이유: scrollTo의 반환값(최신 브라우저는 Promise)이 정리 함수로 오해되면 언마운트 때 TypeError가 난다.
+    if (!id || !goToSection(id, false)) window.scrollTo(0, 0);
+  }, [settled]);
+}
+
+// 같은 화면 안의 구역으로 옮긴다. href는 복사하거나 새 탭으로 열 수 있는 /#구역 주소이고, 누르면 주소를 바꾸지 않고 옮긴다.
 function JumpLink({ target, children }: { target: string; children: string }) {
   return (
     <a
-      href={`#${target}`}
+      href={`/#${target}`}
       onClick={(event) => {
+        // 새 탭·새 창으로 열기(Ctrl·Cmd·Shift·Alt 클릭, 가운데 버튼)는 브라우저에 맡긴다.
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        const section = document.getElementById(target);
-        const heading = section?.querySelector("h2");
-        if (!section || !(heading instanceof HTMLElement)) return;
-        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        section.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
-        heading.tabIndex = -1;
-        heading.focus({ preventScroll: true });
+        goToSection(target, true);
       }}
     >
       {children}

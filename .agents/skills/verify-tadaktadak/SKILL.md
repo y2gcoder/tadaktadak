@@ -82,7 +82,7 @@ $H clock "$run" 2026-12-24T14:59:59.999Z   # 임의 시각(밀리초까지 있�
 - 요소는 접근성 이름으로 고른다. 스냅샷(`take_snapshot`)의 역할·이름이 기준이다. 좌표·탭 순서에 기대지 않는다. 주요 손잡이:
   - 입장 화면: 제목 `타닥타닥`, 구역 `새 방 만들기`·`입장 코드로 들어가기`·`개인 코드로 다시 들어가기`·`이어서 들어가기`, 입력 `방에서 쓸 이름`·`방 입장 코드 (숫자 8자리)`·`내 개인 코드 (영문·숫자 12자리)`, 버튼 `방 만들기`·`들어가기`·`내 양말 찾기`.
   - 방 화면: 거실 물건 버튼 `창문`·`트리`·`벽난로`·`선물`(선물이 있으면 `선물 N개`), 양말 `<이름>의 양말`(내 것은 `<이름>의 양말 (나)`), 대화창 버튼 `카드 쓰기`·`받은 카드 보기`·`장식 달기`·`선물 남기기`·`선물 열어 보기`·`닫기`. 아래쪽 카드 `방 입장 코드`(버튼 `코드 복사`, 방장만 `코드 바꾸기`), `함께 있는 사람 N명`(방장만 `<이름> 님 내보내기`), `내 개인 코드`(`보기`/`가리기`, `개인 코드 복사`), 링크 `처음 화면으로`.
-- 자동 스크립트(`scripts/card-browsers.mjs`, `scripts/entry-browsers.mjs`, 저장소의 `gift-browsers.mjs`·`decoration-browsers.mjs`)는 헤드리스 Chrome을 임시 프로필로 직접 띄우고 끝나면 지운다. macOS: `export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`. 동시에 돌리면 `CDP_PORT`를 서로 다르게 준다(기본 9339·9338·9337, 입장 화면 스크립트는 9336). `card-browsers.mjs`와 `entry-browsers.mjs`는 입장 화면의 폼부터 화면으로 조작한다. `gift-browsers.mjs`·`decoration-browsers.mjs`는 방 만들기·입장을 페이지 안 `fetch`로 하므로 입장 화면 증명은 따로 한다.
+- 자동 스크립트(`scripts/card-browsers.mjs`, `scripts/entry-browsers.mjs`, 저장소의 `gift-browsers.mjs`·`decoration-browsers.mjs`)는 헤드리스 Chrome을 임시 프로필로 직접 띄우고 끝나면 지운다. macOS: `export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`. 동시에 돌리면 `CDP_PORT`를 서로 다르게 준다(기본 9339·9338·9337. 입장 화면 스크립트는 Chrome이 빈 포트를 골라 필요 없다). `card-browsers.mjs`와 `entry-browsers.mjs`는 입장 화면의 폼부터 화면으로 조작한다. `gift-browsers.mjs`·`decoration-browsers.mjs`는 방 만들기·입장을 페이지 안 `fetch`로 하므로 입장 화면 증명은 따로 한다.
 
 ### 서버 쪽 결과
 
