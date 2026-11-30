@@ -268,7 +268,8 @@ async function scenario(cdp, width, height, mode) {
       for (const p of ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "wordBreak", "overflowWrap", "tabSize"]) mirror.style[p] = style[p];
       Object.assign(mirror.style, { position: "absolute", visibility: "hidden", whiteSpace: "pre-wrap", top: "0", left: "0", boxSizing: "content-box", border: "0",
         width: (field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) + "px" });
-      mirror.textContent = field.value.slice(0, field.selectionEnd);
+      // 커서는 선택에서 움직이는 끝이다: 뒤로 늘린 선택이면 시작점, 아니면 끝점.
+      mirror.textContent = field.value.slice(0, field.selectionDirection === "backward" ? field.selectionStart : field.selectionEnd);
       const marker = document.createElement("span");
       marker.textContent = "\u200b";
       mirror.append(marker);

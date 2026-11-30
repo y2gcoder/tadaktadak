@@ -26,11 +26,10 @@ const OPEN = "2026-12-24T15:00:00.000Z";
 const KEYBOARD = { 844: 336, 568: 253 };
 const SIZES = [[390, 844], [320, 568]];
 const SHORT = "메리 크리스마스!";
-// 입력란 높이보다 긴 글(카드 500자, 선물 200자 안).
-const LONG = {
-  card: Array.from({ length: 9 }, (_, i) => `${i + 1}번째 줄: 올해 같이 보낸 겨울 고마웠어.`).join("\n"),
-  gift: Array.from({ length: 7 }, (_, i) => `${i + 1}번째 줄 따뜻한 겨울`).join("\n"),
-};
+// 짧은 글 뒤에 12줄을 더 쳐서 13줄로 만든다. 줄이 입력란 폭(320에서도) 안에서 끝나야 Shift+↑ 한 번이 정확히 한 줄이다.
+const LONG = Array.from({ length: 12 }, (_, i) => `${i + 2}번째 줄 겨울`).join("\n");
+// 13줄 끝에서 Shift+↑를 8번 → 5번째 줄까지 뒤로 늘린 선택(selectionDirection "backward").
+const UP_PRESSES = 8;
 const TEXT = {
   card: {
     open: (p) => p.locator('button[aria-label="친구의 양말"]').tap(),
@@ -87,7 +86,9 @@ function measure([submitText, summaryWords, alertText]) {
   for (const p of ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "wordBreak", "overflowWrap", "tabSize"]) mirror.style[p] = style[p];
   const textWidth = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   Object.assign(mirror.style, { position: "absolute", visibility: "hidden", whiteSpace: "pre-wrap", top: "0", left: "0", boxSizing: "content-box", width: `${textWidth}px`, border: "0" });
-  mirror.textContent = field.value.slice(0, field.selectionEnd);
+  // 커서는 선택에서 움직이는 끝이다: 뒤로 늘린 선택이면 시작점, 아니면 끝점.
+  const caret = field.selectionDirection === "backward" ? field.selectionStart : field.selectionEnd;
+  mirror.textContent = field.value.slice(0, caret);
   const marker = document.createElement("span");
   marker.textContent = "​";
   mirror.append(marker);
@@ -108,6 +109,9 @@ function measure([submitText, summaryWords, alertText]) {
   const button = (text) => [...d.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
   const pressable = (b) => !!b && whole(b) && hits(b, rect(b).left + rect(b).width / 2, rect(b).top + rect(b).height / 2);
   const caretY = caretTop + lineHeight / 2;
+  // 커서 줄 전체(줄 상자)가 입력란 안쪽(테두리 안)이면서 버튼 줄 위의 보이는 띠 안에 있는지.
+  const lineTopLimit = Math.max(bandTop, tr.top + field.clientTop);
+  const lineBottomLimit = Math.min(bandBottom, tr.top + field.clientTop + field.clientHeight);
   const summary = d.querySelector(".card-composer__summary");
   const alertEl = [...d.querySelectorAll("[role=alert]")].find((a) => a.textContent.trim() === alertText);
   return {
@@ -117,6 +121,8 @@ function measure([submitText, summaryWords, alertText]) {
     // 커서 줄의 가운데가 입력란 안이면서 버튼 줄 위의 보이는 띠 안에 있어야 한다.
     caretVisible: caretY >= Math.max(bandTop, tr.top) && caretY <= Math.min(bandBottom, tr.bottom),
     caretHit: hits(field, caretLeft, caretY),
+    caretLineVisible: caretTop >= lineTopLimit - 1 && caretTop + lineHeight <= lineBottomLimit + 1,
+    selection: { start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection, line: field.value.slice(0, caret).split("\n").length, lines: field.value.split("\n").length },
     submit: pressable(button(submitText)),
     close: pressable(button("닫기")),
     summary: summaryWords === null ? !summary : !!summary && whole(summary) && summaryWords.every((w) => summary.textContent.includes(w)),
@@ -175,6 +181,32 @@ async function scenario(browser, engine, width, height) {
     check(`${tag}→${width}x${small}: ${label} — 입력 뒤`, passes(typed), typed);
   }
 
+  // 보이는 크기에서 13줄 끝에 커서를 두고 브라우저 키(Shift+↑)로 뒤로 늘린 선택을 만든 뒤, 높이만 줄인다.
+  // 판정: 초점·선택 범위·방향이 그대로이고, 움직이는 끝(시작점)의 줄 상자 전체가 입력란 안·버튼 줄 위에 보이며 그 자리를 누르면 입력란이다.
+  // tapFirst면(오류 문구로 초점이 빠진 뒤) 입력란을 탭하고 Cmd+↓로 글 끝에 커서를 둔다.
+  async function selectBackward(label, [submit, summary, alert], { tapFirst }) {
+    await owner.setViewportSize({ width, height });
+    await sleep(200);
+    if (tapFirst) {
+      await field().tap();
+      await owner.keyboard.press("Meta+ArrowDown");
+    }
+    const atEnd = await owner.evaluate(() => { const t = document.querySelector("dialog[open] textarea"); return document.activeElement === t && t.selectionStart === t.value.length && t.selectionEnd === t.value.length; });
+    for (let i = 0; i < UP_PRESSES; i++) await owner.keyboard.press("Shift+ArrowUp");
+    await sleep(150);
+    const before = await owner.evaluate(measure, [submit, summary, alert]);
+    await owner.setViewportSize({ width, height: small });
+    await sleep(300);
+    const after = await owner.evaluate(measure, [submit, summary, alert]);
+    await shot(label);
+    const s0 = before.selection;
+    const s1 = after.selection;
+    const made = atEnd && s0.direction === "backward" && s0.lines === 13 && s0.line === 13 - UP_PRESSES && s0.end > s0.start;
+    const kept = after.focused && s1.start === s0.start && s1.end === s0.end && s1.direction === s0.direction;
+    check(`${tag}: ${label} — 글 끝에서 키로 만든 선택(13줄, 움직이는 끝 ${s0.line}번째 줄, backward)`, made, { atEnd, selection: s0 });
+    check(`${tag}→${width}x${small}: ${label} — 높이 축소 뒤 초점·범위·방향 그대로, 움직이는 끝 줄 전체 보임`, made && kept && after.caretLineVisible && passes(after), after);
+  }
+
   for (const kind of ["card", "gift"]) {
     const t = TEXT[kind];
     await owner.setViewportSize({ width, height });
@@ -182,7 +214,8 @@ async function scenario(browser, engine, width, height) {
     await owner.waitForFunction((x) => document.querySelector("dialog[open] h2")?.textContent === x, t.title);
     const looks = [t.submit, t.summary, null];
     await keyboardWrite(SHORT, `${kind} 짧은 글`, looks);
-    await keyboardWrite("\n" + LONG[kind], `${kind} 긴 글(커서 끝)`, looks, { realKey: true });
+    await keyboardWrite("\n" + LONG, `${kind} 13줄 타이핑(커서 끝)`, looks, { realKey: true });
+    await selectBackward(`${kind} 13줄 끝에서 Shift+↑×${UP_PRESSES} 역방향 선택`, looks, { tapFirst: false });
 
     // 응답 유실: 서버에는 저장되고 화면은 실패를 본다. 오류가 남은 채로 다시 입력란을 탭해 고친다.
     let drop = true;
@@ -196,6 +229,7 @@ async function scenario(browser, engine, width, height) {
     await owner.setViewportSize({ width, height });
     await press(t.submit);
     await owner.locator("dialog[open] [role=alert]", { hasText: t.lost }).waitFor();
+    await selectBackward(`${kind} 응답 유실 뒤 Shift+↑×${UP_PRESSES} 역방향 선택`, [t.submit, t.summary, t.lost], { tapFirst: true });
     await keyboardWrite(" 덧붙임", `${kind} 응답 유실 오류가 남은 채로 입력`, [t.submit, t.summary, t.lost]);
     await owner.unroute(t.path);
     await owner.setViewportSize({ width, height });

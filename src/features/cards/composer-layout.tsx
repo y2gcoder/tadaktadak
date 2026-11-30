@@ -62,6 +62,7 @@ function revealFocusedField(panel: HTMLElement): void {
 
 // 입력란이 낮아져도 브라우저는 입력란 안을 커서 자리로 다시 스크롤하지 않는다(같은 선택을 다시 지정해도 마찬가지다).
 // 같은 글꼴·줄바꿈 폭의 숨은 상자로 커서 줄 위치를 재고, 커서 줄이 입력란 밖이면 입력란 안만 스크롤한다. 초점과 선택은 건드리지 않는다.
+// 커서는 선택에서 움직이는 끝이다. Shift+↑처럼 뒤로 늘린 선택(backward)이면 시작점, 아니면 끝점.
 function revealCaret(field: HTMLTextAreaElement): void {
   const style = getComputedStyle(field);
   const paddingTop = parseFloat(style.paddingTop);
@@ -81,7 +82,8 @@ function revealCaret(field: HTMLTextAreaElement): void {
     padding: "0",
     width: `${field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)}px`,
   });
-  mirror.textContent = field.value.slice(0, field.selectionEnd);
+  const caret = field.selectionDirection === "backward" ? field.selectionStart : field.selectionEnd;
+  mirror.textContent = field.value.slice(0, caret);
   const marker = mirror.appendChild(document.createElement("span"));
   marker.textContent = "​";
   document.body.append(mirror);
