@@ -21,6 +21,9 @@ const SELECT_COLUMNS = "id, participant_id, kind, x, y, version, updated_at";
 const LINK_EXISTS = `exists (
   select 1 from participant_sessions where session_id = ? and room_id = ? and participant_id = ?
 )`;
+const ACTIVE_DECORATION = `exists (
+  select 1 from participants where id = d.participant_id and removed_at is null
+)`;
 
 // /api/rooms/:roomId/decorations[/:decorationId] 요청이면 응답을, 아니면 null을 돌려준다(index.ts가 404로 처리).
 export async function routeDecorations(request: Request, env: Env, pathname: string): Promise<Response | null> {
@@ -58,8 +61,7 @@ async function listDecorations(request: Request, db: D1Database, roomId: string)
   if (!session) return apiError(404, "room_not_found");
   const { results } = await db.prepare(
     `select d.* from participant_sessions ps
-       left join (decorations d join participants p on p.id = d.participant_id and p.removed_at is null)
-         on d.room_id = ps.room_id
+       left join decorations d on d.room_id = ps.room_id and ${ACTIVE_DECORATION}
       where ps.session_id = ? and ps.room_id = ?
       order by d.created_at, d.id`,
   ).bind(session.id, roomId)
@@ -84,7 +86,7 @@ async function addDecoration(request: Request, db: D1Database, roomId: string): 
   if (!isDecorationId(body.id) || !isDecorationKind(body.kind) || !position) return apiError(400, "invalid_decoration");
 
   const now = new Date().toISOString();
-  const [inserted, current] = await db.batch<DecorationRow & { room_id: string }>([
+  const [inserted, current] = await db.batch<DecorationRow>([
     db
       .prepare(
         `insert into decorations (id, room_id, participant_id, kind, x, y, created_at, updated_at)
@@ -93,7 +95,7 @@ async function addDecoration(request: Request, db: D1Database, roomId: string): 
       )
       .bind(body.id, roomId, participantId, body.kind, position.x, position.y, now, now, sessionId, roomId, participantId),
     db.prepare(
-      `select ${SELECT_COLUMNS}, room_id from decorations where id = ? and room_id = ? and participant_id = ? and ${LINK_EXISTS}`,
+      `select ${SELECT_COLUMNS} from decorations where id = ? and room_id = ? and participant_id = ? and ${LINK_EXISTS}`,
     ).bind(body.id, roomId, participantId, sessionId, roomId, participantId),
   ]);
   const row = current?.results[0];
@@ -148,8 +150,7 @@ async function decorationFailure(
 ): Promise<Response> {
   const row = await db.prepare(
     `select d.participant_id from participant_sessions ps
-       left join (decorations d join participants p on p.id = d.participant_id and p.removed_at is null)
-         on d.room_id = ps.room_id and d.id = ?
+       left join decorations d on d.room_id = ps.room_id and d.id = ? and ${ACTIVE_DECORATION}
       where ps.session_id = ? and ps.room_id = ? and ps.participant_id = ?`,
   ).bind(decorationId, sessionId, roomId, participantId).first<{ participant_id: string | null }>();
   if (!row) return apiError(404, "room_not_found");

@@ -15,15 +15,16 @@ const CURRENT_TIME = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 // 요청한 세션의 참여자(me)가 받은 카드. 수신자 확인은 이 조인 조건(c.recipient_id = me.participant_id)이 하므로
 // 발신자, 같은 방의 다른 참여자, 다른 방 세션에는 행이 생기지 않는다. 공개 시각 전에도 카드 행을 붙이지 않는다.
-// 내보내기(#11): 내보낸 참여자는 여기서 me_p로, 내보낸 참여자가 보낸 카드는 sender로 거르면 목록과 열람에서 함께 사라진다
-// (worker/rooms.ts의 loadRoomState와 같은 participants 경계).
+// 내보낸 수신자는 요청 권한을 잃고, 내보낸 발신자의 카드는 목록과 단건 조회에서 함께 빠진다.
 // cardCondition은 카드 행에 붙는 조건이다(한 장 열기의 c.id = ?). 바인딩 순서는 cardCondition, 공개 시각, 세션, 방이다.
 function receivedCards(cardCondition = ""): string {
   return `
   from participant_sessions me
-  join participants me_p on me_p.id = me.participant_id and me_p.room_id = me.room_id
-  left join (cards c join participants sender on sender.id = c.sender_id and sender.room_id = c.room_id)
+  join participants me_p on me_p.id = me.participant_id and me_p.room_id = me.room_id and me_p.removed_at is null
+  left join cards c
     on c.room_id = me.room_id and c.recipient_id = me.participant_id ${cardCondition} and ${CURRENT_TIME} >= ?
+   and exists (select 1 from participants where id = c.sender_id and room_id = c.room_id and removed_at is null)
+  left join participants sender on sender.id = c.sender_id and sender.room_id = c.room_id
  where me.session_id = ? and me.room_id = ?`;
 }
 

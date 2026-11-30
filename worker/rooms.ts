@@ -107,7 +107,7 @@ export async function joinRoom(request: Request, env: Env): Promise<Response> {
   }
 
   const state = await loadRoomState(env.DB, session, room.id);
-  if (!state) return apiError(404, "room_not_found");
+  if (state?.me.id !== participantId) return apiError(404, "room_not_found");
   return json({ ...state, rejoined: false } satisfies JoinResponse, {
     status: 201,
     headers: cookie ? { "Set-Cookie": cookie } : undefined,

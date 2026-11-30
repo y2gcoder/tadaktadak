@@ -109,6 +109,7 @@ node scripts/room-flow.mjs "$base" "$state" || fail "방 여정 점검 실패"
 node scripts/card-flow.mjs "$base" "$state" || fail "카드 여정 점검 실패"
 # 트리 장식(#8): 달기·옮기기·떼기, 동시 저장, 다른 참여자·다른 방 거절, 재방문. 모두 ok여야 통과.
 node scripts/decoration-flow.mjs "$base" || fail "트리 장식 여정 점검 실패"
+node scripts/room-management-flow.mjs "$base" "$mode" || fail "방장 관리 여정 점검 실패"
 
 # 검사하는 동안 응답한 것이 끝까지 이 서버였는지 확인한다.
 kill -0 "$server" 2>/dev/null || fail "검사 도중 서버가 끝났습니다"

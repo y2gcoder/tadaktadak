@@ -33,6 +33,7 @@ mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
 - 화면 경로: `/` 입장(방 만들기, 입장 코드로 들어가기, 개인 코드로 다시 들어가기, 이어서 들어가기), `/rooms/:roomId` 방(방 입장 코드, 내 개인 코드)
 - API: `POST /api/rooms`, `POST /api/rooms/join`, `POST /api/rooms/reenter`, `GET /api/rooms/:roomId`, `GET /api/rooms/:roomId/personal-code`, `GET /api/me/rooms`. 신원은 HttpOnly 세션 쿠키(`tadak_session`)로 서버가 정하고, 방 데이터와 개인 코드는 그 세션이 방 참여자일 때만 준다
 - 두 가지 코드: **방 입장 코드**(숫자 8자리, 방 전체가 공유, 새 참여자 입장에만 씀)와 **개인 재입장 코드**(영문·숫자 12자리 `XXXX-XXXX-XXXX`, 참여자 한 명만 앎). 다른 브라우저에서는 개인 코드 하나만 넣으면 서버가 참여자와 방을 찾아 잇는다(방 입장 코드가 바뀌어도 된다). 그 브라우저가 그 방에 이미 다른 참여자로 들어와 있으면 연결을 바꾸지 않고 409로 알린다. 개인 코드는 DB에 원문 없이 전역 고유 해시(찾기용)와 세션 쿠키로만 풀리는 암호문(원래 브라우저에서 다시 보기용)으로 둔다(`migrations/0002_personal_codes.sql`). 별도 비밀값은 필요 없다
+- 방장 관리 API: `POST /api/rooms/:roomId/invite-code`는 현재 코드(`{code}`)를 받아 입장 코드를 교체하고, `DELETE /api/rooms/:roomId/participants/:participantId`는 참여자의 이 방 연결과 개인 코드를 무효화한다. 내보낸 참여자의 양말·장식·카드는 방에서 숨긴다.
 - 카드 전송 API: `POST /api/rooms/:roomId/cards`. 한국 시간 2026년 12월 25일 0시부터 새 전송을 거절한다.
 - 받은 카드 API: `GET /api/rooms/:roomId/cards`(목록, 본문 없음), `GET /api/rooms/:roomId/cards/:cardId`(한 장의 본문). 같은 시각(D1의 현재 시각) 전에는 잠김 상태만 주고, 그 뒤에는 세션의 참여자가 받는 사람인 카드만 준다. 발신자와 다른 참여자에게는 본문을 주지 않는다. 마감·공개 경계만 검증하려면 `mise exec -- node scripts/card-flow.mjs`를 실행한다
 - 공개 전후 화면을 브라우저로 확인하려면 `mise run build && mise exec -- node scripts/clock-server.mjs [port] [clock-file]`로 빌드한 Worker를 임시 SQLite와 정해 둔 서버 시각에 띄운다(검증 전용, 127.0.0.1만, 배포물에 들어가지 않음)
