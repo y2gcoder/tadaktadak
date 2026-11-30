@@ -8,8 +8,8 @@
 //                                   wrangler d1 list --json 결과에서 운영 설정의 D1 ID가 tadaktadak D1 하나와 정확히 같은지 확인한다.
 //   node scripts/deploy.ts deployed <wrangler-output-file>
 //                                   wrangler deploy의 출력 파일(WRANGLER_OUTPUT_FILE_PATH)에서 새 버전이 기대한 workers.dev 주소
-//                                   하나에만 배포됐는지 확인한다.
-//   node scripts/deploy.ts health   기대한 workers.dev 주소에 GET / 와 GET /api/health를 보내 앱 셸과 D1 연결을 확인한다(쓰기 없음).
+//                                   하나를 대상으로 기록했는지 확인한다.
+//   node scripts/deploy.ts health   공개 도메인과 workers.dev의 앱 셸(GET /), D1(GET /api/health)을 확인한다(쓰기 없음).
 // 입력(환경 변수): GITHUB_REF, GITHUB_EVENT_NAME, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, WORKERS_DEV_URL.
 // 계정·D1 ID는 비밀이 아니지만 공개 저장소의 Actions 기록에 남기지 않으려고 길이만 출력한다. API 토큰은 읽지 않는다.
 // 판정: 모두 맞으면 종료 코드 0, 하나라도 어긋나면 이유를 출력하고 1.
@@ -23,6 +23,7 @@ export const WORKER_NAME = "tadaktadak";
 export const D1_BINDING = "DB";
 export const D1_DATABASE_NAME = "tadaktadak";
 export const MAIN_REF = "refs/heads/main";
+const PUBLIC_SITE_URL = "https://tadaktadak.app";
 
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -110,9 +111,9 @@ export function checkBuiltConfig(config: WorkerConfig, configDir: string): void 
   if (!assets || !isFile(resolve(assets, "index.html")) || !readFileSync(resolve(assets, "index.html"), "utf8").includes('<div id="root"></div>')) {
     fail("빌드한 정적 자산(index.html 앱 셸)이 없습니다");
   }
-  if (config.workers_dev !== true) fail("workers_dev가 true가 아닙니다(첫 배포는 workers.dev 주소만 씁니다)");
+  if (config.workers_dev !== true) fail("workers_dev가 true가 아닙니다(기존 주소를 유지해야 합니다)");
   if (config.preview_urls !== false) fail("preview_urls가 false가 아닙니다");
-  if (config.route !== undefined || (config.routes?.length ?? 0) > 0) fail("route·routes가 있습니다(DNS·커스텀 도메인은 쓰지 않습니다)");
+  if (config.route !== undefined || (config.routes?.length ?? 0) > 0) fail("route·routes가 있습니다(커스텀 도메인은 대시보드에서 연결합니다)");
   // 자동 생성(provisioning) 대상이 될 수 있는 바인딩은 D1 하나뿐이어야 한다.
   if ((config.kv_namespaces?.length ?? 0) > 0 || (config.r2_buckets?.length ?? 0) > 0) fail("KV·R2 바인딩이 있습니다. 운영 ID를 넣는 방법을 먼저 정하세요");
   const d1 = config.d1_databases ?? [];
@@ -221,7 +222,7 @@ export async function waitHealthy(
       log(`ok    ${url}/ 앱 셸, /api/health Worker·D1 ok (${attempt}번째)`);
       return;
     }
-    log(`wait  ${problem} (${attempt}/${attempts})`);
+    log(`wait  ${url} ${problem} (${attempt}/${attempts})`);
     if (attempt < attempts) await new Promise((done) => setTimeout(done, intervalMs));
   }
   fail(`배포 주소가 ${attempts}번 안에 정상 응답하지 않았습니다`);
@@ -234,10 +235,10 @@ async function main(argv: string[], env: Env): Promise<void> {
   const [command, arg] = argv;
   if (command === "config") {
     const { url } = prepare(env, built, production);
-    console.log(`ok    빌드 설정 확인: Worker ${WORKER_NAME}, D1 ${D1_BINDING}(${D1_DATABASE_NAME}), workers.dev만, KV·R2·routes 없음`);
+    console.log(`ok    빌드 설정 확인: Worker ${WORKER_NAME}, D1 ${D1_BINDING}(${D1_DATABASE_NAME}), workers.dev 유지, 배포 설정에 KV·R2·routes 없음`);
     console.log(`ok    ${production} 작성: account_id ${env.CLOUDFLARE_ACCOUNT_ID?.trim().length}자, database_id ${env.CLOUDFLARE_D1_DATABASE_ID?.trim().length}자`);
     console.log(`ok    배포 주소 ${url}`);
-    if (env.GITHUB_OUTPUT) writeFileSync(env.GITHUB_OUTPUT, `url=${url}\nconfig=${production}\n`, { flag: "a" });
+    if (env.GITHUB_OUTPUT) writeFileSync(env.GITHUB_OUTPUT, `url=${url}\npublic_url=${PUBLIC_SITE_URL}\nconfig=${production}\n`, { flag: "a" });
   } else if (command === "deployed" && arg) {
     const version = checkDeployed(arg, workersDevUrl(env));
     console.log(`ok    ${WORKER_NAME} 새 버전 ${version} → ${workersDevUrl(env)}`);
@@ -250,6 +251,7 @@ async function main(argv: string[], env: Env): Promise<void> {
     console.log(`ok    Worker 토큰으로 ${WORKER_NAME} 배포 기록을 읽음`);
   } else if (command === "health") {
     await waitHealthy(workersDevUrl(env));
+    await waitHealthy(PUBLIC_SITE_URL);
   } else {
     console.error("사용법: node scripts/deploy.ts config | deployments <list.json> | d1-target <list.json> | deployed <wrangler-output-file> | health");
     process.exit(2);
