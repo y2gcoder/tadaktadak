@@ -29,6 +29,9 @@ export type LivingRoomProps = {
   // 트리 아래 선물(#25): 그림 위에 놓인 상자와, 선물 이름표·대화창의 문장과 동작.
   giftBoxes?: ReactNode;
   gifts?: { label: string; description: string; actions: readonly RoomAction[] };
+  // 제목 줄 오른쪽(없으면 참여자 수)과 제목 아래 방 메뉴(#33). 거실 그림 밖이라 물건의 누르는 영역과 겹치지 않는다.
+  titleAside?: ReactNode;
+  menu?: ReactNode;
 };
 
 export type RoomAction = { label: string; onSelect: () => void };
@@ -45,6 +48,8 @@ export function LivingRoom({
   onDecorateTree,
   giftBoxes,
   gifts,
+  titleAside,
+  menu,
 }: LivingRoomProps) {
   const titleId = useId();
   const dialogTitleId = useId();
@@ -120,8 +125,9 @@ export function LivingRoom({
           <p className="winter-room__brand">타닥타닥</p>
           <div className="winter-room__title-row">
             <h1 id={titleId}>{name}</h1>
-            <p>참여자 {participants.length}명</p>
+            {titleAside ?? <p>참여자 {participants.length}명</p>}
           </div>
+          {menu}
         </header>
 
         <div className="winter-room__scene">

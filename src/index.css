@@ -52,7 +52,6 @@ a {
 }
 
 .entry-title p,
-.room-header p,
 .hint {
   color: var(--muted);
 }
@@ -197,11 +196,7 @@ button:disabled {
   align-items: center;
 }
 
-/* 개인 재입장 코드(src/features/reentry/). 방 입장 코드와 섞이지 않게 글꼴과 테두리를 다르게 한다. */
-.personal-code {
-  border-style: dashed;
-}
-
+/* 개인 재입장 코드(src/features/reentry/). 방 입장 코드와 섞이지 않게 글꼴을 다르게 한다(방 메뉴 대화창의 칸은 room-menu.css). */
 .personal-code-value {
   font-family: ui-monospace, monospace;
   font-size: 1.375rem;

@@ -11,9 +11,11 @@ import { GiftComposer } from "../gifts/GiftComposer";
 import { GiftShelf } from "../gifts/GiftShelf";
 import { useGifts } from "../gifts/useGifts";
 import { LivingRoom } from "../living-room/LivingRoom";
+import { isFreshEntry } from "../reentry/fresh-entry";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { CopyCodeButton } from "./CopyCodeButton";
 import { RoomManagementDialog, type ManagementAction } from "./RoomManagementDialog";
+import { RoomDoorLink, RoomMenu, RoomPanel, type RoomPanelKind } from "./RoomMenu";
 
 type Load = { state: "loading" } | { state: "ready"; room: RoomState } | { state: "denied" } | { state: "error" };
 const ROOM_POLL_MS = 3000;
@@ -105,10 +107,41 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
   const tree = useTreeDecorations({ roomId: room.id, meId: me.id, participants });
   const gifts = useGifts(room.id);
   const [giftView, setGiftView] = useState<"compose" | "shelf" | null>(null);
+  const [panel, setPanel] = useState<RoomPanelKind | null>(null);
+  const [freshEntry] = useState(() => isFreshEntry());
+  // 대화창을 연 버튼. 닫을 때 이 버튼으로 초점을 돌려준다. 터치로 누르면 버튼에 초점이 가지 않는 브라우저(WebKit)에서는
+  // 브라우저가 돌려줄 곳이 문서나 바깥 대화창이 되기 때문이다.
+  const panelTrigger = useRef<HTMLElement | null>(null);
+  const actionTrigger = useRef<HTMLElement | null>(null);
+
+  function openPanel(next: RoomPanelKind, trigger: HTMLElement) {
+    panelTrigger.current = trigger;
+    setPanel(next);
+  }
+
+  function closePanel() {
+    setPanel(null);
+    panelTrigger.current?.focus();
+  }
+
+  function startAction(next: ManagementAction, trigger: HTMLElement) {
+    actionTrigger.current = trigger;
+    setAction(next);
+  }
+
+  // 확인 창을 취소(취소·Esc)하면 그 창을 연 코드 바꾸기·내보내기 버튼으로 돌아간다.
+  function cancelAction() {
+    setAction(null);
+    actionTrigger.current?.focus();
+  }
 
   function managementComplete(next: RoomState) {
-    if (action?.type === "rotate") setCodeNotice("입장 코드를 바꿨어요.");
+    if (action?.type === "rotate") {
+      setCodeNotice("입장 코드를 바꿨어요.");
+      actionTrigger.current?.focus();
+    }
     if (action?.type === "remove") {
+      // 누른 내보내기 버튼은 목록에서 사라지므로 참여자 대화창 제목(새 인원수)으로 초점을 옮긴다.
       setParticipantNotice(`${action.participant.name} 님을 내보냈어요.`);
       participantsTitle.current?.focus();
     }
@@ -120,6 +153,8 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
     <main data-room-id={room.id}>
       <LivingRoom
         name="겨울 거실"
+        titleAside={<RoomDoorLink />}
+        menu={<RoomMenu participantCount={participants.length} freshEntry={freshEntry} onOpen={openPanel} />}
         participants={participants}
         currentParticipantId={me.id}
         onWriteCard={setRecipientId}
@@ -146,37 +181,37 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
       {recipient && <CardComposer roomId={room.id} recipient={recipient} onClose={() => setRecipientId(null)} />}
       {tree.editor}
       {readingCards && <CardInbox roomId={room.id} participants={participants} onClose={() => setReadingCards(false)} />}
-      {me.role === "owner" && action && (
-        <RoomManagementDialog state={state} action={action} onClose={() => setAction(null)} onComplete={managementComplete} />
-      )}
 
-      <div className="shell">
-        <header className="room-header">
-          <p>
-            <strong>{me.name}</strong> 이름으로 들어왔어요.
-          </p>
-        </header>
-
-        <section className="card" aria-labelledby="room-code-title">
-          <h2 id="room-code-title">방 입장 코드</h2>
-          <p className="hint">함께할 사람에게 보내는 숫자 8자리 코드예요. 이 코드를 아는 사람만 새로 들어올 수 있어요.</p>
+      {panel === "invite" && (
+        <RoomPanel kind="invite" title="초대하기" onClose={closePanel}>
+          <p className="hint">함께할 사람에게 아래 방 입장 코드를 보내 주세요. 이 숫자 8자리 코드를 아는 사람만 새로 들어올 수 있어요.</p>
+          <p className="room-panel__label">방 입장 코드</p>
           <div className="code-row">
             <p className="room-code">{formatCode(room.code)}</p>
             <CopyCodeButton key={room.code} code={room.code} />
             {me.role === "owner" && (
-              <button type="button" className="secondary-button" aria-haspopup="dialog" onClick={() => {
+              <button type="button" className="secondary-button" aria-haspopup="dialog" onClick={(event) => {
                 setCodeNotice("");
-                setAction({ type: "rotate", code: room.code });
+                startAction({ type: "rotate", code: room.code }, event.currentTarget);
               }}>코드 바꾸기</button>
             )}
           </div>
+          {me.role === "owner"
+            ? <p className="hint">코드를 바꾸면 이전 코드로는 새로 들어올 수 없어요. 이미 들어온 사람은 그대로예요.</p>
+            : <p className="hint">입장 코드는 방장만 바꿀 수 있어요.</p>}
           <p className="hint management-status" role="status">{codeNotice}</p>
-        </section>
-
-        <PersonalCodeCard roomId={room.id} />
-
-        <section className="card" aria-labelledby="participants-title">
-          <h2 id="participants-title" ref={participantsTitle} tabIndex={-1}>함께 있는 사람 {participants.length}명</h2>
+        </RoomPanel>
+      )}
+      {panel === "personal" && (
+        <RoomPanel kind="personal" title="내 개인 코드" onClose={closePanel}>
+          <PersonalCodeCard roomId={room.id} fresh={freshEntry} />
+        </RoomPanel>
+      )}
+      {panel === "people" && (
+        <RoomPanel kind="people" title={`함께 있는 사람 ${participants.length}명`} titleRef={participantsTitle} onClose={closePanel}>
+          <p className="hint">
+            <strong>{me.name}</strong> 이름으로 들어왔어요.{me.role === "owner" ? " 방장은 다른 참여자를 내보낼 수 있어요." : ""}
+          </p>
           <ul className="participants">
             {participants.map((p) => (
               <li key={p.id}>
@@ -189,9 +224,9 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
                     className="secondary-button participant-remove"
                     aria-label={`${p.name} 님 내보내기`}
                     aria-haspopup="dialog"
-                    onClick={() => {
+                    onClick={(event) => {
                       setParticipantNotice("");
-                      setAction({ type: "remove", participant: p });
+                      startAction({ type: "remove", participant: p }, event.currentTarget);
                     }}
                   >
                     내보내기
@@ -201,10 +236,12 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
             ))}
           </ul>
           <p className="hint management-status" role="status">{participantNotice}</p>
-        </section>
-
-        <HomeLink />
-      </div>
+        </RoomPanel>
+      )}
+      {/* 확인 창은 방 메뉴 대화창 위에 열린다. */}
+      {me.role === "owner" && action && (
+        <RoomManagementDialog state={state} action={action} onClose={cancelAction} onComplete={managementComplete} />
+      )}
     </main>
   );
 }
