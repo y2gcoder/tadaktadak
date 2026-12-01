@@ -176,6 +176,71 @@ async function verifyCase(browser, engine, viewport, scenario) {
   }
 }
 
+async function verifyNetworkRecovery(browser, engine, viewport) {
+  const label = `${engine} 네트워크 회복`;
+  const probeCode = "03721468";
+  const context = await browser.newContext({ viewport, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    let offline = false;
+    let blockedChunks = 0;
+    const requestIds = [];
+    const interrupted = [];
+    const delivered = [];
+    await context.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin === collector) {
+        const envelope = { url, raw: request.postData(), method: request.method(), headers: await request.allHeaders() };
+        if (offline) {
+          interrupted.push(envelope);
+          return route.abort("failed");
+        }
+        delivered.push(envelope);
+        return route.fulfill({ status: 200, body: "{}", headers: { "access-control-allow-origin": "*" } });
+      }
+      if (url.origin !== base) return route.abort();
+      if (url.pathname === "/api/rooms" && request.method() === "POST") {
+        requestIds.push(request.headers()["x-tadak-request-id"]);
+        return route.abort("failed");
+      }
+      if (offline && url.pathname.startsWith("/assets/") && url.pathname.endsWith(".js")) {
+        blockedChunks++;
+        return route.abort("failed");
+      }
+      return route.continue();
+    });
+    await page.goto(`${base}/#invite=${probeCode}`, { waitUntil: "networkidle" });
+    await page.waitForURL((url) => url.hash === "#entry-join");
+    // 수집 시점에도 fragment가 남은 경우를 시험한다. hashchange 없이 주소만 바꾸므로 입장 폼은 그대로다.
+    await page.evaluate((code) => history.replaceState(history.state, "", `/#invite=${code}`), probeCode);
+    const form = page.locator("#entry-create");
+    const submit = form.getByRole("button", { name: "방 만들기" });
+    await form.getByRole("textbox", { name: "방에서 쓸 이름" }).fill(testName);
+    offline = true;
+    await submit.tap();
+    await form.getByRole("alert").filter({ hasText: scenarios.fetch.message }).waitFor();
+    for (let attempt = 0; !blockedChunks && !interrupted.length && attempt < 120; attempt++) await delay(50);
+    assert.ok(blockedChunks > 0 || interrupted.length === 1, label + " 첫 장애에서 SDK 청크 또는 수집기 요청 중단");
+    assert.equal(delivered.length, 0, label + " 첫 장애 때 수집 완료 건수");
+    offline = false;
+    await submit.tap();
+    for (let attempt = 0; !delivered.length && attempt < 120; attempt++) await delay(50);
+    assert.equal(requestIds.length, 2, label + " 방 만들기 요청 두 건");
+    assert.equal(delivered.length, 1, label + " 회복 뒤 수집 완료 건수");
+    assert.ok(requestIds.every((id) => requestIdPattern.test(id)) && requestIds[0] !== requestIds[1], label + " 서로 다른 요청 ID");
+    assert.equal(interrupted.length, 1, label + " 이미 시작한 SDK의 전송 시도");
+    for (const [envelope, id] of [[interrupted[0], requestIds[0]], [delivered[0], requestIds[1]]]) {
+      verifyEnvelope(envelope, id, "fetch", label);
+      assert.ok(!JSON.stringify(envelope).includes(probeCode), label + " 초대 코드 비노출");
+    }
+    assert.ok(new URL(page.url()).hash === `#invite=${probeCode}`, label + " 오류 관측 중 주소에 초대 fragment 유지");
+    console.log("ok", label, "첫 수집 요청 중단, 다음 실패 envelope 1건, 초대 코드·Referer 비노출");
+  } finally {
+    await context.close();
+  }
+}
+
 async function verifyRequestIdHeaders() {
   const validId = "12345678-9abc-4def-8abc-def012345678";
   const invalidIds = [privateMarker, validId.toUpperCase(), validId.replace("-4", "-3"), validId.replace("-8", "-7"), `${validId}, ${validId}`];
@@ -212,6 +277,12 @@ for (const [name, engine, viewport] of [
   const browser = await engine.launch();
   try {
     for (const scenario of Object.keys(scenarios)) await verifyCase(browser, name, viewport, scenario);
+    if (mode !== "--no-dsn") {
+      await verifyNetworkRecovery(browser, name, viewport).catch((error) => {
+        console.error("FAIL", error.message);
+        process.exitCode = 1;
+      });
+    }
   } finally {
     await browser.close();
   }

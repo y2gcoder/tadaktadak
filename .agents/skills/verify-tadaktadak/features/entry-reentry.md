@@ -80,4 +80,6 @@ $H stop "$run"
 
 실행마다 빈 포트와 새 임시 SQLite를 쓴다. Chromium 390×844·WebKit 320×568에서 방 화면 진입과 400 안내가 그대로이고 Worker의 201 로그는 저장 완료, 400 로그는 미저장으로 남아야 한다. 화면에 응답을 전달하기 전에 연결을 끊거나 201 본문만 깨뜨리면 실제 Worker의 201과 Sentry envelope 한 건의 요청 ID가 같아야 한다. 정상·400·일반 자바스크립트 예외에는 전송이 없고, DSN이 없는 빌드에서는 모든 전송이 없어야 한다. 스크립트는 실제 envelope와 수집 HTTP 요청에서 허용 필드, URL·쿠키·Referrer 비노출, 정상·누락·잘못된 요청 ID를 판정한다. 모든 줄이 `ok`이고 두 실행의 `rooms`·`participants`가 각각 6행이면 통과다. 공개 보고에는 판정과 행 수만 싣는다.
 
+가짜 DSN 빌드의 네트워크 회복 판정은 초대 주소로 앱을 연 뒤 첫 방 만들기 API 요청과 새 JS 청크·수집기 요청을 차단한다. 차단을 풀고 같은 탭에서 방 만들기 API만 다시 끊으면 두 번째 요청 ID의 envelope 한 건이 수집되어야 한다. 보고 시점까지 합성 초대 fragment를 주소에 남겨 두고, 중단한 첫 수집 요청과 회복 뒤 수집 요청 양쪽의 envelope·Referer에 코드가 없음을 확인한다.
+
 운영 적용 뒤 실제 iPhone에서 Wi-Fi를 끄고 5G로 Safari를 연 뒤 Mac의 Safari Web Inspector **Network**에서 `POST /api/rooms`를 본다. iOS·Safari 버전, 시도 시각, 응답 상태·헤더 수신 여부, 오류 단계, `X-Tadak-Request-Id`를 적고 Worker 완료 로그와 Sentry 이벤트를 대조한다. Worker 상세 로그의 자동 메타데이터와 Sentry 이벤트에서도 민감 필드 비노출을 확인한다. 운영 확인은 테스트 기기와 프로젝트에서 승인된 경우에 실행한다. [Safari 원격 검사 설정](https://webkit.org/web-inspector/enabling-web-inspector/)
