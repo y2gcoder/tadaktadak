@@ -58,6 +58,14 @@ const dimensions = (canvas) => canvas.evaluate(({ width, height }) => [width, he
 const frameCanvas = (page) => page.locator(".photo-frame canvas");
 const detailRequest = ({ url }) => url.endsWith("/detail");
 
+function waitForFrame(page, expected) {
+  return page.waitForFunction((values) => {
+    const canvas = document.querySelector(".photo-frame canvas");
+    return canvas && canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data
+      .every((value, i) => value === values[i]);
+  }, expected);
+}
+
 async function pictureLayout(page, canvas, width, height) {
   const geometry = await canvas.evaluate((node) => {
     const dialog = node.closest("dialog");
@@ -295,6 +303,9 @@ async function scenario(browser, engine, width, height) {
     await gallery(owner).getByRole("alert").filter({ hasText: "걸었는지 확인하지 못했어요" }).waitFor();
     assert.equal(accepted, 201);
     await owner.unroute(match, loseSave);
+    // Verify the closed room has polled the new photo before opening the now-current selection.
+    await waitForFrame(guest, groupThumb);
+    assert.equal(guestNet.filter(detailRequest).length, 0);
     await key(frame(guest));
     await gallery(guest).getByText("6장이 모두 걸려 있어요.", { exact: false }).waitFor();
     await credit(guest, "겨울이").waitFor();
@@ -305,11 +316,7 @@ async function scenario(browser, engine, width, height) {
     assert.ok(await button(gallery(guest), "사진 고르기").isDisabled());
     await shot(guest, tag + "-06-full");
     // Wait for the writer's normal poll to include the stored photo even though its PUT response was lost.
-    await owner.waitForFunction((expected) => {
-      const canvas = document.querySelector(".photo-frame canvas");
-      return canvas && canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data
-        .every((value, i) => value === expected[i]);
-    }, groupThumb);
+    await waitForFrame(owner, groupThumb);
     await touch(button(gallery(owner), "액자에 걸기"));
     await gallery(owner).getByText("사진을 걸었어요.").waitFor();
     const attempts = ownerNet.filter(({ method }) => method === "PUT").slice(-2);
@@ -354,6 +361,9 @@ async function scenario(browser, engine, width, height) {
     assert.deepEqual(await dimensions(credit(owner, "겨울이")), [64, 48]);
     assert.deepEqual(await pixels(credit(owner, "겨울이")), await pixels(frameCanvas(owner)));
     await shot(owner, tag + "-07-v1-detail");
+    await touch(button(gallery(owner), "다음 사진"));
+    await credit(owner, "겨울이").waitFor();
+    assert.deepEqual(await dimensions(credit(owner, "겨울이")), [188, 256]);
     await closePhoto(owner, touch);
     ok("v1 클라이언트로 건 64×48 사진과 새 사진을 섞어 원래 픽셀로 열람");
     assert.deepEqual([...ownerOriginals, ...guestOriginals], []);
