@@ -8,6 +8,9 @@ import type {
   ReenterRequest,
   RoomState,
 } from "../../shared/rooms";
+import { ROOM_CREATE_REQUEST_ID } from "../../shared/room-create-observability.ts";
+import { randomUuid } from "../../shared/uuid.ts";
+import { reportRoomCreateFailure } from "./room-create-observability.ts";
 
 // 화면에서 부르는 방 API. 신원은 서버가 HttpOnly 세션 쿠키로 요청자의 신원을 정한다.
 export class ApiFailure extends Error {
@@ -23,21 +26,36 @@ export class ApiFailure extends Error {
   }
 }
 
-async function request<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+  roomCreate?: { requestId: string; startedAt: number },
+): Promise<T> {
+  const headers = body === undefined ? undefined : new Headers({ "Content-Type": "application/json" });
+  if (roomCreate) headers?.set(ROOM_CREATE_REQUEST_ID, roomCreate.requestId);
   let res: Response;
   try {
     res = await fetch(path, {
       method,
       signal,
       credentials: "same-origin",
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (error) {
     if (signal?.aborted) throw error;
+    if (roomCreate) reportRoomCreateFailure(roomCreate.requestId, roomCreate.startedAt, "fetch", error);
     throw new ApiFailure(0, "network");
   }
-  const data: unknown = await res.json().catch(() => undefined);
+  const data: unknown = await res.json().catch((error: unknown) => {
+    if (roomCreate && res.ok) {
+      reportRoomCreateFailure(roomCreate.requestId, roomCreate.startedAt, "response_body", error, res.status);
+      throw error;
+    }
+    return undefined;
+  });
   if (!res.ok) {
     const err = data as Partial<ApiError> | undefined;
     throw new ApiFailure(res.status, err?.error ?? "internal", err?.retryAfterSeconds);
@@ -53,7 +71,10 @@ export const api = {
     request<CardInboxResponse>("GET", `/api/rooms/${roomId}/cards`, undefined, signal),
   readCard: (roomId: string, cardId: string, signal?: AbortSignal) =>
     request<ReceivedCard>("GET", `/api/rooms/${roomId}/cards/${cardId}`, undefined, signal),
-  createRoom: (name: string) => request<RoomState>("POST", "/api/rooms", { name }),
+  createRoom: (name: string) => request<RoomState>("POST", "/api/rooms", { name }, undefined, {
+    requestId: randomUuid(),
+    startedAt: performance.now(),
+  }),
   joinRoom: (code: string, name: string) => request<JoinResponse>("POST", "/api/rooms/join", { code, name }),
   getRoom: (roomId: string, signal?: AbortSignal) =>
     request<RoomState>("GET", `/api/rooms/${roomId}`, undefined, signal),

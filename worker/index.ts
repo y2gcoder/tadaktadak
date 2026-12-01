@@ -49,9 +49,8 @@ export default {
       if (decorations) return decorations;
       const gifts = await routeGifts(request, env, pathname);
       if (gifts) return gifts;
-    } catch (error) {
-      // 요청 본문(입장 코드·개인 코드·카드와 선물 내용)과 쿠키, 응답 본문은 기록하지 않는다. 경로에는 방·카드 ID만 있다.
-      console.error("API request failed", method, pathname, error);
+    } catch {
+      // Cloudflare 로그 메타데이터에 방 ID가 든 요청 경로가 남을 수 있다.
       return apiError(500, "internal");
     }
 
@@ -68,8 +67,8 @@ async function health(env: Env): Promise<HealthResponse> {
     const row = await env.DB.prepare("select 1 as one").first<{ one: number }>();
     if (row?.one !== 1) throw new Error(`예상하지 못한 결과: ${JSON.stringify(row)}`);
     return { ok: true, worker: "ok", d1: { ok: true } };
-  } catch (error) {
-    console.error("D1 health check failed", error);
+  } catch {
+    console.error({ event: "d1_health_check_failed" });
     return { ok: false, worker: "ok", d1: { ok: false, error: "d1_unavailable" } };
   }
 }

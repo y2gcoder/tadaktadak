@@ -13,7 +13,10 @@
 //   서버는 버전이 같을 때만 옮기므로, 끊어 둔 옛 요청이 늦게 도착하거나 다른 기기가 먼저 옮겼으면 409로 거절하고
 //   화면은 서버 목록으로 맞춘다. 순서에 기기 시계를 쓰지 않는다.
 import type { Decoration, DecorationKind } from "../../../shared/decorations.ts";
+import { randomUuid } from "../../../shared/uuid.ts";
 import { ApiFailure } from "../../lib/api.ts";
+
+export { randomUuid };
 
 export type DecorationApi = {
   list(roomId: string, etag: string | null, signal: AbortSignal): Promise<{ decorations: Decoration[]; etag: string | null } | "not-modified">;
@@ -383,13 +386,4 @@ function insertAt<T>(items: readonly T[], index: number, item: T): T[] {
   const copy = [...items];
   copy.splice(Math.min(index, copy.length), 0, item);
   return copy;
-}
-
-// crypto.randomUUID는 https·localhost에서만 있다. 휴대폰으로 LAN 주소(http)를 열어도 되도록 getRandomValues로 만든다.
-export function randomUuid(): string {
-  const b = crypto.getRandomValues(new Uint8Array(16));
-  b[6] = (b[6]! & 0x0f) | 0x40;
-  b[8] = (b[8]! & 0x3f) | 0x80;
-  const h = [...b].map((v) => v.toString(16).padStart(2, "0")).join("");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }

@@ -8,6 +8,7 @@ import {
   type RoomState,
 } from "../shared/rooms";
 import { issuePersonalCode } from "../shared/personal-code";
+import { isRoomCreateRequestId, ROOM_CREATE_REQUEST_ID } from "../shared/room-create-observability";
 import { apiError, clientIp, json, readJsonBody } from "./http";
 import { isPersonalCodeCollision, personalCodeHash, sealPersonalCode } from "./personal-code";
 import { consume, CREATE_RULE, JOIN_RULE, type RateLimitRule } from "./rate-limit";
@@ -22,6 +23,28 @@ type ParticipantRow = { id: string; name: string; role: ParticipantRole };
 
 // POST /api/rooms {name} → 방과 방장 참여자를 만들고 이 브라우저 세션에 묶는다.
 export async function createRoom(request: Request, env: Env): Promise<Response> {
+  const providedId = request.headers.get(ROOM_CREATE_REQUEST_ID);
+  const requestId = isRoomCreateRequestId(providedId) ? providedId : crypto.randomUUID();
+  const startedAt = performance.now();
+  console.info({ event: "room_create_received", requestId });
+
+  let saved = false;
+  let response: Response;
+  try {
+    response = await saveRoom(request, env, () => { saved = true; });
+  } catch {
+    response = apiError(500, "internal");
+  }
+  const record = {
+    event: "room_create_completed", requestId, saved, status: response.status,
+    durationMs: Math.round(performance.now() - startedAt),
+  };
+  if (response.status >= 500) console.error(record);
+  else console.info(record);
+  return response;
+}
+
+async function saveRoom(request: Request, env: Env, onSaved: () => void): Promise<Response> {
   const body = await readJsonBody(request);
   if (body instanceof Response) return body;
   const name = normalizeName(body.name);
@@ -53,6 +76,7 @@ export async function createRoom(request: Request, env: Env): Promise<Response> 
     }
   }
 
+  onSaved();
   const state = await loadRoomState(env.DB, session, roomId);
   if (!state) throw new Error("방을 만든 직후 상태를 읽지 못했습니다");
   return json(state, { status: 201, headers: cookie ? { "Set-Cookie": cookie } : undefined });

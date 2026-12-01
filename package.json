@@ -19,6 +19,7 @@
     "check": "pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {
+    "@sentry/browser": "11.17.0",
     "galmuri": "2.40.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"

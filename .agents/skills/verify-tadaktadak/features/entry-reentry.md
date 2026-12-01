@@ -54,3 +54,30 @@ Preconditions:
 - 입장 화면 캡처는 `document.fonts.ready` 뒤에 찍는다(제목 글꼴 Galmuri11이 늦게 들어와 제목이 시스템 글꼴로 찍힌다).
 - 요즘 Chrome의 `window.scrollTo()`는 Promise를 돌려준다. 화살표 함수로 바로 반환하는 `useEffect`는 언마운트 때 `TypeError`로 화면이 비므로 중괄호로 감싼다(이 화면에서 실제로 났던 일).
 - `처음 화면으로`는 SPA 이동이다. 새로 고침으로 확인하려면 `navigate_page` `reload`를 따로 한다.
+
+## 방 만들기 연결 오류 검증
+
+저장소 밖에 설치한 `playwright-core` 경로를 `PLAYWRIGHT_CORE`에 지정한다. 예를 들어 `pw=$(mktemp -d) && npm --prefix "$pw" i playwright-core@1.65.1 && (cd "$pw" && npx playwright-core install chromium webkit)` 뒤 `export PLAYWRIGHT_CORE="$pw/node_modules/playwright-core"`를 실행한다.
+
+```sh
+H=.agents/skills/verify-tadaktadak/scripts/clock.sh
+test_script=.agents/skills/verify-tadaktadak/scripts/room-create-observability.mjs
+VITE_SENTRY_DSN=https://1234567890abcdef1234567890abcdef@sentry.invalid/63 \
+  VITE_APP_RELEASE=room-create-browser-test mise run build
+run=$($H start 5645)
+$H doctor "$run"
+mise exec -- node "$test_script" http://127.0.0.1:5645 "$run/server.log"
+$H db "$run"
+$H stop "$run"
+
+VITE_SENTRY_DSN= VITE_APP_RELEASE= mise run build
+run=$($H start 5646)
+$H doctor "$run"
+mise exec -- node "$test_script" http://127.0.0.1:5646 "$run/server.log" --no-dsn
+$H db "$run"
+$H stop "$run"
+```
+
+실행마다 빈 포트와 새 임시 SQLite를 쓴다. Chromium 390×844·WebKit 320×568에서 방 화면 진입과 400 안내가 그대로이고 Worker의 201 로그는 저장 완료, 400 로그는 미저장으로 남아야 한다. 화면에 응답을 전달하기 전에 연결을 끊거나 201 본문만 깨뜨리면 실제 Worker의 201과 Sentry envelope 한 건의 요청 ID가 같아야 한다. 정상·400·일반 자바스크립트 예외에는 전송이 없고, DSN이 없는 빌드에서는 모든 전송이 없어야 한다. 스크립트는 실제 envelope와 수집 HTTP 요청에서 허용 필드, URL·쿠키·Referrer 비노출, 정상·누락·잘못된 요청 ID를 판정한다. 모든 줄이 `ok`이고 두 실행의 `rooms`·`participants`가 각각 6행이면 통과다. 공개 보고에는 판정과 행 수만 싣는다.
+
+운영 적용 뒤 실제 iPhone에서 Wi-Fi를 끄고 5G로 Safari를 연 뒤 Mac의 Safari Web Inspector **Network**에서 `POST /api/rooms`를 본다. iOS·Safari 버전, 시도 시각, 응답 상태·헤더 수신 여부, 오류 단계, `X-Tadak-Request-Id`를 적고 Worker 완료 로그와 Sentry 이벤트를 대조한다. Worker 상세 로그의 자동 메타데이터와 Sentry 이벤트에서도 민감 필드 비노출을 확인한다. 운영 확인은 테스트 기기와 프로젝트에서 승인된 경우에 실행한다. [Safari 원격 검사 설정](https://webkit.org/web-inspector/enabling-web-inspector/)
