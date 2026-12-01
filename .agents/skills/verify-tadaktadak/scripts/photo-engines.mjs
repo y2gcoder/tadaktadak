@@ -381,14 +381,16 @@ async function scenario(browser, engine, width, height) {
 
     await choose(owner, dimensionsFile(360, 640), touch);
     const tallSize = await pictureLayout(preview(owner), width, height);
+    const tallPixels = await pixels(preview(owner));
     await shot(owner, tag + "-08-9x16-preview");
     await touch(button(gallery(owner), "액자에 걸기"));
     await gallery(owner).getByText("사진을 걸었어요.").waitFor();
     await owner.reload();
     await frameCanvas(owner).waitFor();
-    await touch(frame(owner));
+    await key(frame(owner));
     const tallPhoto = credit(owner, "겨울이");
     assert.deepEqual(await dimensions(tallPhoto), [144, 256]);
+    assert.deepEqual(await pixels(tallPhoto), tallPixels);
     sameSize(await pictureLayout(tallPhoto, width, height), tallSize);
     await shot(owner, tag + "-09-9x16-detail");
     await closePhoto(owner, touch);
