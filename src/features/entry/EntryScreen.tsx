@@ -6,7 +6,7 @@ import { api } from "../../lib/api";
 import { consumeInviteCode } from "../../lib/invite-link";
 import { describeFailure, type FailureMessage } from "../../lib/messages";
 import { navigate, roomPath } from "../../lib/router";
-import { FRESH_ENTRY } from "../reentry/fresh-entry";
+import { enterFreshRoom } from "../reentry/fresh-entry";
 import { ReentryForm } from "../reentry/ReentryForm";
 import "./entry.css";
 import { christmasCountdown, TitleScene } from "./TitleScene";
@@ -274,7 +274,9 @@ function JoinForm() {
     setFailure(null);
     try {
       const res = await api.joinRoom(code, name);
-      navigate(roomPath(res.room.id), res.rejoined ? null : FRESH_ENTRY);
+      if (!nameRef.current || location.pathname !== "/") return;
+      if (res.rejoined) navigate(roomPath(res.room.id));
+      else enterFreshRoom(res.room.id, res.me.id);
     } catch (error) {
       const message = describeFailure(error);
       setFailure(message);
@@ -349,7 +351,7 @@ function CreateForm() {
     setFailure(null);
     try {
       const res = await api.createRoom(name);
-      navigate(roomPath(res.room.id), FRESH_ENTRY);
+      if (nameRef.current) enterFreshRoom(res.room.id, res.me.id);
     } catch (error) {
       const message = describeFailure(error);
       setFailure(message);

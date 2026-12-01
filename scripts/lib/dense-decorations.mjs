@@ -7,10 +7,12 @@ const item = (id) => `.tree-editor__item[data-decoration-id="${id}"]`;
 const labels = ["방울", "별", "종", "하트"];
 
 async function tapElement(page, expression) {
-  const point = await page.waitFor(`(() => {
+  const point = await page.waitFor(`(async () => {
     const e = ${expression};
     if (!e) return null;
     e.scrollIntoView({ block: "nearest" });
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
     const r = e.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`);
@@ -20,13 +22,8 @@ async function tapElement(page, expression) {
 const button = (page, label, scope = "dialog[open]") => tapElement(page,
   `[...document.querySelectorAll(${JSON.stringify(scope + " button")})].find(b => b.textContent.trim() === ${JSON.stringify(label)})`);
 
-async function fill(page, section, label, value) {
-  await tapElement(page, `(() => {
-    const s = [...document.querySelectorAll("section")].find(e => e.querySelector("h2")?.textContent === "${section}");
-    if (!s) return null;
-    const l = [...s.querySelectorAll("label")].find(e => e.textContent.trim() === "${label}");
-    return l && document.getElementById(l.htmlFor);
-  })()`);
+async function fill(page, selector, value) {
+  await tabTo(page, selector);
   await page.send("Input.insertText", { text: value });
 }
 
@@ -70,18 +67,24 @@ async function measure(page, rows, editing) {
 export async function verifyDenseDecorations({ open, base, check }) {
   const pages = [await open("320", 320, 568, true), await open("390", 390, 844, true)];
   const [owner, friend] = pages;
-  await owner.goto(base);
-  await fill(owner, "새 방 만들기", "방에서 쓸 이름", "방장");
-  await button(owner, "방 만들기", "main");
+  await owner.goto(base + "/#entry-create");
+  await owner.waitFor('document.activeElement.matches("#entry-create h2")');
+  await fill(owner, "#entry-create input", "방장");
+  await owner.press("Enter");
+  await button(owner, "거실 둘러보기", ".room-panel--welcome[open]");
+  await owner.waitFor('!document.querySelector(".room-panel--welcome")');
   // 입장 코드는 거실 방 메뉴의 "초대하기" 대화창에서 읽는다(#33).
   await button(owner, "초대하기", ".room-menu");
   const code = await owner.waitFor('document.querySelector(".room-panel--invite[open] .room-code")?.textContent.replace(/\\D/g, "")');
   await button(owner, "닫기", ".room-panel--invite[open]");
   await owner.waitFor('!document.querySelector(".room-panel")');
-  await friend.goto(base);
-  await fill(friend, "입장 코드로 들어가기", "방 입장 코드 (숫자 8자리)", code);
-  await fill(friend, "입장 코드로 들어가기", "방에서 쓸 이름", "친구");
-  await button(friend, "들어가기", "main");
+  await friend.goto(base + "/#entry-join");
+  await friend.waitFor('document.activeElement.matches("#entry-join h2")');
+  await fill(friend, "#entry-join input[inputmode=numeric]", code);
+  await fill(friend, "#entry-join input[autocomplete=nickname]", "친구");
+  await friend.press("Enter");
+  await button(friend, "거실 둘러보기", ".room-panel--welcome[open]");
+  await friend.waitFor('!document.querySelector(".room-panel--welcome")');
   await owner.waitFor(`!!document.querySelector('button[aria-label="친구의 양말"]')`);
   const list = 'fetch("/api" + location.pathname + "/decorations").then(r => r.json()).then(b => b.decorations)';
   function savedAt(page, x, y, id) {

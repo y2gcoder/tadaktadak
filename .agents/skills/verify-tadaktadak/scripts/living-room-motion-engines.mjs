@@ -8,6 +8,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { dismissWelcome } from "./dismiss-welcome.mjs";
 import { inflateSync } from "node:zlib";
 
 if (!process.env.PLAYWRIGHT_CORE) {
@@ -249,6 +250,7 @@ async function createRoom(page, name) {
   await page.locator("section", { has: page.locator("h2", { hasText: /^새 방 만들기$/ }) }).getByLabel("방에서 쓸 이름").fill(name);
   await page.keyboard.press("Enter");
   await page.waitForURL(/\/rooms\//);
+  await dismissWelcome(page, (button) => button.tap());
   await page.getByRole("button", { name: `${name}의 양말 (나)` }).waitFor();
 }
 
@@ -259,6 +261,7 @@ async function joinRoom(page, code, name, roomUrl) {
   await join.getByLabel("방에서 쓸 이름").fill(name);
   await page.keyboard.press("Enter");
   await page.waitForURL(roomUrl);
+  await dismissWelcome(page, (button) => button.press("Enter"));
   await page.getByRole("button", { name: `${name}의 양말 (나)` }).waitFor();
 }
 

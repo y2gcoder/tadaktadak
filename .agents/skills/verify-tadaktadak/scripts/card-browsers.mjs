@@ -186,6 +186,8 @@ async function main() {
   await owner.tapButton("방 만들기", "main");
   const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
   await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
+  await owner.tapButton("거실 둘러보기", ".room-panel--welcome");
+  await owner.waitFor(`!document.querySelector(".room-panel--welcome")`);
   // 입장 코드는 거실 방 메뉴의 "초대하기" 대화창에서 읽는다(#33).
   await owner.tapButton("초대하기", ".room-menu");
   await owner.waitFor(`document.querySelector(".room-panel--invite")?.open`);
@@ -203,6 +205,8 @@ async function main() {
   await friend.tapButton("들어가기", "main");
   await friend.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
   await friend.waitFor(`!!document.querySelector('button[aria-label="친구의 양말 (나)"]') && !!document.querySelector('button[aria-label="방장의 양말"]')`);
+  await friend.tapButton("거실 둘러보기", ".room-panel--welcome");
+  await friend.waitFor(`!document.querySelector(".room-panel--welcome")`);
   check("친구: 입장 코드로 같은 방, 내 양말과 방장 양말", true);
   const seenAt = Date.now();
   await owner.waitFor(`!!document.querySelector('button[aria-label="친구의 양말"]')`, 5000);

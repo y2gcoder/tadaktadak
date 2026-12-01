@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import winterRoom from "./assets/winter-room.png";
 import { RoomAmbience, useRoomMotion } from "./RoomAmbience";
 import "./living-room.css";
@@ -33,7 +33,9 @@ export type LivingRoomProps = {
   gifts?: { label: string; description: string; actions: readonly RoomAction[] };
   // 제목 줄 오른쪽(없으면 참여자 수)과 제목 아래 방 메뉴(#33). 거실 그림 밖이라 물건의 누르는 영역과 겹치지 않는다.
   titleAside?: ReactNode;
+  titleRef?: RefObject<HTMLHeadingElement | null>;
   menu?: ReactNode;
+  hint?: string;
 };
 
 export type RoomAction = { label: string; onSelect: () => void };
@@ -52,7 +54,9 @@ export function LivingRoom({
   photoFrame,
   gifts,
   titleAside,
+  titleRef,
   menu,
+  hint = "방 안의 물건을 눌러 살펴보세요.",
 }: LivingRoomProps) {
   const titleId = useId();
   const dialogTitleId = useId();
@@ -132,7 +136,7 @@ export function LivingRoom({
         <header className="winter-room__header">
           <p className="winter-room__brand">타닥타닥</p>
           <div className="winter-room__title-row">
-            <h1 id={titleId}>{name}</h1>
+            <h1 id={titleId} ref={titleRef} tabIndex={titleRef ? -1 : undefined}>{name}</h1>
             {titleAside ?? <p>참여자 {participants.length}명</p>}
           </div>
           {menu}
@@ -162,7 +166,7 @@ export function LivingRoom({
         )}
 
         <div className="winter-room__footer">
-          <p className="winter-room__hint">방 안의 물건을 눌러 살펴보세요.</p>
+          <p className="winter-room__hint">{hint}</p>
           {/* 벽난로 불빛과 창밖 눈(#59)을 함께 멈추고 다시 켠다. 기기의 동작 줄이기가 켜져 있으면 멈춘 채로 둔다. */}
           <button className="winter-room__motion" type="button" disabled={motion.reduced} onClick={motion.toggle}>
             {motion.reduced ? "움직임 꺼짐(기기 설정)" : motion.paused ? "움직임 다시 켜기" : "움직임 멈추기"}

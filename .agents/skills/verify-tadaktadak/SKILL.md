@@ -22,6 +22,7 @@ H=.agents/skills/verify-tadaktadak/scripts/clock.sh
 | 화면에서 자정 전후(카드·선물) | `$H start` → 브라우저 → `$H clock` → `$H stop` | 시각 고정 서버 `scripts/clock-server.mjs`(127.0.0.1:5299, 임시 SQLite) |
 | 카드 두 브라우저 여정(입장 화면부터, 자동) | `node .agents/skills/verify-tadaktadak/scripts/card-browsers.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 입장 화면 처음 방문·재방문, 320×568·390×844(자동) | `node .agents/skills/verify-tadaktadak/scripts/entry-browsers.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(시각은 건드리지 않는다) |
+| 첫 입장 환영창, 복사·건너뛰기·재입장(Chromium·WebKit) | [첫 입장 환영창 검증](features/entry-reentry.md#첫-입장-환영창-검증)의 `welcome-engines.mjs` | 위 시각 고정 서버 |
 | 카드·선물 작성 화면(크기·입력 방식·키보드 근사·재전송·마감 레이아웃, 자동) | `node .agents/skills/verify-tadaktadak/scripts/compose-browsers.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 작성 창 작은 화면을 WebKit·Chromium에서(자동) | `PLAYWRIGHT_CORE=<playwright-core 디렉터리> node .agents/skills/verify-tadaktadak/scripts/compose-engines.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 선물 두 브라우저 여정(자동) | `node scripts/gift-browsers.mjs <base> <clock-file> <캡처-디렉터리>` | 위 시각 고정 서버 |
@@ -87,6 +88,7 @@ $H clock "$run" 2026-12-24T14:59:59.999Z   # 임의 시각(밀리초까지 있�
   - Claude Code: chrome-devtools MCP `new_page`에 참여자별 `isolatedContext`(예 `owner`, `friend`)를 준다. `The browser is already running for …chrome-profile`이 나오면 다른 세션이 그 프로필을 쓰는 중이다. 그 브라우저를 끄지 말고 아래 자동 스크립트(자기 Chrome과 임시 프로필을 따로 띄운다)로 몬다.
   - 그 밖의 브라우저: 한 사람은 `http://127.0.0.1:5299`, 다른 사람은 `http://localhost:5299`로 연다(출처가 달라 쿠키가 갈린다).
 - 휴대폰 화면: 기본 390×844(터치), 작은 화면 320×568. chrome-devtools MCP는 `emulate`의 `viewport: "390x844x2,mobile,touch"`.
+- 방을 만들거나 새 참여자로 들어가면 환영창에서 `거실 둘러보기`를 눌러 거실 조작을 시작한다.
 - 요소는 접근성 이름으로 고른다. 스냅샷(`take_snapshot`)의 역할·이름이 기준이다. 좌표·탭 순서에 기대지 않는다. 주요 손잡이:
   - 입장 화면: 제목 `타닥타닥`, 구역 `새 방 만들기`·`입장 코드로 들어가기`·`개인 코드로 다시 들어가기`·`이어서 들어가기`, 입력 `방에서 쓸 이름`·`방 입장 코드 (숫자 8자리)`·`내 개인 코드 (영문·숫자 12자리)`, 버튼 `방 만들기`·`들어가기`·`내 양말 찾기`.
   - 방 화면: 거실 물건 버튼 `창문`·`트리`·`벽난로`·`선물`(선물이 있으면 `선물 N개`), 양말 `<이름>의 양말`(내 것은 `<이름>의 양말 (나)`), 대화창 버튼 `카드 쓰기`·`받은 카드 보기`·`장식 달기`·`선물 남기기`·`선물함 보기`(공개 전)·`선물 열어 보기`(공개 뒤)·`닫기`. 거실 제목 줄의 링크 `처음 화면으로`(방문), 제목 아래 `방 메뉴`의 버튼 `초대하기`·`내 개인 코드`·`참여자 N명`. 각 버튼은 같은 이름의 대화창(`참여자 N명`은 `함께 있는 사람 N명`)을 열고 맨 위에 `닫기`가 있다. `초대하기` 대화창: `방 입장 코드`, 버튼 `코드 복사`, 방장만 `코드 바꾸기`. `내 개인 코드` 대화창: `보기`/`가리기`, `개인 코드 복사`. `함께 있는 사람 N명` 대화창: 방장만 `<이름> 님 내보내기`.

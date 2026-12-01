@@ -1,10 +1,5 @@
 /* 방 메뉴(#33): 거실 제목 아래 글자 버튼 줄, 제목 줄의 방문, 메뉴가 여는 픽셀 대화창. 색은 거실(living-room.css)과 같다. */
 
-.room-menu {
-  display: grid;
-  gap: 0.5rem;
-}
-
 .room-menu__items {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -15,7 +10,6 @@
 }
 
 .winter-room .room-menu__button {
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -39,37 +33,10 @@
   color: var(--room-ink);
 }
 
-/* 방에 막 들어와 개인 코드를 받은 직후에는 그 버튼에 금색 테두리와 점을 붙인다. */
-.winter-room .room-menu__button[data-fresh] {
-  border-color: var(--room-gold);
-}
-
-.room-menu__button[data-fresh]::after {
-  content: "";
-  position: absolute;
-  inset-block-start: 3px;
-  inset-inline-end: 3px;
-  inline-size: 6px;
-  block-size: 6px;
-  background: var(--room-gold);
-}
-
-.room-menu__button[data-fresh]:is(:hover, :focus-visible)::after {
-  background: var(--room-ink);
-}
-
 .room-menu .pixel-menu-icon,
 .room-door .pixel-menu-icon {
   flex: none;
   image-rendering: pixelated;
-}
-
-.winter-room .room-menu__notice {
-  padding: 0.375rem 0.625rem;
-  border-inline-start: 3px solid var(--room-gold);
-  background: var(--room-ink);
-  font-size: 0.8125rem;
-  line-height: 1.45;
 }
 
 .room-door {
@@ -212,16 +179,39 @@
   gap: 0.75rem;
 }
 
-.room-panel .notice {
-  border-inline-start-color: var(--panel-gold);
-  background: #201923;
-}
-
 .room-panel .personal-code-value {
   padding: 0.125rem 0.5rem;
   border: 2px dashed #9fc4d6;
   color: #d7ecf4;
   font-size: 1.25rem;
+}
+
+.room-panel--welcome {
+  inline-size: min(22rem, calc(100% - 2rem));
+}
+
+.room-panel--welcome .code-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}
+
+.room-panel--welcome .personal-code-value {
+  font-size: clamp(1rem, 5vw, 1.25rem);
+  letter-spacing: 0.02em;
+}
+
+.room-panel--welcome :is(.copy-button, .copy-status) {
+  grid-column: 1 / -1;
+}
+
+.room-panel--welcome .copy-status {
+  color: var(--panel-muted);
+}
+
+.room-panel__explore {
+  display: grid;
+  margin-block-start: 0.75rem;
 }
 
 .room-panel .participants li {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { GiftsResponse } from "../../../shared/gifts";
 import type { Photo } from "../../../shared/photos";
 import type { RoomState } from "../../../shared/rooms";
@@ -13,7 +13,7 @@ import { GiftShelf } from "../gifts/GiftShelf";
 import { useGifts } from "../gifts/useGifts";
 import { LivingRoom } from "../living-room/LivingRoom";
 import { PhotoFrame } from "../photos/PhotoFrame";
-import { isFreshEntry } from "../reentry/fresh-entry";
+import { consumeFreshEntry } from "../reentry/fresh-entry";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { CopyCodeButton } from "./CopyCodeButton";
 import { InviteLinkActions } from "./InviteLinkActions";
@@ -123,7 +123,12 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
   const gifts = useGifts(room.id);
   const [giftView, setGiftView] = useState<"compose" | "shelf" | null>(null);
   const [panel, setPanel] = useState<RoomPanelKind | null>(null);
-  const [freshEntry] = useState(() => isFreshEntry());
+  const [welcome, setWelcome] = useState<"open" | "dismissed" | null>(null);
+  const welcomeDescription = useId();
+  const roomTitle = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (consumeFreshEntry(room.id, me.id)) setWelcome("open");
+  }, [room.id, me.id]);
   // 대화창을 연 버튼. 닫을 때 이 버튼으로 초점을 돌려준다. 터치로 누르면 버튼에 초점이 가지 않는 브라우저(WebKit)에서는
   // 브라우저가 돌려줄 곳이 문서나 바깥 대화창이 되기 때문이다.
   const panelTrigger = useRef<HTMLElement | null>(null);
@@ -168,8 +173,10 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
     <main data-room-id={room.id}>
       <LivingRoom
         name="겨울 거실"
+        titleRef={roomTitle}
         titleAside={<RoomDoorLink />}
-        menu={<RoomMenu participantCount={participants.length} freshEntry={freshEntry} onOpen={openPanel} />}
+        menu={<RoomMenu participantCount={participants.length} onOpen={openPanel} />}
+        hint={welcome === "dismissed" ? "트리를 눌러 장식을 달아보세요." : undefined}
         participants={participants}
         currentParticipantId={me.id}
         photoFrame={<PhotoFrame roomId={room.id} photos={state.photos ?? []} me={me} participants={participants} onChange={onPhotosChange} />}
@@ -198,6 +205,19 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
       {tree.editor}
       {readingCards && <CardInbox roomId={room.id} participants={participants} onClose={() => setReadingCards(false)} />}
 
+      {welcome === "open" && (
+        <RoomPanel
+          kind="welcome"
+          title="겨울 거실에 온 걸 환영해요"
+          descriptionId={welcomeDescription}
+          onClose={() => {
+            setWelcome("dismissed");
+            roomTitle.current?.focus();
+          }}
+        >
+          <PersonalCodeCard roomId={room.id} welcomeDescriptionId={welcomeDescription} />
+        </RoomPanel>
+      )}
       {panel === "invite" && (
         <RoomPanel kind="invite" title="초대하기" onClose={closePanel}>
           <p className="hint">함께할 사람에게 초대 링크나 방 입장 코드를 보내 주세요.</p>
@@ -221,7 +241,7 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
       )}
       {panel === "personal" && (
         <RoomPanel kind="personal" title="내 개인 코드" onClose={closePanel}>
-          <PersonalCodeCard roomId={room.id} fresh={freshEntry} />
+          <PersonalCodeCard roomId={room.id} />
         </RoomPanel>
       )}
       {panel === "people" && (

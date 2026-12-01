@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { dismissWelcome } from "./dismiss-welcome.mjs";
 import { isPixelPhoto, readPhotoDetail, PHOTO_BYTES, PHOTO_DETAIL_TYPE, PHOTO_LIMIT, PHOTO_TYPE } from "../../../../shared/photos.ts";
 
 const [base, shots, samples] = process.argv.slice(2);
@@ -125,6 +126,7 @@ async function makeRoom(page, guest) {
   const create = page.locator("section", { has: page.getByRole("heading", { name: "새 방 만들기", exact: true }) });
   await create.getByLabel("방에서 쓸 이름").fill("겨울이");
   await button(create, "방 만들기").click();
+  await dismissWelcome(page);
   await frame(page).waitFor();
   await button(page, "초대하기").click();
   const invite = page.getByRole("dialog", { name: "초대하기" });
@@ -137,6 +139,7 @@ async function makeRoom(page, guest) {
   await joinRoom.getByLabel("방에서 쓸 이름").fill("눈송이");
   await button(joinRoom, "들어가기").click();
   await guest.waitForURL(page.url());
+  await dismissWelcome(guest);
   await button(page, "참여자 2명").waitFor();
 }
 
