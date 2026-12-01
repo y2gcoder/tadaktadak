@@ -115,6 +115,8 @@ case $cmd in
         const { n } = db.prepare(`select count(*) as n from ${t}`).get();
         console.log(`${t} ${n}`);
       }
+      const photos = db.prepare("select count(*) as n from photos where pixels is not null").get();
+      console.log(`photos (active): ${photos.n}`);
       const removed = db.prepare("select count(*) as n from participants where removed_at is not null").get();
       console.log(`participants.removed ${removed.n}`);
     ' "$file"

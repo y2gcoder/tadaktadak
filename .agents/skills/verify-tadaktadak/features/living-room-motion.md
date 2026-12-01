@@ -27,7 +27,7 @@ Preconditions:
 
 - **자동 여정.** `PLAYWRIGHT_CORE="$pw/node_modules/playwright-core" node .agents/skills/verify-tadaktadak/scripts/living-room-motion-engines.mjs http://127.0.0.1:<포트> "$run/evidence/motion" 2>&1 | tee "$run/evidence/living-room-motion-engines.log"`. Chromium·WebKit × 390×844·320×568마다 방장(터치)이 입장 화면 폼으로 방을 만들고 친구(키보드)가 입장 코드로 들어와 위 하위 기능을 모두 판정한다. 저장소 차단(`localStorage` 접근이 예외)과 동작 줄이기(`reducedMotion: "reduce"`, 실행 중 `emulateMedia`로 끄고 켜기)는 친구 쿠키를 복사한 새 컨텍스트로 본다. 마지막 줄 `N ok, 0 FAIL`이면 통과다.
 - **움직임 판정 방법.** 레이어(눈 느림·빠름, 왼쪽·오른쪽 불꽃 끝, 불티 둘)마다 `getAnimations()`가 하나이고 지속 시간이 0보다 크며 무한 반복인지, 상태가 `running`/`paused`인지 본다. 캡처는 그림(`img`) 상자만 찍고, 상자가 소수 좌표에 있어 캡처가 정수 경계로 넓어지는 만큼 원점을 보정해 128×144 칸의 가운데 픽셀을 읽는다. 움직임은 0.23초 간격으로, 레이어마다 남은 시작 지연 + 한 주기 중 가장 긴 시간(눈 느림 10.2초)에 0.3초를 더한 동안 찍은 캡처(로그의 `observedMs`·`cycleMs`·`count`)에서 왼쪽 불꽃 장면(`L`)·오른쪽 불꽃 장면(`R`)·원래 불꽃(`0`)이 모두 보이고, 불티 둘이 각각 나타났다 사라지고, 느린·빠른 눈이 각각 움직이며, 바뀐 칸이 창 유리 마스크·불꽃 칸·불티 길뿐이어야 한다. 정지는 0.5초 간격 5장이 같은 크기이고 픽셀까지 같아야 한다(크기가 다르면 실패). 새로고침·동작 줄이기로 처음부터 멈춘 화면은 원래 불꽃 그림이어야 한다. 창 유리 마스크(`clipPath`)는 원본 그림의 유리 색 칸과 칸마다 같아야 한다. 로그의 `frames`가 장면 순서다(예 `L.* 0*. R*.`: 불꽃 장면 뒤 두 글자는 불티 둘의 보임 여부).
-- **요청과 Tab 순서.** 움직이는 7초 동안 요청은 `GET /api/rooms/:id`·`/gifts`·`/decorations` 다시 읽기뿐이어야 하고, 친구 키보드의 Tab 순서는 `창문`부터 정확히 창문→트리→방장 양말→내 양말→벽난로→선물→`움직임 멈추기`여야 한다(선물 없는 방).
+- **요청과 Tab 순서.** 움직이는 7초 동안 요청은 `GET /api/rooms/:id`·`/gifts`·`/decorations` 다시 읽기뿐이어야 하고, 친구 키보드의 Tab 순서는 `창문`부터 정확히 창문→액자→트리→방장 양말→내 양말→벽난로→선물→`움직임 멈추기`여야 한다(선물 없는 방).
 - **캡처.** `<엔진>-<크기>-01-room.png`(방 첫 화면), `02-running`·`03-running-after-6s`(움직이는 거실), `04-paused`·`05-paused-after-reload`·`06-resumed`, `07-keyboard-paused`, `08`·`09` 저장소 차단, `10-reduced-motion`·`11-reduced-motion-room`. 코드가 보이는 대화창은 찍지 않는다.
 
 ## Gotchas

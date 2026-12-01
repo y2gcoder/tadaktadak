@@ -5,6 +5,7 @@ import { listReceivedCards, readReceivedCard, sendCard } from "./cards";
 import { routeDecorations } from "./decorations";
 import { routeGifts } from "./gifts";
 import { apiError } from "./http";
+import { routePhotos } from "./photos";
 import { getPersonalCode, reenterRoom } from "./reentry";
 import { routeRoomManagement } from "./room-management";
 import { createRoom, getRoom, joinRoom, listMyRooms } from "./rooms";
@@ -49,6 +50,8 @@ export default {
       if (decorations) return decorations;
       const gifts = await routeGifts(request, env, pathname);
       if (gifts) return gifts;
+      const photos = await routePhotos(request, env, pathname);
+      if (photos) return photos;
     } catch {
       // Cloudflare 로그 메타데이터에 방 ID가 든 요청 경로가 남을 수 있다.
       return apiError(500, "internal");

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { GiftsResponse } from "../../../shared/gifts";
+import type { Photo } from "../../../shared/photos";
 import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
 import { navigate } from "../../lib/router";
@@ -11,6 +12,7 @@ import { GiftComposer } from "../gifts/GiftComposer";
 import { GiftShelf } from "../gifts/GiftShelf";
 import { useGifts } from "../gifts/useGifts";
 import { LivingRoom } from "../living-room/LivingRoom";
+import { PhotoFrame } from "../photos/PhotoFrame";
 import { isFreshEntry } from "../reentry/fresh-entry";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { CopyCodeButton } from "./CopyCodeButton";
@@ -89,14 +91,26 @@ export function RoomScreen({ roomId }: { roomId: string }) {
     );
   }
   return (
-    <RoomView key={load.room.me.id} state={load.room} onRoomChange={(room) => {
-      revision.current += 1;
-      setLoad({ state: "ready", room });
-    }} />
+    <RoomView
+      key={load.room.me.id}
+      state={load.room}
+      onRoomChange={(room) => {
+        revision.current += 1;
+        setLoad({ state: "ready", room });
+      }}
+      onPhotosChange={(photos) => {
+        revision.current += 1;
+        setLoad((current) => current.state === "ready" ? { state: "ready", room: { ...current.room, photos } } : current);
+      }}
+    />
   );
 }
 
-function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (room: RoomState) => void }) {
+function RoomView({ state, onRoomChange, onPhotosChange }: {
+  state: RoomState;
+  onRoomChange: (room: RoomState) => void;
+  onPhotosChange: (photos: Photo[]) => void;
+}) {
   const { room, me, participants } = state;
   const [action, setAction] = useState<ManagementAction | null>(null);
   const [codeNotice, setCodeNotice] = useState("");
@@ -158,6 +172,7 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
         menu={<RoomMenu participantCount={participants.length} freshEntry={freshEntry} onOpen={openPanel} />}
         participants={participants}
         currentParticipantId={me.id}
+        photoFrame={<PhotoFrame roomId={room.id} photos={state.photos ?? []} me={me} participants={participants} onChange={onPhotosChange} />}
         onWriteCard={setRecipientId}
         treeDecorations={tree.layer}
         onDecorateTree={tree.open}

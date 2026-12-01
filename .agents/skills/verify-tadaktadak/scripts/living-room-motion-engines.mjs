@@ -152,7 +152,7 @@ const allStill = (r) => r.sameSize && !r.pixelsChanged;
 const focused = (page) => page.evaluate(() => {
   const e = document.activeElement;
   if (!e || e === document.body) return "BODY";
-  return e.tagName + ":" + (e.getAttribute("aria-label") || e.textContent.trim());
+  return e.tagName + ":" + (e.getAttribute("aria-label") || e.querySelector(".winter-room__object-label")?.textContent.trim() || e.textContent.trim());
 });
 const motionButton = (page) => page.locator(".winter-room__motion");
 
@@ -188,10 +188,10 @@ const still = (page, geo, path) => capture(page, 5, 500, path).then(({ frames })
 
 // 거실 물건·양말·이름표가 오버레이에 가리지 않는지: 각 누르는 영역의 가운데와 이름표 가운데를 elementFromPoint로 짚는다.
 const HIT_TEST = `(() => {
-  const targets = [...document.querySelectorAll(".winter-room__object, .winter-room__stocking")];
+  const targets = [...document.querySelectorAll(".winter-room__object, .photo-frame, .winter-room__stocking")];
   const out = [];
   for (const t of targets) {
-    const name = t.getAttribute("aria-label") || t.textContent.trim();
+    const name = t.getAttribute("aria-label") || t.querySelector(".winter-room__object-label")?.textContent.trim() || t.textContent.trim();
     for (const part of [t, t.querySelector(".winter-room__object-label, .winter-room__stocking-name")]) {
       if (!part) continue;
       const r = part.getBoundingClientRect();
@@ -313,11 +313,11 @@ async function run(engineName, engine) {
 
     // 3. 오버레이가 물건·양말·이름표를 가리지 않는다.
     const hits = await page.evaluate(HIT_TEST);
-    check(`${tag}: 창문·트리·벽난로·선물·양말의 누르는 영역과 이름표 가운데가 오버레이가 아닌 그 버튼`, hits.length >= 12 && hits.every((x) => x.ok), hits.filter((x) => !x.ok));
+    check(`${tag}: 창문·액자·트리·벽난로·선물·양말의 누르는 영역과 이름표 가운데가 오버레이가 아닌 그 버튼`, hits.length >= 14 && hits.every((x) => x.ok), hits.filter((x) => !x.ok));
 
-    // 4. 터치(방장): 창문·벽난로·트리·선물·내 양말을 탭하면 대화창이 열리고 닫힌다(움직이는 중).
+    // 4. 터치(방장): 창문·액자·벽난로·트리·선물·내 양말을 탭하면 대화창이 열리고 닫힌다(움직이는 중).
     const tapped = {};
-    for (const name of ["창문", "벽난로", "트리", "선물", "방장의 양말 (나)"]) {
+    for (const name of ["창문", "액자", "벽난로", "트리", "선물", "방장의 양말 (나)"]) {
       await page.getByRole("button", { name, exact: true }).tap();
       const dialog = page.locator("dialog[open]");
       await dialog.first().waitFor({ timeout: 3000 }).catch(() => {});
@@ -326,7 +326,7 @@ async function run(engineName, engine) {
       await page.locator("dialog[open]").first().waitFor({ state: "detached" }).catch(() => {});
       await page.waitForFunction(() => !document.querySelector("dialog[open]"));
     }
-    check(`${tag}: 터치로 창문·벽난로·트리·선물·내 양말 대화창 열고 닫기`, Object.values(tapped).every(Boolean), tapped);
+    check(`${tag}: 터치로 창문·액자·벽난로·트리·선물·내 양말 대화창 열고 닫기`, Object.values(tapped).every(Boolean), tapped);
 
     // 5. 터치로 멈춤 → 모든 레이어 정지, 다시 켜기 → 모든 레이어 재개. 버튼은 요청을 보내지 않는다.
     const beforeToggle = owner.requests.length;
@@ -359,7 +359,7 @@ async function run(engineName, engine) {
     check(`${tag}: 움직이는 7초 동안 오버레이 DOM 변경 0, 요청은 GET 방·선물·장식 다시 읽기뿐`, mutations === 0 && idle.length > 0 && idle.every((r) => ALLOWED_IDLE.has(r)), { mutations, requests: [...new Set(idle)], count: idle.length });
     check(`${tag}: 방장 페이지 오류 없음`, owner.errors.length === 0, owner.errors);
 
-    // 8. 키보드(친구): 거실 물건부터의 Tab 순서가 정확히 창문→트리→양말 둘→벽난로→선물→움직임 버튼이고, 초점 표시가 가려지지 않으며, Enter/Space로 멈추고 켠다.
+    // 8. 키보드(친구): 거실 물건부터의 Tab 순서가 정확히 창문→액자→트리→양말 둘→벽난로→선물→움직임 버튼이고, 초점 표시가 가려지지 않으며, Enter/Space로 멈추고 켠다.
     const fp = friend.page;
     await fp.evaluate(() => { scrollTo(0, 0); document.activeElement?.blur(); });
     const order = [];
@@ -379,8 +379,8 @@ async function run(engineName, engine) {
       if (name.includes("움직임")) break;
     }
     const sceneOrder = order.slice(order.indexOf("BUTTON:창문"));
-    const wanted = ["BUTTON:창문", "BUTTON:트리", "BUTTON:방장의 양말", "BUTTON:친구의 양말 (나)", "BUTTON:벽난로", "BUTTON:선물", "BUTTON:움직임 멈추기"];
-    check(`${tag}: 키보드 Tab 순서가 창문→트리→방장 양말→내 양말→벽난로→선물→움직임 버튼이고 초점 표시가 가려지지 않음`, JSON.stringify(sceneOrder) === JSON.stringify(wanted) && covered.length === 0, { sceneOrder, covered });
+    const wanted = ["BUTTON:창문", "BUTTON:액자", "BUTTON:트리", "BUTTON:방장의 양말", "BUTTON:친구의 양말 (나)", "BUTTON:벽난로", "BUTTON:선물", "BUTTON:움직임 멈추기"];
+    check(`${tag}: 키보드 Tab 순서가 창문→액자→트리→방장 양말→내 양말→벽난로→선물→움직임 버튼이고 초점 표시가 가려지지 않음`, JSON.stringify(sceneOrder) === JSON.stringify(wanted) && covered.length === 0, { sceneOrder, covered });
     await fp.keyboard.press("Enter");
     const kbPaused = { label: (await motionButton(fp).textContent()).trim(), focus: await focused(fp), layers: await fp.evaluate(LAYERS) };
     const kbStill = await still(fp, geo, shot("07-keyboard-paused"));

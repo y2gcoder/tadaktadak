@@ -1,5 +1,6 @@
 // 화면과 Worker가 함께 쓰는 방·입장 API 형식과 입력 규칙.
 import type { DecorationErrorCode } from "./decorations";
+import type { Photo } from "./photos";
 
 export const ROOM_CODE_LENGTH = 8;
 export const NAME_MAX_LENGTH = 12;
@@ -18,6 +19,7 @@ export type RoomState = {
   room: { id: string; code: string; createdAt: string };
   me: Participant;
   participants: Participant[];
+  photos: Photo[];
 };
 
 export type JoinResponse = RoomState & { rejoined: boolean };
@@ -48,6 +50,11 @@ export type ApiErrorCode =
   | "invalid_gift_body"
   | "invalid_gift_item"
   | "gift_conflict"
+  | "invalid_photo"
+  | "photo_limit"
+  | "photo_conflict"
+  | "photo_not_found"
+  | "photo_forbidden"
   | "code_not_found"
   | "invalid_personal_code"
   | "personal_code_not_found"
