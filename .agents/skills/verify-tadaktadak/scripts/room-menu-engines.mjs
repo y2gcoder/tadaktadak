@@ -8,6 +8,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { dismissWelcome } from "./dismiss-welcome.mjs";
 
 if (!process.env.PLAYWRIGHT_CORE) {
   console.error("PLAYWRIGHT_CORE에 playwright-core를 설치한 디렉터리(node_modules/playwright-core)를 지정하세요.");
@@ -81,6 +82,7 @@ async function run(engineName, engine) {
     await owner.keyboard.press("Enter");
     await owner.waitForURL(/\/rooms\//);
     const roomUrl = owner.url();
+    await dismissWelcome(owner, (button) => button.tap());
     await owner.getByRole("button", { name: "방장의 양말 (나)" }).waitFor();
     await menuButton(owner, "초대하기").tap();
     const code = (await owner.locator(".room-panel--invite .room-code").textContent()).replace(/\D/g, "");
@@ -92,6 +94,7 @@ async function run(engineName, engine) {
     await join.getByLabel("방에서 쓸 이름").fill("친구");
     await member.keyboard.press("Enter");
     await member.waitForURL(roomUrl);
+    await dismissWelcome(member, (button) => button.press("Enter"));
     await member.getByRole("button", { name: "친구의 양말 (나)" }).waitFor();
     await owner.getByRole("button", { name: "친구의 양말" }).waitFor({ timeout: 8000 });
 

@@ -9,11 +9,9 @@ export type RoomPanelKind = "invite" | "personal" | "people";
 // 양말·트리·선물의 누르는 영역과 겹치지 않고, 스크롤하지 않아도 첫 화면에서 보인다. 누르면 RoomPanel이 열린다.
 export function RoomMenu({
   participantCount,
-  freshEntry,
   onOpen,
 }: {
   participantCount: number;
-  freshEntry: boolean;
   // 누른 버튼도 함께 넘긴다. 터치로 누르면 버튼에 초점이 가지 않는 브라우저(WebKit)가 있어 닫을 때 직접 돌려준다.
   onOpen: (panel: RoomPanelKind, trigger: HTMLElement) => void;
 }) {
@@ -29,9 +27,8 @@ export function RoomMenu({
         <li>
           <button
             type="button"
-            className="room-menu__button room-menu__button--personal"
+            className="room-menu__button"
             aria-haspopup="dialog"
-            data-fresh={freshEntry || undefined}
             onClick={(event) => onOpen("personal", event.currentTarget)}
           >
             <PixelMenuIcon kind="personal" />
@@ -45,9 +42,6 @@ export function RoomMenu({
           </button>
         </li>
       </ul>
-      {freshEntry && (
-        <p className="room-menu__notice">개인 코드를 받았어요. 다른 기기에서 내 양말을 찾을 때 필요하니 ‘내 개인 코드’에서 복사해 두세요.</p>
-      )}
     </nav>
   );
 }
@@ -69,50 +63,65 @@ export function RoomDoorLink() {
   );
 }
 
-// 방 메뉴가 여는 대화창. 거실 대화창과 같은 픽셀 틀을 쓴다. 처음 초점은 늘 맨 위 "닫기"다(내보내기 같은 동작에 먼저 가지 않게).
-// 닫히면(닫기·Esc·뒤로 가기·바깥 누르기) onClose가 연 버튼으로 초점을 돌려준다. 브라우저의 초점 복원은 터치에서 믿을 수 없다.
 export function RoomPanel({
   kind,
   title,
   titleRef,
+  descriptionId,
   onClose,
   children,
 }: {
-  kind: RoomPanelKind | "photos";
+  kind: RoomPanelKind | "photos" | "welcome";
   title: ReactNode;
   titleRef?: RefObject<HTMLHeadingElement | null>;
+  descriptionId?: string;
   onClose: () => void;
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const close = useRef<HTMLButtonElement>(null);
+  const welcomeTitle = useRef<HTMLHeadingElement>(null);
+  const isWelcome = kind === "welcome";
   const titleId = useId();
 
   useLayoutEffect(() => {
     const panel = dialog.current;
-    panel?.showModal();
-    close.current?.focus();
-    return () => panel?.close();
-  }, []);
+    if (!panel) return;
+    panel.showModal();
+    (isWelcome ? welcomeTitle.current : close.current)?.focus();
+    const dismiss = () => panel.close();
+    if (isWelcome) addEventListener("pagehide", dismiss);
+    return () => {
+      if (isWelcome) removeEventListener("pagehide", dismiss);
+      dismiss();
+    };
+  }, [isWelcome]);
 
   return (
     <dialog
       ref={dialog}
       className={`room-panel room-panel--${kind}`}
       aria-labelledby={titleId}
-      // 바깥을 누르면 닫는다(지원하는 브라우저). 지원하지 않아도 닫기 버튼과 Esc·뒤로 가기 동작으로 닫힌다.
-      {...({ closedby: "any" } as object)}
+      aria-describedby={descriptionId}
+      {...({ closedby: isWelcome ? "closerequest" : "any" } as object)}
       onClose={(event) => {
         if (!event.currentTarget.open) onClose();
       }}
     >
       <div className="room-panel__header">
-        <h2 id={titleId} ref={titleRef} tabIndex={titleRef ? -1 : undefined}>{title}</h2>
-        <form method="dialog">
-          <button ref={close} type="submit" className="room-panel__close">닫기</button>
-        </form>
+        <h2 id={titleId} ref={isWelcome ? welcomeTitle : titleRef} tabIndex={isWelcome || titleRef ? -1 : undefined}>{title}</h2>
+        {!isWelcome && (
+          <form method="dialog">
+            <button ref={close} type="submit" className="room-panel__close">닫기</button>
+          </form>
+        )}
       </div>
       <div className="room-panel__body">{children}</div>
+      {isWelcome && (
+        <form method="dialog" className="room-panel__explore">
+          <button type="submit" className="room-panel__close">거실 둘러보기</button>
+        </form>
+      )}
     </dialog>
   );
 }

@@ -4,9 +4,8 @@ import { CopyCodeButton } from "../room/CopyCodeButton";
 
 type Load = { state: "loading" } | { state: "ready"; code: string } | { state: "unavailable" } | { state: "error" };
 
-// 방 메뉴 "내 개인 코드" 대화창의 본문(제목은 RoomPanel이 단다). 서버가 이 브라우저 세션이 방 참여자인지 확인한 뒤에만 코드를 준다.
 // 화면 캡처나 옆 사람 눈에 띄지 않도록 처음에는 가려 두고, 보기를 눌렀을 때만 글자를 보여 준다. 복사는 가린 채로도 된다.
-export function PersonalCodeCard({ roomId, fresh }: { roomId: string; fresh: boolean }) {
+export function PersonalCodeCard({ roomId, welcomeDescriptionId }: { roomId: string; welcomeDescriptionId?: string }) {
   const id = useId();
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [shown, setShown] = useState(false);
@@ -17,7 +16,9 @@ export function PersonalCodeCard({ roomId, fresh }: { roomId: string; fresh: boo
     setLoad({ state: "loading" });
     api
       .personalCode(roomId, controller.signal)
-      .then((res) => setLoad({ state: "ready", code: res.personalCode }))
+      .then((res) => {
+        if (!controller.signal.aborted) setLoad({ state: "ready", code: res.personalCode });
+      })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         setLoad(error instanceof ApiFailure && error.code === "personal_code_unavailable" ? { state: "unavailable" } : { state: "error" });
@@ -27,15 +28,16 @@ export function PersonalCodeCard({ roomId, fresh }: { roomId: string; fresh: boo
 
   return (
     <div className="personal-code">
-      {fresh ? (
-        <p className="notice">
-          개인 코드를 받았어요. 다른 휴대폰이나 브라우저에서 내 양말을 찾을 때 필요하니 복사해서 나만 보는 곳에 적어 두세요.
+      {welcomeDescriptionId ? (
+        <p id={welcomeDescriptionId}>
+          다른 휴대폰이나 브라우저에서도 내 양말을 찾으려면 개인 코드를 나만 보는 곳에 저장해 두세요.
         </p>
-      ) : null}
-      <p className="hint">
-        나만 쓰는 영문·숫자 코드예요. 함께 나누는 숫자 8자리 방 입장 코드와 달리 다른 사람에게 보내지 마세요. 다른 휴대폰이나
-        브라우저에서는 처음 화면의 "개인 코드로 다시 들어가기"에 이 코드만 넣으면 돼요. 방 입장 코드가 바뀌어도 쓸 수 있어요.
-      </p>
+      ) : (
+        <p className="hint">
+          나만 쓰는 영문·숫자 코드예요. 함께 나누는 숫자 8자리 방 입장 코드와 달리 다른 사람에게 보내지 마세요. 다른 휴대폰이나
+          브라우저에서는 처음 화면의 "개인 코드로 다시 들어가기"에 이 코드만 넣으면 돼요. 방 입장 코드가 바뀌어도 쓸 수 있어요.
+        </p>
+      )}
       {load.state === "loading" ? <p role="status">개인 코드를 불러오는 중…</p> : null}
       {load.state === "unavailable" ? (
         <p>이 브라우저에서는 개인 코드를 볼 수 없어요. 처음 코드를 받은 브라우저에서 확인해 주세요.</p>
@@ -63,7 +65,13 @@ export function PersonalCodeCard({ roomId, fresh }: { roomId: string; fresh: boo
           <button type="button" className="secondary-button" aria-controls={`${id}-value`} onClick={() => setShown((v) => !v)}>
             {shown ? "가리기" : "보기"}
           </button>
-          <CopyCodeButton code={load.code} label="개인 코드 복사" copiedText="개인 코드를 복사했어요." />
+          <CopyCodeButton
+            code={load.code}
+            label="개인 코드 복사"
+            copiedText={welcomeDescriptionId ? "복사했어요. 나만 보는 곳에 붙여넣어 두세요." : "개인 코드를 복사했어요."}
+            failedText={welcomeDescriptionId ? "복사하지 못했어요. ‘보기’를 눌러 직접 복사해 주세요." : undefined}
+            clearAfterMs={welcomeDescriptionId ? null : undefined}
+          />
         </div>
       ) : null}
     </div>

@@ -1,7 +1,31 @@
-// 방을 만들거나 입장 코드로 새 참여자가 된 직후라는 표시. 입장 화면이 navigate의 history state로 넘기고,
-// 방 화면의 개인 코드 카드가 읽어 "개인 코드를 받았어요" 안내를 보여 준다. 재입장과 재방문에는 붙이지 않는다.
-export const FRESH_ENTRY = { freshEntry: true } as const;
+import { navigate, roomPath } from "../../lib/router";
 
-export function isFreshEntry(state: unknown = history.state): boolean {
-  return typeof state === "object" && state !== null && (state as { freshEntry?: unknown }).freshEntry === true;
+type FreshEntry = { roomId: string; participantId: string; lifetime: AbortController };
+let pending: FreshEntry | null = null;
+
+function clearFreshEntry() {
+  pending?.lifetime.abort();
+  pending = null;
+}
+
+export function enterFreshRoom(roomId: string, participantId: string) {
+  if (location.pathname !== "/") return;
+  clearFreshEntry();
+  const lifetime = new AbortController();
+  pending = { roomId, participantId, lifetime };
+  try {
+    navigate(roomPath(roomId));
+  } catch (error) {
+    clearFreshEntry();
+    throw error;
+  }
+  // 기존 방문 기록에는 입장 신호를 남기지 않는다. 다음 이동은 거실이 아직 로딩 중이어도 신호를 지운다.
+  addEventListener("popstate", clearFreshEntry, { signal: lifetime.signal });
+  addEventListener("pagehide", clearFreshEntry, { signal: lifetime.signal });
+}
+
+export function consumeFreshEntry(roomId: string, participantId: string): boolean {
+  const matches = pending?.roomId === roomId && pending.participantId === participantId;
+  clearFreshEntry();
+  return matches;
 }

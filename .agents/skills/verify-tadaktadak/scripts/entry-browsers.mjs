@@ -271,6 +271,8 @@ async function main() {
     const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
     await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
     check(`${t} 방 만들기 → 방 화면, 내 양말`, true);
+    await owner.tapButton("거실 둘러보기", ".room-panel--welcome");
+    await owner.waitFor(`!document.querySelector(".room-panel--welcome")`);
     // 개인 코드: 거실 제목 아래 방 메뉴 `내 개인 코드` → 대화창에서 처음엔 가려 있다가 `보기` → `개인 코드 복사`(출력하지 않는다).
     await owner.tapButton("내 개인 코드", ".room-menu");
     await owner.waitFor(`!!document.querySelector(".room-panel--personal")?.open && !!document.querySelector(".room-panel--personal .personal-code-value")`);
@@ -414,6 +416,8 @@ async function main() {
       await plain.fill("새 방 만들기", "방에서 쓸 이름", "일반");
       await plain.tapButton("방 만들기", "main");
       await plain.waitFor(`/^\\/rooms\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('button[aria-label="일반의 양말 (나)"]')`);
+      await plain.tapButton("거실 둘러보기", ".room-panel--welcome");
+      await plain.waitFor(`!document.querySelector(".room-panel--welcome")`);
       if (mode.latency) {
         await plain.send("Network.enable");
         await plain.send("Network.emulateNetworkConditions", { offline: false, latency: mode.latency, downloadThroughput: -1, uploadThroughput: -1 });

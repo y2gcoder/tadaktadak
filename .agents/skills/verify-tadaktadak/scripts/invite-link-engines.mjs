@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { dismissWelcome } from "./dismiss-welcome.mjs";
 
 const [base, shots, serverLog] = process.argv.slice(2);
 if (!base || !shots || !serverLog || !process.env.PLAYWRIGHT_CORE) {
@@ -74,6 +75,7 @@ async function verify(browser, engine, width, height) {
     await owner.goto(base);
     await nameField(owner, "#entry-create").fill("테스트방장");
     await activate(button(owner, "방 만들기"));
+    await dismissWelcome(owner, activate);
     await button(owner, "테스트방장의 양말 (나)").waitFor();
     const roomUrl = owner.url();
     await activate(button(owner, "초대하기"));
@@ -166,6 +168,7 @@ async function verify(browser, engine, width, height) {
     assert.ok(joinCount === 0 && envelopes.length === 0);
     await nameField(friend, "#entry-join").fill("테스트친구");
     await activate(button(friend, "들어가기"));
+    await dismissWelcome(friend, activate);
     await button(friend, "테스트친구의 양말 (나)").waitFor();
     assert.ok(friend.url() === roomUrl && joinCount === 1);
     await friend.goBack();
@@ -208,12 +211,14 @@ async function verify(browser, engine, width, height) {
     assert.ok(await codeField(other).inputValue() === newCode && await nameField(other, "#entry-join").inputValue() === "");
     await nameField(other, "#entry-join").fill("테스트새친구");
     await activate(button(other, "들어가기"));
+    await dismissWelcome(other, activate);
     await button(other, "테스트새친구의 양말 (나)").waitFor();
     const manual = await makePage();
     await manual.goto(base + "/");
     await codeField(manual).fill(newCode);
     await nameField(manual, "#entry-join").fill("테스트수동");
     await activate(button(manual, "들어가기"));
+    await dismissWelcome(manual, activate);
     await button(manual, "테스트수동의 양말 (나)").waitFor();
     await button(manual, "참여자 4명").waitFor();
     ok(stage);

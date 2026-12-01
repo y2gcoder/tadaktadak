@@ -209,12 +209,6 @@ button:disabled {
   letter-spacing: 0.08em;
 }
 
-.notice {
-  padding: 0.5rem 0.75rem;
-  border-inline-start: 3px solid var(--accent);
-  background: var(--bg);
-}
-
 .secondary-button {
   background: transparent;
   color: var(--accent);

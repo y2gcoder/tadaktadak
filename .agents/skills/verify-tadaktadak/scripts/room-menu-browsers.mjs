@@ -85,6 +85,17 @@ const byText = (scope, text, tag = "button") =>
 const byLabel = (label) => `document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)})`;
 const PANEL = (kind) => `document.querySelector(".room-panel--${kind}")`;
 
+async function enterLivingRoom(page, tag) {
+  const welcome = PANEL("welcome");
+  await page.waitFor(`${welcome}?.open`);
+  check(`${tag}: 첫 입장 안내는 픽셀 환영창, 메뉴 아래 배너와 금색 표시는 없음`,
+    await page.eval(`${welcome}.matches(":modal") && !document.querySelector(".room-menu__notice, .room-menu [data-fresh]")`));
+  await page.activate(byText(".room-panel--welcome", "거실 둘러보기"), "거실 둘러보기");
+  await page.waitFor(`!${welcome}`);
+  check(`${tag}: 거실 제목에 초점, 트리 안내 한 줄`, await page.eval(
+    `document.activeElement === document.querySelector(".winter-room h1") && document.querySelector(".winter-room__hint").textContent === "트리를 눌러 장식을 달아보세요."`));
+}
+
 class Page {
   constructor(cdp, sessionId, label, input, prefix) {
     this.cdp = cdp;
@@ -263,6 +274,7 @@ async function main() {
     await owner.press("Enter");
     const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
     await owner.waitFor(`!!${byLabel(`${ownerName}의 양말 (나)`)}`);
+    await enterLivingRoom(owner, `${tag} 방장`);
 
     // 2. 방장: 초대하기에서 입장 코드를 읽는다.
     await owner.eval(`document.activeElement?.blur()`);
@@ -281,6 +293,7 @@ async function main() {
     await member.press("Enter");
     await member.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
     await member.waitFor(`!!${byLabel(`${memberName}의 양말 (나)`)} && !!${byLabel(`${ownerName}의 양말`)}`);
+    await enterLivingRoom(member, `${tag} 일반`);
     await owner.waitFor(`!!${byLabel(`${memberName}의 양말`)}`, 6000);
 
     for (const [who, page, role] of [["방장", owner, "owner"], ["일반", member, "member"]]) {
@@ -292,8 +305,6 @@ async function main() {
       check(`${P}: 스크롤 없이 첫 화면에 초대하기·내 개인 코드·참여자 2명·처음 화면으로`, layout.inView && ["초대하기", "내 개인 코드", "참여자 2명", "처음 화면으로"].every((n) => layout.names.includes(n)), { names: layout.names, lowestMenu: layout.lowestMenu, viewportH: size.h });
       check(`${P}: 메뉴는 44px 이상이고 거실 그림·물건·양말의 누르는 영역과 겹치지 않음, 가로 넘침 없음`, layout.big && !layout.overlap && !layout.hscroll, { sizes: layout.sizes, sceneTop: layout.sceneTop });
       check(`${P}: 거실 아래 별도 카드(입장 코드·개인 코드·참여자·처음 화면 링크)가 없음`, layout.oldCards === 0, layout.oldCards);
-      const fresh = await page.eval(`({ notice: !!document.querySelector(".room-menu__notice"), mark: ${byText(".room-menu", "내 개인 코드")}.hasAttribute("data-fresh") })`);
-      check(`${P}: 막 들어온 직후 개인 코드 안내와 '내 개인 코드' 표시`, fresh.notice && fresh.mark, fresh);
       await page.shot("living-room-top");
 
       // 5. 초대하기.
@@ -333,7 +344,7 @@ async function main() {
       await page.waitFor(`${PANEL("personal")}?.open && !!${PANEL("personal")}.querySelector(".personal-code-value")`);
       const personal = await page.eval(`(() => { const p = ${PANEL("personal")}; const v = p.querySelector(".personal-code-value"); return { title: p.querySelector("h2").textContent, masked: v.textContent.includes("가려 둔 개인 코드") && !/[A-Z0-9]{4}-[A-Z0-9]{4}/i.test(v.textContent), notice: p.textContent.includes("개인 코드를 받았어요"), warn: p.textContent.includes("방 입장 코드와 달리 다른 사람에게 보내지 마세요"), border: getComputedStyle(v).borderTopStyle, font: getComputedStyle(v).fontFamily }; })()`);
       check(`${P}: 내 개인 코드 대화창의 첫 초점 '닫기'`, (await page.focused()) === "닫기", await page.focused());
-      check(`${P}: 내 개인 코드는 처음에 가려 있고 공유하지 말라는 안내, 점선 칸·고정폭 글꼴`, personal.title === "내 개인 코드" && personal.masked && personal.notice && personal.warn && personal.border === "dashed" && /monospace/.test(personal.font), personal);
+      check(`${P}: 내 개인 코드는 처음에 가려 있고 공유하지 말라는 안내, 점선 칸·고정폭 글꼴, 환영 안내 중복 없음`, personal.title === "내 개인 코드" && personal.masked && !personal.notice && personal.warn && personal.border === "dashed" && /monospace/.test(personal.font), personal);
       await page.shot("personal-masked");
       await page.activate(byText(".room-panel--personal", "보기"), "보기");
       const shown = await page.waitFor(`(() => { const v = ${PANEL("personal")}.querySelector(".personal-code-value").textContent; return /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(v) ? v : null; })()`);
@@ -443,7 +454,7 @@ async function main() {
     check(`${tag} 일반: 방문 '처음 화면으로' → 입장 화면`, true);
     await member.goto(`${base}/rooms/${roomId}`);
     await member.waitFor(`!!${byLabel(`${memberName}의 양말 (나)`)}`);
-    check(`${tag} 일반: 재방문에는 개인 코드 안내·표시가 없음`, await member.eval(`!document.querySelector(".room-menu__notice") && !document.querySelector(".room-menu [data-fresh]")`));
+    check(`${tag} 일반: 재방문에는 환영창·배너·메뉴 표시가 없음`, await member.eval(`!document.querySelector(".room-panel--welcome, .room-menu__notice, .room-menu [data-fresh]")`));
 
     // 11. 방장: 코드 바꾸기. 확인 창은 초대하기 위에 열리고 Esc는 확인 창만 닫는다.
     await owner.eval(`document.activeElement?.blur()`);

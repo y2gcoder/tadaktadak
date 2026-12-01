@@ -5,20 +5,25 @@ export function CopyCodeButton({
   code,
   label = "코드 복사",
   copiedText = "입장 코드를 복사했어요.",
+  failedText = "복사하지 못했어요. 코드를 길게 눌러 직접 복사해 주세요.",
+  clearAfterMs,
 }: {
   code: string;
   label?: string;
   copiedText?: string;
+  failedText?: string;
+  clearAfterMs?: number | null;
 }) {
-  return <CopyButton text={code} label={label} copiedText={copiedText} failedText="복사하지 못했어요. 코드를 길게 눌러 직접 복사해 주세요." />;
+  return <CopyButton text={code} label={label} copiedText={copiedText} failedText={failedText} clearAfterMs={clearAfterMs} />;
 }
 
 // 결과는 버튼 밖의 role="status"에 써서 보이는 문구와 낭독 문구를 같게 한다.
-export function CopyButton({ text, label, copiedText, failedText }: {
+export function CopyButton({ text, label, copiedText, failedText, clearAfterMs = 2500 }: {
   text: string;
   label: string;
   copiedText: string;
   failedText: string;
+  clearAfterMs?: number | null;
 }) {
   const [result, setResult] = useState<Result>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -28,8 +33,9 @@ export function CopyButton({ text, label, copiedText, failedText }: {
   async function copy(button: HTMLButtonElement) {
     clearTimeout(timer.current);
     const ok = await writeClipboard(text, button);
+    if (!button.isConnected) return;
     setResult(ok ? "copied" : "failed");
-    timer.current = setTimeout(() => setResult(null), 2500);
+    if (clearAfterMs !== null) timer.current = setTimeout(() => setResult(null), clearAfterMs);
   }
 
   return (
@@ -60,6 +66,7 @@ async function writeClipboard(text: string, button: HTMLElement): Promise<boolea
 // 임시 입력란은 버튼과 같은 모달 대화창 안에 둔다. 모달이 열려 있으면 그 밖(body)은 inert라 선택이 되지 않는데도
 // execCommand가 true를 돌려주고 이전 클립보드가 남는다. 입력란에 실제로 초점과 선택이 가지 않으면 실패로 알린다.
 function legacyCopy(text: string, button: HTMLElement): boolean {
+  if (!button.isConnected) return false;
   const previousFocus = document.activeElement;
   const field = Object.assign(document.createElement("textarea"), { value: text });
   field.tabIndex = -1;
