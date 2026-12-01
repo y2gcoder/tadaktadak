@@ -2,14 +2,24 @@
 // A local Worker with temporary D1: memberships, binary contract, ordering and concurrent capacity.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { PHOTO_BYTES, PHOTO_COLORS, PHOTO_LIMIT, PHOTO_TYPE } from "../shared/photos.ts";
 
-const [base] = process.argv.slice(2);
-assert.ok(base, "사용법: node scripts/photo-flow.mjs <base-url>");
+const [base, state] = process.argv.slice(2);
+assert.ok(base && state, "사용법: node scripts/photo-flow.mjs <base-url> <임시 D1>");
 const badOrigin = { Origin: "https://other.example" };
 const bytes = (color) => new Uint8Array(PHOTO_BYTES).fill(color);
+const detailType = "application/vnd.tadaktadak.pixel-photo.v2";
+const v2 = (width, height, color = 14) => {
+  const body = new Uint8Array(PHOTO_BYTES + 4 + width * height);
+  const header = new DataView(body.buffer, PHOTO_BYTES, 4);
+  header.setUint16(0, width);
+  header.setUint16(2, height);
+  body.fill(color, PHOTO_BYTES + 4);
+  return body;
+};
 
 function browser(ip) {
   let cookie;
@@ -60,11 +70,15 @@ function upgrade() {
     const insert = db.prepare("insert into photos(id, room_id, author_id, pixels) values ('photo', 'room', ?, ?)");
     assert.throws(() => insert.run("owner", new Uint8Array(1)), /CHECK constraint/);
     assert.throws(() => insert.run("stranger", bytes(0)), /FOREIGN KEY/);
-    insert.run("owner", bytes(0));
+    insert.run("owner", bytes(7));
+    db.exec(readFileSync(new URL("0009_photo_details.sql", migrations), "utf8"));
+    assert.deepEqual(db.prepare("select pixels from photos where id = 'photo'").get().pixels, bytes(7));
+    assert.equal(db.prepare("select count(*) as n from photo_details").get().n, 0);
     db.exec("update participants set removed_at = 'later' where id = 'owner'");
     const retired = db.prepare("select pixels from photos where id = 'photo'").get();
     assert.equal(retired.pixels, null);
-    console.log("ok    기존 방을 보존하는 추가 마이그레이션, BLOB 고정 길이·외래 키, 내보내기 뒤 픽셀 제거");
+    assert.deepEqual(db.prepare("pragma foreign_key_check").all(), []);
+    console.log("ok    기존 방과 v1 픽셀을 보존하는 추가 마이그레이션, BLOB 고정 길이·외래 키, 내보내기 뒤 픽셀 제거");
   } finally {
     db.close();
   }
@@ -82,8 +96,16 @@ await json(await member("POST", "/api/rooms/join", { name: "사진 보는 친구
 const other = (await json(await outsider("POST", "/api/rooms", { name: "다른 방장" }), 201)).room;
 const roomPath = `/api/rooms/${room.id}`;
 const path = (id) => `${roomPath}/photos/${id}`;
+const detailPath = (id) => `${path(id)}/detail`;
 const list = async (caller) => (await json(await caller("GET", roomPath), 200)).photos;
 const put = (caller, id, color = 0) => caller("PUT", path(id), bytes(color));
+const putDetail = (caller, id, body = v2(256, 256), headers = {}) =>
+  caller("PUT", path(id), body, { "Content-Type": detailType, ...headers });
+const sql = (command) => JSON.parse(execFileSync("./node_modules/.bin/wrangler", [
+  "d1", "execute", "DB", "--local", "--persist-to", state, "--json", "--command", command,
+], { encoding: "utf8" }))[0].results;
+const detailIds = () => sql(`select p.id from photo_details d
+  join photos p on p.sequence = d.photo_sequence where p.room_id = '${room.id}' order by p.sequence`).map(({ id }) => id);
 assert.deepEqual(await list(owner), []);
 
 const id = randomUUID();
@@ -123,16 +145,72 @@ await denied(await anonymous("GET", path(id)), 404, "room_not_found");
 await denied(await outsider("GET", `/api/rooms/${other.id}/photos/${id}`), 404, "photo_not_found");
 await denied(await member("DELETE", path(id)), 403, "photo_forbidden");
 await denied(await outsider("DELETE", path(id)), 404, "room_not_found");
+const legacy = await member("GET", detailPath(id));
+assert.equal(legacy.headers.get("Content-Type"), PHOTO_TYPE);
+assert.deepEqual(new Uint8Array(await legacy.arrayBuffer()), bytes(3));
 console.log("ok    멤버만 바이너리 한 장, 메타데이터만 방 상태로, 같은 추가 재시도 동시 실행에도 한 장");
 
-const expected = [{ id, authorId: artist.id }];
-for (let i = 0; i < PHOTO_LIMIT - 2; i++) {
+const detailed = randomUUID();
+const body = v2(256, 256);
+await denied(await putDetail(owner, detailed, body, { "Content-Type": detailType.replace(".v2", ".v3") }), 400, "invalid_photo");
+for (const invalid of [v2(0, 10), v2(1, 257), v2(257, 1), v2(256, 192, PHOTO_COLORS), body.subarray(0, -1)]) {
+  await denied(await putDetail(owner, detailed, invalid), 400, "invalid_photo");
+}
+const badThumb = body.slice();
+badThumb[0] = PHOTO_COLORS;
+await denied(await putDetail(owner, detailed, badThumb), 400, "invalid_photo");
+const excess = new Uint8Array(body.length + 1);
+await denied(await putDetail(owner, detailed, excess), 413, "invalid_photo");
+await denied(await putDetail(owner, detailed, new ReadableStream({ start(controller) {
+  controller.enqueue(body);
+  controller.enqueue(new Uint8Array(1));
+  controller.close();
+} })), 413, "invalid_photo");
+await denied(await putDetail(outsider, detailed), 404, "room_not_found");
+await denied(await putDetail(author, detailed, body, badOrigin), 403, "forbidden_origin");
+await denied(await putDetail(author, id, v2(256, 192).fill(3, 0, PHOTO_BYTES)), 409, "photo_conflict");
+assert.deepEqual(detailIds(), []);
+assert.deepEqual(await list(owner), [{ id, authorId: artist.id }]);
+
+// Force the second write to fail inside the same D1 used by the Worker.
+sql(`create trigger test_photo_detail_failure before insert on photo_details
+  begin select raise(abort, 'test detail insert failure'); end;`);
+try {
+  await denied(await putDetail(author, detailed), 500, "internal");
+  await denied(await owner("GET", path(detailed)), 404, "photo_not_found");
+  assert.deepEqual(await list(owner), [{ id, authorId: artist.id }]);
+} finally {
+  sql("drop trigger test_photo_detail_failure");
+}
+const details = await Promise.all([putDetail(author, detailed), putDetail(author, detailed)]);
+assert.deepEqual(details.map(({ status }) => status).sort(), [200, 201]);
+assert.deepEqual(detailIds(), [detailed]);
+await denied(await putDetail(author, detailed, v2(256, 256, 15)), 409, "photo_conflict");
+await denied(await put(author, detailed), 409, "photo_conflict");
+await denied(await putDetail(member, detailed), 409, "photo_conflict");
+await denied(await member("DELETE", path(detailed)), 403, "photo_forbidden");
+await denied(await outsider("GET", detailPath(detailed)), 404, "photo_not_found");
+await denied(await anonymous("GET", detailPath(detailed)), 404, "room_not_found");
+await denied(await member("GET", detailPath(detailed), undefined, badOrigin), 403, "forbidden_origin");
+await denied(await member("GET", detailPath(detailed), undefined, { "Sec-Fetch-Site": "same-site" }), 403, "forbidden_origin");
+await denied(await outsider("GET", `/api/rooms/${other.id}/photos/${detailed}/detail`), 404, "photo_not_found");
+const thumbnail = await member("GET", path(detailed));
+assert.equal(thumbnail.headers.get("Content-Type"), PHOTO_TYPE);
+assert.deepEqual(new Uint8Array(await thumbnail.arrayBuffer()), bytes(0));
+const detail = await member("GET", detailPath(detailed));
+assert.equal(detail.headers.get("Content-Type"), detailType);
+assert.equal(detail.headers.get("Cross-Origin-Resource-Policy"), "same-origin");
+assert.deepEqual(new Uint8Array(await detail.arrayBuffer()), body.subarray(PHOTO_BYTES));
+console.log("ok    v2 크기·형식·팔레트·권한 검증, 상세 INSERT 실패 시 썸네일과 ID도 롤백, v1 클라이언트 읽기와 v1 사진 상세 열기 호환");
+
+const expected = [{ id: detailed, authorId: artist.id }, { id, authorId: artist.id }];
+for (let i = 0; i < PHOTO_LIMIT - 3; i++) {
   const next = randomUUID();
   expected.unshift({ id: next, authorId: host.id });
   assert.deepEqual(await json(await put(owner, next, 13), 201), { photos: expected });
 }
-const last = [id, ...Array.from({ length: 8 }, () => randomUUID())];
-const race = await Promise.all(last.map((photoId, i) => put(i === 0 || i % 2 ? author : owner, photoId, i === 0 ? 3 : 14)));
+const last = [detailed, ...Array.from({ length: 8 }, () => randomUUID())];
+const race = await Promise.all(last.map((photoId, i) => putDetail(i === 0 || i % 2 ? author : owner, photoId)));
 assert.equal(race[0].status, 200, "재시도는 6장 상한 직전이나 직후에도 성공");
 const winners = race.map(({ status }, i) => status === 201 ? i : -1).filter((i) => i > 0);
 assert.equal(winners.length, 1);
@@ -140,6 +218,7 @@ const [winner] = winners;
 for (const [i, response] of race.entries()) {
   if (i !== 0 && i !== winner) await denied(response, 409, "photo_limit");
 }
+assert.deepEqual(detailIds(), [detailed, last[winner]]);
 expected.unshift({ id: last[winner], authorId: winner % 2 ? artist.id : host.id });
 assert.equal(expected.length, PHOTO_LIMIT);
 assert.deepEqual(await list(owner), expected);
@@ -154,16 +233,23 @@ await denied(await member("GET", path(id)), 404, "photo_not_found");
 await denied(await put(author, id, 3), 409, "photo_conflict");
 
 const extra = randomUUID();
-await json(await put(author, extra, 7), 201);
+await json(await putDetail(author, extra), 201);
 assert.deepEqual(await json(await owner("DELETE", path(extra)), 200), { photos: expected });
+assert.deepEqual(detailIds(), [detailed, last[winner]]);
+await denied(await member("GET", detailPath(extra)), 404, "photo_not_found");
+await denied(await putDetail(author, extra), 409, "photo_conflict");
 const kicked = randomUUID();
-await json(await put(author, kicked, 7), 201);
+await json(await putDetail(author, kicked), 201);
 const active = expected.filter(({ authorId }) => authorId !== artist.id);
 const changed = await json(await owner("DELETE", `${roomPath}/participants/${artist.id}`), 200);
 assert.deepEqual(changed.photos, active);
 assert.deepEqual(await list(member), active);
 await denied(await author("GET", path(kicked)), 404, "photo_not_found");
 await denied(await member("GET", path(kicked)), 404, "photo_not_found");
+await denied(await member("GET", detailPath(kicked)), 404, "photo_not_found");
+assert.deepEqual(detailIds(), winner % 2 ? [] : [last[winner]]);
+await denied(await putDetail(author, kicked), 404, "room_not_found");
+await denied(await putDetail(owner, kicked), 409, "photo_conflict");
 await denied(await put(author, randomUUID()), 404, "room_not_found");
 await denied(await author("DELETE", path(kicked)), 404, "room_not_found");
 for (let i = active.length; i < PHOTO_LIMIT; i++) await json(await put(owner, randomUUID()), 201);
