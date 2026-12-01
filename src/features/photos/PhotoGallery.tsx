@@ -1,24 +1,32 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { PHOTO_LIMIT, type Photo } from "../../../shared/photos";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { PHOTO_LIMIT, type Photo, type PixelImage } from "../../../shared/photos";
 import type { Participant } from "../../../shared/rooms";
 import { randomUuid } from "../../../shared/uuid";
 import { ApiFailure } from "../../lib/api";
 import { RoomPanel } from "../room/RoomMenu";
 import { writePhoto } from "./api";
 import { PixelPhoto, usePhotoPixels, type PhotoCache } from "./PixelPhoto";
-import { PHOTO_FILE_MB, PhotoSizeError, pixelatePhoto } from "./pixels";
+import { PHOTO_FILE_MB, PhotoSizeError, pixelatePhoto, type PhotoVersions } from "./pixels";
 
-type Draft = { id: string; pixels: Uint8Array<ArrayBuffer> };
+type Draft = PhotoVersions & { id: string };
+
+function GalleryPicture({ image, label }: { image: PixelImage; label: string }) {
+  return (
+    <div className="photo-gallery__picture" style={{ "--photo-ratio": image.width / image.height } as CSSProperties}>
+      <PixelPhoto image={image} label={label} />
+    </div>
+  );
+}
 
 export function PhotoGallery({
-  roomId, photos, me, participants, cache, newest, onChange, onClose,
+  roomId, photos, me, participants, thumbnails, details, onChange, onClose,
 }: {
   roomId: string;
   photos: Photo[];
   me: Participant;
   participants: Participant[];
-  cache: PhotoCache;
-  newest: ReturnType<typeof usePhotoPixels>;
+  thumbnails: PhotoCache;
+  details: PhotoCache;
   onChange: (photos: Photo[]) => void;
   onClose: () => void;
 }) {
@@ -36,8 +44,7 @@ export function PhotoGallery({
   const sourceHint = useId();
   const selection = Math.max(0, photos.findIndex(({ id }) => id === selectedId));
   const photo = photos[selection];
-  const other = usePhotoPixels(roomId, selection > 0 ? photo?.id : undefined, cache);
-  const current = selection > 0 ? other : newest;
+  const current = usePhotoPixels(roomId, draft ? undefined : photo?.id, details, "detail");
   const author = participants.find(({ id }) => id === photo?.authorId);
   const full = photos.length >= PHOTO_LIMIT;
   const cannotPublish = full && !photos.some(({ id }) => id === draft?.id);
@@ -76,7 +83,7 @@ export function PhotoGallery({
     setError("");
     setConverting(true);
     try {
-      setDraft({ id: randomUuid(), pixels: await pixelatePhoto(file) });
+      setDraft({ id: randomUuid(), ...await pixelatePhoto(file) });
     } catch (error) {
       if (error instanceof PhotoSizeError) {
         setError(`사진이 너무 커요. ${PHOTO_FILE_MB}MB 및 3,200만 픽셀 이하 사진을 골라 주세요.`);
@@ -94,8 +101,11 @@ export function PhotoGallery({
     setError("");
     setWorking(true);
     try {
-      const { photos } = await writePhoto(roomId, photo.id, photo.pixels);
-      if (photos.some(({ id }) => id === photo.id)) cache.set(photo.id, photo.pixels);
+      const { photos } = await writePhoto(roomId, photo.id, photo);
+      if (photos.some(({ id }) => id === photo.id)) {
+        thumbnails.set(photo.id, photo.thumbnail);
+        details.set(photo.id, photo.detail);
+      }
       onChange(photos);
       setDraft(undefined);
       setSelectedId(photo.id);
@@ -121,7 +131,8 @@ export function PhotoGallery({
     setWorking(true);
     try {
       const { photos } = await writePhoto(roomId, id);
-      cache.delete(id);
+      thumbnails.delete(id);
+      details.delete(id);
       onChange(photos);
       setSelectedId(undefined);
       setConfirmId(undefined);
@@ -151,9 +162,7 @@ export function PhotoGallery({
       {draft ? (
         <>
           <h3 className="photo-gallery__preview-title" ref={previewTitle} tabIndex={-1}>픽셀 미리보기</h3>
-          <div className="photo-gallery__picture">
-            <PixelPhoto pixels={draft.pixels} label="걸기 전 픽셀 사진" />
-          </div>
+          <GalleryPicture image={draft.detail} label="걸기 전 픽셀 사진" />
           <p id={sourceHint} className="hint">원본은 이 기기에 남아요. 액자에 걸면 방 친구들이 픽셀 사진을 볼 수 있어요.</p>
           {cannotPublish && <p className="hint">이미 6장이 걸려 있어요. 사진 한 장을 내리면 새 사진을 걸 수 있어요.</p>}
           <div className="photo-gallery__actions">
@@ -171,13 +180,13 @@ export function PhotoGallery({
         <>
           {photo ? (
             <>
-              <div className="photo-gallery__picture">
-                {current.pixels
-                  ? <PixelPhoto pixels={current.pixels} label={author ? `${author.name} 님이 건 픽셀 사진` : "액자에 걸린 픽셀 사진"} />
-                  : current.failed
-                    ? <button type="button" className="secondary-button" onClick={current.retry}>사진 다시 불러오기</button>
-                    : <p className="hint">사진을 불러오는 중…</p>}
-              </div>
+              {current.image
+                ? <GalleryPicture image={current.image} label={author ? `${author.name} 님이 건 픽셀 사진` : "액자에 걸린 픽셀 사진"} />
+                : <div className="photo-gallery__loading">
+                    {current.failed
+                      ? <button type="button" className="secondary-button" onClick={current.retry}>사진 다시 불러오기</button>
+                      : <p className="hint" role="status">사진을 불러오는 중…</p>}
+                  </div>}
               {photos.length > 1 && (
                 <div className="photo-gallery__pager">
                   <button className="secondary-button" type="button" disabled={working} onClick={() => browse(-1)}>이전 사진</button>

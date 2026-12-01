@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PHOTO_BYTES, PHOTO_COLORS, PHOTO_LIMIT, PHOTO_TYPE } from "../../../../shared/photos.ts";
+import { isPixelPhoto, readPhotoDetail, PHOTO_BYTES, PHOTO_DETAIL_TYPE, PHOTO_LIMIT, PHOTO_TYPE } from "../../../../shared/photos.ts";
 
 const [base, shots, samples] = process.argv.slice(2);
 assert.ok(base && shots && samples && process.env.PLAYWRIGHT_CORE,
@@ -21,19 +21,24 @@ const file = (name, mimeType = "image/jpeg") => ({ name: `SYNTHETIC-ORIGINAL-${n
 
 function tracked(page) {
   const records = [];
+  const originals = [];
   page.on("request", (request) => {
-    if (!request.url().includes("/photos/")) return;
     const value = request.postDataBuffer();
+    const type = request.headers()["content-type"];
+    if (request.url().includes("SYNTHETIC-") || type?.startsWith("image/")
+      || value?.includes("SYNTHETIC-") || (value?.[0] === 0xff && value?.[1] === 0xd8)) originals.push(true);
+    if (!request.url().includes("/photos/")) return;
     records.push({
       method: request.method(),
       url: request.url(),
-      type: request.headers()["content-type"],
+      type,
       bytes: value?.length,
-      valid: value?.every((index) => index < PHOTO_COLORS),
+      valid: value && isPixelPhoto(value.subarray(0, PHOTO_BYTES))
+        && (type !== PHOTO_DETAIL_TYPE || Boolean(readPhotoDetail(value.subarray(PHOTO_BYTES)))),
       marker: value?.includes("SYNTHETIC-"),
     });
   });
-  return records;
+  return { records, originals };
 }
 
 async function shot(page, name) {
@@ -49,7 +54,41 @@ async function shot(page, name) {
 
 const pixels = (canvas) => canvas.evaluate((node) =>
   Array.from(node.getContext("2d").getImageData(0, 0, node.width, node.height).data));
+const dimensions = (canvas) => canvas.evaluate(({ width, height }) => [width, height]);
 const frameCanvas = (page) => page.locator(".photo-frame canvas");
+const detailRequest = ({ url }) => url.endsWith("/detail");
+
+async function pictureLayout(page, canvas, width, height) {
+  const geometry = await canvas.evaluate((node) => {
+    const dialog = node.closest("dialog");
+    const box = node.getBoundingClientRect();
+    return { w: box.width, h: box.height, left: box.left, right: box.right, top: box.top, bottom: box.bottom,
+      available: dialog.querySelector(".room-panel__body").clientWidth, overflow: dialog.scrollWidth > dialog.clientWidth };
+  });
+  assert.equal(geometry.overflow, false);
+  assert.ok(geometry.left >= 0 && geometry.right <= width && geometry.top >= 0 && geometry.bottom <= height);
+  const [w, h] = await dimensions(canvas);
+  assert.ok(Math.abs(geometry.w - geometry.h * w / h) < 1, "캔버스 비율 보존");
+  if (w > h) assert.ok(geometry.w >= geometry.available - 14, "가로 사진이 대화창 너비를 사용");
+  if (h > w) assert.ok(geometry.h >= (height === 568 ? 220 : 350), "세로 사진이 읽을 수 있는 높이를 사용");
+  return [geometry.w, geometry.h];
+}
+
+async function sameSize(canvas, expected) {
+  const box = await canvas.boundingBox();
+  assert.ok(Math.abs(box.width - expected[0]) < 1 && Math.abs(box.height - expected[1]) < 1, "열람과 미리보기 표시 크기 일치");
+}
+
+async function reachableControls(page, names) {
+  for (const name of names) {
+    const fits = await button(gallery(page), name).evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const panel = node.closest("dialog").getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44 && box.top >= panel.top && box.bottom <= panel.bottom;
+    });
+    assert.ok(fits, `${name}의 44px 버튼이 대화창 안에 보임`);
+  }
+}
 
 async function choose(page, payload, tap) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tap(button(gallery(page), "사진 고르기"))]);
@@ -103,8 +142,8 @@ async function scenario(browser, engine, width, height) {
   const guest = await browser.newPage({ viewport: { width, height }, hasTouch: false, isMobile: engine === "chromium" });
   const touch = (target) => target.tap();
   const key = async (target) => { await target.focus(); await target.press("Enter"); };
-  const ownerNet = tracked(owner);
-  const guestNet = tracked(guest);
+  const { records: ownerNet, originals: ownerOriginals } = tracked(owner);
+  const { records: guestNet, originals: guestOriginals } = tracked(guest);
 
   try {
     await makeRoom(owner, guest);
@@ -126,7 +165,7 @@ async function scenario(browser, engine, width, height) {
     await gallery(owner).getByRole("alert").filter({ hasText: "사진이 너무 커요" }).waitFor();
     await choose(owner, file("large.jpg"), touch);
     const large = await pixels(preview(owner));
-    assert.equal(large.length, PHOTO_BYTES * 4);
+    assert.deepEqual(await dimensions(preview(owner)), [256, 171]);
     assert.equal(large[3], 255);
     await touch(button(gallery(owner), "미리보기 닫기"));
     await choose(owner, file("portrait.heic", "image/heic"), touch);
@@ -135,30 +174,46 @@ async function scenario(browser, engine, width, height) {
     else assert.match(await gallery(owner).getByRole("alert").textContent(), /HEIC.*JPEG나 PNG/);
     ok(`24MP 변환·32MP/20MiB 초과·깨진 JPEG 안내, 합성 HEIC ${heicResult ? "디코딩" : "미지원 안내"}`);
 
+    for (const [w, h, expected] of [[90, 160, [90, 160]], [400, 300, [256, 192]], [360, 640, [144, 256]], [320, 320, [256, 256]]]) {
+      await choose(owner, { name: "SYNTHETIC-dimensions.svg", mimeType: "image/svg+xml",
+        buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="red"/></svg>`),
+      }, touch);
+      assert.deepEqual(await dimensions(preview(owner)), expected);
+      await touch(button(gallery(owner), "미리보기 닫기"));
+    }
+    ok("작은 원본·4:3·9:16·정사각형의 저장 크기");
+
     await choose(owner, file("rotated.jpg"), touch);
     const rotated = await pixels(preview(owner));
+    assert.deepEqual(await dimensions(preview(owner)), [188, 256]);
     assert.equal(await gallery(owner).getByRole("heading", { name: "픽셀 미리보기" }).evaluate((node) => node === document.activeElement), true);
     await touch(button(gallery(owner), "미리보기 닫기"));
     await choose(owner, file("portrait.jpg"), touch);
     const portrait = await pixels(preview(owner));
+    assert.deepEqual(await dimensions(preview(owner)), [188, 256]);
+    const portraitBox = await pictureLayout(owner, preview(owner), width, height);
     const average = portrait.reduce((sum, value, i) => sum + Math.abs(value - rotated[i]), 0) / portrait.length;
     assert.ok(average < 12, `EXIF 회전 뒤 기준과 픽셀 평균 차이 ${average}`);
     assert.deepEqual(ownerNet, []);
+    await reachableControls(owner, ["닫기", "미리보기 닫기", "액자에 걸기"]);
     await shot(owner, tag + "-02-portrait-preview");
     await touch(button(gallery(owner), "액자에 걸기"));
     await gallery(owner).getByText("사진을 걸었어요.").waitFor();
-    assert.deepEqual(await pixels(frameCanvas(owner)), portrait);
+    const portraitThumb = await pixels(frameCanvas(owner));
+    assert.deepEqual(await dimensions(frameCanvas(owner)), [64, 48]);
+    await sameSize(credit(owner, "겨울이"), portraitBox);
     assert.equal(ownerNet.length, 1);
     assert.equal(ownerNet[0].method, "PUT");
-    assert.equal(ownerNet[0].type, PHOTO_TYPE);
-    assert.equal(ownerNet[0].bytes, PHOTO_BYTES);
+    assert.equal(ownerNet[0].type, PHOTO_DETAIL_TYPE);
+    assert.equal(ownerNet[0].bytes, PHOTO_BYTES + 4 + 188 * 256);
     assert.equal(ownerNet[0].valid, true);
     assert.equal(ownerNet[0].marker, false);
     assert.doesNotMatch(ownerNet[0].url, /[?#]|SYNTHETIC|\.(jpg|heic)/i);
     await closePhoto(owner, touch);
 
     await frameCanvas(guest).waitFor();
-    assert.deepEqual(await pixels(frameCanvas(guest)), portrait);
+    assert.deepEqual(await pixels(frameCanvas(guest)), portraitThumb);
+    assert.equal(guestNet.filter(detailRequest).length, 0);
     await button(guest, "창문").focus();
     await guest.keyboard.press("Tab");
     assert.equal(await frame(guest).evaluate((node) => node === document.activeElement), true);
@@ -167,19 +222,26 @@ async function scenario(browser, engine, width, height) {
     await guest.keyboard.press("Shift+Tab");
     await guest.keyboard.press("Enter");
     await credit(guest, "겨울이").waitFor();
+    assert.equal(guestNet.filter(detailRequest).length, 1);
+    assert.deepEqual(await pixels(credit(guest, "겨울이")), portrait);
+    await sameSize(credit(guest, "겨울이"), portraitBox);
+    await shot(guest, tag + "-02b-portrait-detail");
     assert.equal(await button(gallery(guest), "사진 내리기").count(), 0);
     await choose(guest, file("group.jpg"), key);
     const group = await pixels(preview(guest));
+    assert.deepEqual(await dimensions(preview(guest)), [256, 193]);
     assert.notDeepEqual(group, portrait);
-    const previewBox = await preview(guest).boundingBox();
-    assert.ok(previewBox.width >= 200 && previewBox.y >= 0 && previewBox.y + previewBox.height <= height);
+    const groupBox = await pictureLayout(guest, preview(guest), width, height);
     await shot(guest, tag + "-03-group-preview");
     await key(button(gallery(guest), "액자에 걸기"));
     await gallery(guest).getByText("사진을 걸었어요.").waitFor();
     await credit(guest, "눈송이").waitFor();
-    assert.deepEqual(await pixels(frameCanvas(guest)), group);
+    const groupThumb = await pixels(frameCanvas(guest));
+    await sameSize(credit(guest, "눈송이"), groupBox);
     await key(button(gallery(guest), "다음 사진"));
     await credit(guest, "겨울이").waitFor();
+    await reachableControls(guest, ["닫기", "이전 사진", "다음 사진", "사진 고르기"]);
+    assert.equal(await button(gallery(guest), "다음 사진").evaluate((node) => node === document.activeElement), true);
     assert.equal(await button(gallery(guest), "사진 내리기").count(), 0);
     await key(button(gallery(guest), "이전 사진"));
     assert.ok(await button(gallery(guest), "사진 내리기").isVisible());
@@ -189,9 +251,10 @@ async function scenario(browser, engine, width, height) {
     await shot(guest, tag + "-04-latest-room");
     await touch(frame(owner));
     await credit(owner, "눈송이").waitFor();
-    assert.deepEqual(await pixels(frameCanvas(owner)), group);
+    assert.deepEqual(await pixels(frameCanvas(owner)), groupThumb);
+    assert.deepEqual(await pixels(credit(owner, "눈송이")), group);
     await shot(owner, tag + "-05-gallery");
-    ok("세로·가로·EXIF 방향, 미리보기 전송 0건, 명시적 걸기 3072바이트만, 두 세션 최신 사진과 넘기기·Esc");
+    ok("세로·가로·EXIF 방향, 미리보기와 상세 크기·픽셀 일치, 걸기 전 전송 0건, 변환본만 PUT, 두 세션 최신 사진·넘기기·Esc");
 
     // 본인 삭제로 최신 액자가 즉시 이전 사진을 가리킨다. 방장 삭제와 내보내기는 아래에서 확인한다.
     await key(frame(guest));
@@ -199,7 +262,7 @@ async function scenario(browser, engine, width, height) {
     assert.equal(await button(gallery(guest), "취소").evaluate((node) => node === document.activeElement), true);
     await key(button(gallery(guest), "내리기"));
     await gallery(guest).getByText("사진을 내렸어요.").waitFor();
-    assert.deepEqual(await pixels(frameCanvas(guest)), portrait);
+    assert.deepEqual(await pixels(frameCanvas(guest)), portraitThumb);
     await credit(owner, "겨울이").waitFor();
     await choose(guest, file("group.jpg"), key);
     await key(button(gallery(guest), "액자에 걸기"));
@@ -216,7 +279,8 @@ async function scenario(browser, engine, width, height) {
     await guest.reload();
     await frameCanvas(guest).waitFor();
     assert.deepEqual(guestNet.map(({ method }) => method), ["GET"]);
-    assert.deepEqual(await pixels(frameCanvas(guest)), portrait);
+    assert.equal(guestNet.filter(detailRequest).length, 0);
+    assert.deepEqual(await pixels(frameCanvas(guest)), portraitThumb);
 
     let accepted;
     const match = /\/photos\/[^/]+$/;
@@ -233,6 +297,11 @@ async function scenario(browser, engine, width, height) {
     await owner.unroute(match, loseSave);
     await key(frame(guest));
     await gallery(guest).getByText("6장이 모두 걸려 있어요.", { exact: false }).waitFor();
+    await credit(guest, "겨울이").waitFor();
+    assert.equal(guestNet.filter(detailRequest).length, 1);
+    await key(button(gallery(guest), "다음 사진"));
+    await credit(guest, "겨울이").waitFor();
+    assert.equal(guestNet.filter(detailRequest).length, 2);
     assert.ok(await button(gallery(guest), "사진 고르기").isDisabled());
     await shot(guest, tag + "-06-full");
     // Wait for the writer's normal poll to include the stored photo even though its PUT response was lost.
@@ -240,19 +309,19 @@ async function scenario(browser, engine, width, height) {
       const canvas = document.querySelector(".photo-frame canvas");
       return canvas && canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data
         .every((value, i) => value === expected[i]);
-    }, group);
+    }, groupThumb);
     await touch(button(gallery(owner), "액자에 걸기"));
     await gallery(owner).getByText("사진을 걸었어요.").waitFor();
     const attempts = ownerNet.filter(({ method }) => method === "PUT").slice(-2);
     assert.equal(attempts.length, 2);
     assert.equal(attempts[0].url, attempts[1].url);
-    assert.deepEqual(await pixels(frameCanvas(owner)), group);
-    ok("새로고침 시 최신 한 장만 다운로드, 마지막 저장 응답 유실 뒤 같은 요청 재시도, 6장에서 안내·입력 제한");
+    assert.deepEqual(await pixels(frameCanvas(owner)), groupThumb);
+    ok("새로고침·폴링의 상세 요청 0건, 마지막 저장 응답 유실 뒤 같은 요청 재시도, 6장에서 안내·입력 제한");
 
     await touch(button(gallery(owner), "사진 내리기"));
     await touch(button(gallery(owner), "내리기"));
     await gallery(owner).getByText("사진을 내렸어요.").waitFor();
-    assert.deepEqual(await pixels(frameCanvas(owner)), portrait);
+    assert.deepEqual(await pixels(frameCanvas(owner)), portraitThumb);
     await gallery(guest).getByText("사진은 6장까지 걸 수 있어요.").waitFor();
     assert.ok(await button(gallery(guest), "사진 고르기").isEnabled());
     // 다섯 장 중 방장 구경: 4번째는 친구가 건 단체 사진, 마지막은 방장의 첫 사진이다.
@@ -269,6 +338,25 @@ async function scenario(browser, engine, width, height) {
     await touch(button(owner, "닫기"));
     await guest.getByRole("heading", { name: "들어갈 수 없는 방" }).waitFor();
     ok("작성자·방장 내리기 직후 액자와 빈자리 갱신, 다른 브라우저에서도 반영, 내보낸 브라우저 거절");
+
+    // An already-open v1 client can still hang a v1 payload, then the new gallery can open it.
+    const legacy = await owner.evaluate(async ({ type, count }) => {
+      const response = await fetch(`/api${location.pathname}/photos/${crypto.randomUUID()}`, {
+        method: "PUT", headers: { "Content-Type": type }, body: new Uint8Array(count).fill(137),
+      });
+      return response.status;
+    }, { type: PHOTO_TYPE, count: PHOTO_BYTES });
+    assert.equal(legacy, 201);
+    await owner.reload();
+    await frameCanvas(owner).waitFor();
+    await touch(frame(owner));
+    await credit(owner, "겨울이").waitFor();
+    assert.deepEqual(await dimensions(credit(owner, "겨울이")), [64, 48]);
+    assert.deepEqual(await pixels(credit(owner, "겨울이")), await pixels(frameCanvas(owner)));
+    await shot(owner, tag + "-07-v1-detail");
+    await closePhoto(owner, touch);
+    ok("v1 클라이언트로 건 64×48 사진과 새 사진을 섞어 원래 픽셀로 열람");
+    assert.deepEqual([...ownerOriginals, ...guestOriginals], []);
 
     assert.equal(await overlapsNeither(owner), true);
     for (const [name, action, title = name] of [
