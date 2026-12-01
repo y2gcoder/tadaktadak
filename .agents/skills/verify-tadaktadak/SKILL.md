@@ -28,6 +28,7 @@ H=.agents/skills/verify-tadaktadak/scripts/clock.sh
 | 선물함 Chromium·WebKit 자정·개봉·목록 갱신(자동) | `PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/gift-engines.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버(새로 띄운 것) |
 | 거실 방 메뉴(초대·개인 코드·참여자·방문, 방장·일반, 두 화면 크기, 자동) | `node .agents/skills/verify-tadaktadak/scripts/room-menu-browsers.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 거실 방 메뉴 Chromium·WebKit 초점·복사(자동, playwright-core 임시 설치) | `PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/room-menu-engines.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(새로 띄운 것) |
+| 초대 링크 송신·수신, 복사·교체·입장·관측 비노출(Chromium·WebKit, 자동) | [초대 링크 검증](features/room-menu.md#초대-링크-검증)의 `invite-link-engines.mjs` | 가짜 Sentry DSN을 넣은 빌드와 새 시각 고정 서버 |
 | 거실 불빛·눈 움직임, 멈춤·동작 줄이기 Chromium·WebKit(자동, playwright-core 임시 설치) | `PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/living-room-motion-engines.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(새로 띄운 것) |
 | 장식 두 브라우저 갱신 시각(자동) | `node scripts/decoration-browsers.mjs <base> <캡처-디렉터리>` | 위 시각 고정 서버(시각 파일은 비워 둔다) |
 

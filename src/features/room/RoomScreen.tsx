@@ -14,6 +14,7 @@ import { LivingRoom } from "../living-room/LivingRoom";
 import { isFreshEntry } from "../reentry/fresh-entry";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { CopyCodeButton } from "./CopyCodeButton";
+import { InviteLinkActions } from "./InviteLinkActions";
 import { RoomManagementDialog, type ManagementAction } from "./RoomManagementDialog";
 import { RoomDoorLink, RoomMenu, RoomPanel, type RoomPanelKind } from "./RoomMenu";
 
@@ -184,7 +185,7 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
 
       {panel === "invite" && (
         <RoomPanel kind="invite" title="초대하기" onClose={closePanel}>
-          <p className="hint">함께할 사람에게 아래 방 입장 코드를 보내 주세요. 이 숫자 8자리 코드를 아는 사람만 새로 들어올 수 있어요.</p>
+          <p className="hint">함께할 사람에게 초대 링크나 방 입장 코드를 보내 주세요.</p>
           <p className="room-panel__label">방 입장 코드</p>
           <div className="code-row">
             <p className="room-code">{formatCode(room.code)}</p>
@@ -196,8 +197,9 @@ function RoomView({ state, onRoomChange }: { state: RoomState; onRoomChange: (ro
               }}>코드 바꾸기</button>
             )}
           </div>
+          <InviteLinkActions key={room.code} code={room.code} />
           {me.role === "owner"
-            ? <p className="hint">코드를 바꾸면 이전 코드로는 새로 들어올 수 없어요. 이미 들어온 사람은 그대로예요.</p>
+            ? <p className="hint">코드를 바꾸면 이전 코드로는 새로 들어올 수 없고 이전 초대 링크도 막혀요. 이미 들어온 사람은 그대로예요.</p>
             : <p className="hint">입장 코드는 방장만 바꿀 수 있어요.</p>}
           <p className="hint management-status" role="status">{codeNotice}</p>
         </RoomPanel>
