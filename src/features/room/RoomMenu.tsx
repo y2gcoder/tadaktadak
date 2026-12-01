@@ -78,7 +78,7 @@ export function RoomPanel({
   onClose,
   children,
 }: {
-  kind: RoomPanelKind;
+  kind: RoomPanelKind | "photos";
   title: ReactNode;
   titleRef?: RefObject<HTMLHeadingElement | null>;
   onClose: () => void;

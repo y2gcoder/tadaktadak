@@ -113,6 +113,7 @@ node scripts/decoration-flow.mjs "$base" || fail "트리 장식 여정 점검 �
 # 트리 아래 선물(#25): 고정 시각 공개 경계와 실행 시점 Worker·D1의 남기기·목록·권한. 모두 ok여야 통과.
 node scripts/gift-flow.mjs "$base" "$mode" || fail "선물 여정 점검 실패"
 node scripts/room-management-flow.mjs "$base" "$mode" || fail "방장 관리 여정 점검 실패"
+node scripts/photo-flow.mjs "$base" || fail "사진 액자 여정 점검 실패"
 
 # 검사하는 동안 응답한 것이 끝까지 이 서버였는지 확인한다.
 kill -0 "$server" 2>/dev/null || fail "검사 도중 서버가 끝났습니다"

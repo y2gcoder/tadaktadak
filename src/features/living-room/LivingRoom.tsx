@@ -29,6 +29,7 @@ export type LivingRoomProps = {
   onDecorateTree?: () => void;
   // 트리 아래 선물(#25): 그림 위에 놓인 상자와, 선물 이름표·대화창의 문장과 동작.
   giftBoxes?: ReactNode;
+  photoFrame?: ReactNode;
   gifts?: { label: string; description: string; actions: readonly RoomAction[] };
   // 제목 줄 오른쪽(없으면 참여자 수)과 제목 아래 방 메뉴(#33). 거실 그림 밖이라 물건의 누르는 영역과 겹치지 않는다.
   titleAside?: ReactNode;
@@ -48,6 +49,7 @@ export function LivingRoom({
   treeDecorations,
   onDecorateTree,
   giftBoxes,
+  photoFrame,
   gifts,
   titleAside,
   menu,
@@ -142,6 +144,7 @@ export function LivingRoom({
           {treeDecorations}
           {giftBoxes}
           {renderObject("window")}
+          {photoFrame}
           {renderObject("tree")}
           {participants.length > 0 && (
             <div className="winter-room__mantel" role="group" aria-label="벽난로 위 양말">

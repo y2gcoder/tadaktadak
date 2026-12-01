@@ -29,6 +29,7 @@ H=.agents/skills/verify-tadaktadak/scripts/clock.sh
 | 거실 방 메뉴(초대·개인 코드·참여자·방문, 방장·일반, 두 화면 크기, 자동) | `node .agents/skills/verify-tadaktadak/scripts/room-menu-browsers.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 거실 방 메뉴 Chromium·WebKit 초점·복사(자동, playwright-core 임시 설치) | `PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/room-menu-engines.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(새로 띄운 것) |
 | 초대 링크 송신·수신, 복사·교체·입장·관측 비노출(Chromium·WebKit, 자동) | [초대 링크 검증](features/room-menu.md#초대-링크-검증)의 `invite-link-engines.mjs` | 가짜 Sentry DSN을 넣은 빌드와 새 시각 고정 서버 |
+| 사진 액자 Chromium·WebKit 390×844·320×568(자동) | [사진 액자 검증](features/photo-frame.md)의 `photo-engines.mjs` | 시각 고정 서버와 합성 샘플 |
 | 거실 불빛·눈 움직임, 멈춤·동작 줄이기 Chromium·WebKit(자동, playwright-core 임시 설치) | `PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/living-room-motion-engines.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(새로 띄운 것) |
 | 장식 두 브라우저 갱신 시각(자동) | `node scripts/decoration-browsers.mjs <base> <캡처-디렉터리>` | 위 시각 고정 서버(시각 파일은 비워 둔다) |
 
@@ -94,7 +95,7 @@ $H clock "$run" 2026-12-24T14:59:59.999Z   # 임의 시각(밀리초까지 있�
 ### 서버 쪽 결과
 
 ```sh
-$H db "$run"     # rooms·participants·decorations·cards·gifts·retired_room_codes 행 수, 내보낸 참여자 수
+$H db "$run"     # rooms·participants·decorations·cards·gifts·retired_room_codes 행 수, 활성이 있는 사진 행 수, 내보낸 참여자 수
 ```
 
 읽기 전용이고 수만 출력한다(본문·코드 없음). 조작 전후로 찍어 행이 늘었는지(카드·선물 저장, 장식) 또는 그대로인지(마감 뒤 거절) 확인한다.

@@ -7,10 +7,12 @@ import {
   type ParticipantRole,
   type RoomState,
 } from "../shared/rooms";
+import type { Photo } from "../shared/photos";
 import { issuePersonalCode } from "../shared/personal-code";
 import { isRoomCreateRequestId, ROOM_CREATE_REQUEST_ID } from "../shared/room-create-observability";
 import { apiError, clientIp, json, readJsonBody } from "./http";
 import { isPersonalCodeCollision, personalCodeHash, sealPersonalCode } from "./personal-code";
+import { PHOTO_LIST_SQL } from "./photos";
 import { consume, CREATE_RULE, JOIN_RULE, type RateLimitRule } from "./rate-limit";
 import { prepareSession, readSession, type Session } from "./session";
 
@@ -167,14 +169,15 @@ export async function listMyRooms(request: Request, env: Env): Promise<Response>
 // 권한, 초대 코드(코드로 들어올 때), 참여자 목록을 같은 스냅샷에서 읽는다.
 export async function loadRoomState(db: D1Database, session: Session, roomId: string, code?: string): Promise<RoomState | null> {
   const { results } = await db.prepare(
-    `select r.code, r.created_at, ps.participant_id as me_id, p.id, p.name, p.role
+    `select r.code, r.created_at, ps.participant_id as me_id, p.id, p.name, p.role,
+            case when p.id = ps.participant_id then (${PHOTO_LIST_SQL}) end as photos
        from participant_sessions ps
        join rooms r on r.id = ps.room_id
        join participants p on p.room_id = r.id and p.removed_at is null
       where ps.session_id = ? and ps.room_id = ? and (? is null or r.code = ?)
       order by p.joined_at, p.id`,
-  ).bind(session.id, roomId, code ?? null, code ?? null)
-    .all<ParticipantRow & { code: string; created_at: string; me_id: string }>();
+  ).bind(roomId, session.id, roomId, code ?? null, code ?? null)
+    .all<ParticipantRow & { code: string; created_at: string; me_id: string; photos: string | null }>();
   const room = results[0];
   const me = results.find(({ id }) => id === room?.me_id);
   if (!room || !me) return null;
@@ -182,6 +185,7 @@ export async function loadRoomState(db: D1Database, session: Session, roomId: st
     room: { id: roomId, code: room.code, createdAt: room.created_at },
     me: toParticipant(me),
     participants: results.map(toParticipant),
+    photos: JSON.parse(me.photos ?? "[]") as Photo[],
   };
 }
 
