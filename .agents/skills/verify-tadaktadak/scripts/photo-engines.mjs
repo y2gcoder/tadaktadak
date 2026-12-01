@@ -18,6 +18,9 @@ const preview = (page) => gallery(page).getByRole("img", { name: "걸기 전 픽
 const credit = (page, name) => gallery(page).getByRole("img", { name: `${name} 님이 건 픽셀 사진` });
 const frame = (page) => button(page, "액자");
 const file = (name, mimeType = "image/jpeg") => ({ name: `SYNTHETIC-ORIGINAL-${name}`, mimeType, buffer: readFileSync(join(samples, name)) });
+const dimensionsFile = (width, height) => ({ name: "SYNTHETIC-dimensions.svg", mimeType: "image/svg+xml",
+  buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#342c46"/><circle cx="50%" cy="40%" r="25%" fill="#ffd592"/></svg>`),
+});
 
 function tracked(page) {
   const records = [];
@@ -66,13 +69,22 @@ function waitForFrame(page, expected) {
   }, expected);
 }
 
-async function pictureLayout(page, canvas, width, height) {
+async function pictureLayout(canvas, width, height) {
   const geometry = await canvas.evaluate((node) => {
     const dialog = node.closest("dialog");
     const box = node.getBoundingClientRect();
+    const frame = node.closest(".photo-gallery__picture").getBoundingClientRect();
+    const body = dialog.querySelector(".room-panel__body").getBoundingClientRect();
     return { w: box.width, h: box.height, left: box.left, right: box.right, top: box.top, bottom: box.bottom,
-      available: dialog.querySelector(".room-panel__body").clientWidth, overflow: dialog.scrollWidth > dialog.clientWidth };
+      frameLeft: frame.left, frameRight: frame.right, bodyLeft: body.left, bodyRight: body.right, available: body.width,
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize), overflow: dialog.scrollWidth > dialog.clientWidth };
   });
+  const leftGap = geometry.frameLeft - geometry.bodyLeft;
+  const rightGap = geometry.bodyRight - geometry.frameRight;
+  assert.ok(leftGap >= -0.5 && rightGap >= -0.5, `사진 프레임이 본문 좌우 안에 들어옴 (좌 ${leftGap}px, 우 ${rightGap}px)`);
+  assert.ok(Math.abs(leftGap - rightGap) < 1, `사진 프레임이 본문 중앙에 놓임 (좌 ${leftGap}px, 우 ${rightGap}px)`);
+  const maxHeight = Math.min(28 * geometry.rem, Math.max(10 * geometry.rem, height - 20.5 * geometry.rem));
+  assert.ok(geometry.h <= maxHeight + 0.5, `사진 높이 ${geometry.h}px ≤ 상한 ${maxHeight}px`);
   assert.equal(geometry.overflow, false);
   assert.ok(geometry.left >= 0 && geometry.right <= width && geometry.top >= 0 && geometry.bottom <= height);
   const [w, h] = await dimensions(canvas);
@@ -82,9 +94,8 @@ async function pictureLayout(page, canvas, width, height) {
   return [geometry.w, geometry.h];
 }
 
-async function sameSize(canvas, expected) {
-  const box = await canvas.boundingBox();
-  assert.ok(Math.abs(box.width - expected[0]) < 1 && Math.abs(box.height - expected[1]) < 1, "열람과 미리보기 표시 크기 일치");
+function sameSize(size, expected) {
+  assert.ok(size.every((value, i) => Math.abs(value - expected[i]) < 1), "열람과 미리보기 표시 크기 일치");
 }
 
 async function reachableControls(page, names) {
@@ -182,14 +193,13 @@ async function scenario(browser, engine, width, height) {
     else assert.match(await gallery(owner).getByRole("alert").textContent(), /HEIC.*JPEG나 PNG/);
     ok(`24MP 변환·32MP/20MiB 초과·깨진 JPEG 안내, 합성 HEIC ${heicResult ? "디코딩" : "미지원 안내"}`);
 
-    for (const [w, h, expected] of [[90, 160, [90, 160]], [400, 300, [256, 192]], [360, 640, [144, 256]], [320, 320, [256, 256]]]) {
-      await choose(owner, { name: "SYNTHETIC-dimensions.svg", mimeType: "image/svg+xml",
-        buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="red"/></svg>`),
-      }, touch);
+    for (const [w, h, expected] of [[90, 160, [90, 160]], [400, 300, [256, 192]], [480, 640, [192, 256]], [360, 640, [144, 256]], [320, 320, [256, 256]]]) {
+      await choose(owner, dimensionsFile(w, h), touch);
       assert.deepEqual(await dimensions(preview(owner)), expected);
+      await pictureLayout(preview(owner), width, height);
       await touch(button(gallery(owner), "미리보기 닫기"));
     }
-    ok("작은 원본·4:3·9:16·정사각형의 저장 크기");
+    ok("작은 원본·4:3·3:4·9:16·정사각형의 저장 크기, 프레임의 본문 좌우 경계·가운데 정렬·사진 높이 상한");
 
     await choose(owner, file("rotated.jpg"), touch);
     const rotated = await pixels(preview(owner));
@@ -199,7 +209,7 @@ async function scenario(browser, engine, width, height) {
     await choose(owner, file("portrait.jpg"), touch);
     const portrait = await pixels(preview(owner));
     assert.deepEqual(await dimensions(preview(owner)), [188, 256]);
-    const portraitBox = await pictureLayout(owner, preview(owner), width, height);
+    const portraitBox = await pictureLayout(preview(owner), width, height);
     const average = portrait.reduce((sum, value, i) => sum + Math.abs(value - rotated[i]), 0) / portrait.length;
     assert.ok(average < 12, `EXIF 회전 뒤 기준과 픽셀 평균 차이 ${average}`);
     assert.deepEqual(ownerNet, []);
@@ -209,7 +219,7 @@ async function scenario(browser, engine, width, height) {
     await gallery(owner).getByText("사진을 걸었어요.").waitFor();
     const portraitThumb = await pixels(frameCanvas(owner));
     assert.deepEqual(await dimensions(frameCanvas(owner)), [64, 48]);
-    await sameSize(credit(owner, "겨울이"), portraitBox);
+    sameSize(await pictureLayout(credit(owner, "겨울이"), width, height), portraitBox);
     assert.equal(ownerNet.length, 1);
     assert.equal(ownerNet[0].method, "PUT");
     assert.equal(ownerNet[0].type, PHOTO_DETAIL_TYPE);
@@ -232,20 +242,20 @@ async function scenario(browser, engine, width, height) {
     await credit(guest, "겨울이").waitFor();
     assert.equal(guestNet.filter(detailRequest).length, 1);
     assert.deepEqual(await pixels(credit(guest, "겨울이")), portrait);
-    await sameSize(credit(guest, "겨울이"), portraitBox);
+    sameSize(await pictureLayout(credit(guest, "겨울이"), width, height), portraitBox);
     await shot(guest, tag + "-02b-portrait-detail");
     assert.equal(await button(gallery(guest), "사진 내리기").count(), 0);
     await choose(guest, file("group.jpg"), key);
     const group = await pixels(preview(guest));
     assert.deepEqual(await dimensions(preview(guest)), [256, 193]);
     assert.notDeepEqual(group, portrait);
-    const groupBox = await pictureLayout(guest, preview(guest), width, height);
+    const groupBox = await pictureLayout(preview(guest), width, height);
     await shot(guest, tag + "-03-group-preview");
     await key(button(gallery(guest), "액자에 걸기"));
     await gallery(guest).getByText("사진을 걸었어요.").waitFor();
     await credit(guest, "눈송이").waitFor();
     const groupThumb = await pixels(frameCanvas(guest));
-    await sameSize(credit(guest, "눈송이"), groupBox);
+    sameSize(await pictureLayout(credit(guest, "눈송이"), width, height), groupBox);
     await key(button(gallery(guest), "다음 사진"));
     await credit(guest, "겨울이").waitFor();
     await reachableControls(guest, ["닫기", "이전 사진", "다음 사진", "사진 고르기"]);
@@ -261,6 +271,7 @@ async function scenario(browser, engine, width, height) {
     await credit(owner, "눈송이").waitFor();
     assert.deepEqual(await pixels(frameCanvas(owner)), groupThumb);
     assert.deepEqual(await pixels(credit(owner, "눈송이")), group);
+    sameSize(await pictureLayout(credit(owner, "눈송이"), width, height), groupBox);
     await shot(owner, tag + "-05-gallery");
     ok("세로·가로·EXIF 방향, 미리보기와 상세 크기·픽셀 일치, 걸기 전 전송 0건, 변환본만 PUT, 두 세션 최신 사진·넘기기·Esc");
 
@@ -360,12 +371,28 @@ async function scenario(browser, engine, width, height) {
     await credit(owner, "겨울이").waitFor();
     assert.deepEqual(await dimensions(credit(owner, "겨울이")), [64, 48]);
     assert.deepEqual(await pixels(credit(owner, "겨울이")), await pixels(frameCanvas(owner)));
+    await pictureLayout(credit(owner, "겨울이"), width, height);
     await shot(owner, tag + "-07-v1-detail");
     await touch(button(gallery(owner), "다음 사진"));
     await credit(owner, "겨울이").waitFor();
     assert.deepEqual(await dimensions(credit(owner, "겨울이")), [188, 256]);
-    await closePhoto(owner, touch);
+    await pictureLayout(credit(owner, "겨울이"), width, height);
     ok("v1 클라이언트로 건 64×48 사진과 새 사진을 섞어 원래 픽셀로 열람");
+
+    await choose(owner, dimensionsFile(360, 640), touch);
+    const tallSize = await pictureLayout(preview(owner), width, height);
+    await shot(owner, tag + "-08-9x16-preview");
+    await touch(button(gallery(owner), "액자에 걸기"));
+    await gallery(owner).getByText("사진을 걸었어요.").waitFor();
+    await owner.reload();
+    await frameCanvas(owner).waitFor();
+    await touch(frame(owner));
+    const tallPhoto = credit(owner, "겨울이");
+    assert.deepEqual(await dimensions(tallPhoto), [144, 256]);
+    sameSize(await pictureLayout(tallPhoto, width, height), tallSize);
+    await shot(owner, tag + "-09-9x16-detail");
+    await closePhoto(owner, touch);
+    ok(`9:16 미리보기·새로고침 뒤 상세의 프레임 경계·중앙 정렬·크기 일치 (${tallSize.map(Math.round).join("×")} CSS px)`);
     assert.deepEqual([...ownerOriginals, ...guestOriginals], []);
 
     assert.equal(await overlapsNeither(owner), true);

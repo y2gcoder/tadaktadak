@@ -49,6 +49,7 @@
 .photo-gallery__picture {
   /* Leave space for the dialog header and controls even with a tall portrait. */
   --photo-max-height: clamp(10rem, calc(100dvh - 20.5rem), 28rem);
+  box-sizing: border-box;
   inline-size: min(100%, calc(var(--photo-ratio) * var(--photo-max-height) + 12px));
   margin-inline: auto;
   border: 3px solid #c99979;
