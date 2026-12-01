@@ -184,8 +184,8 @@ async function run(engineName, engine) {
           const before = await rect();
           if (input === "touch") await btn.tap();
           else { await btn.focus(); await owner.keyboard.press("Enter"); }
-          const status = owner.locator(`.room-panel--${kind} .copy-status [role=status]`);
-          await owner.waitForFunction((k) => document.querySelector(`.room-panel--${k} .copy-status [role=status]`)?.textContent !== "", kind);
+          const status = owner.locator(`.room-panel--${kind} .code-row .copy-status [role=status]`);
+          await owner.waitForFunction((k) => document.querySelector(`.room-panel--${k} .code-row .copy-status [role=status]`)?.textContent !== "", kind);
           const text = await status.textContent();
           const during = await rect();
           const focusAfter = await focused(owner);

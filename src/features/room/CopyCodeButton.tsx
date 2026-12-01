@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
 type Result = "copied" | "failed" | null;
-const failedText = "복사하지 못했어요. 코드를 길게 눌러 직접 복사해 주세요.";
-
-// 코드 복사 버튼. 결과는 버튼 밖의 role="status"에 써서 보이는 문구와 낭독 문구를 같게 한다.
-// 방 입장 코드가 기본이고, 개인 코드(src/features/reentry/)는 label과 copiedText를 바꿔 쓴다.
 export function CopyCodeButton({
   code,
   label = "코드 복사",
@@ -14,6 +10,16 @@ export function CopyCodeButton({
   label?: string;
   copiedText?: string;
 }) {
+  return <CopyButton text={code} label={label} copiedText={copiedText} failedText="복사하지 못했어요. 코드를 길게 눌러 직접 복사해 주세요." />;
+}
+
+// 결과는 버튼 밖의 role="status"에 써서 보이는 문구와 낭독 문구를 같게 한다.
+export function CopyButton({ text, label, copiedText, failedText }: {
+  text: string;
+  label: string;
+  copiedText: string;
+  failedText: string;
+}) {
   const [result, setResult] = useState<Result>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -21,7 +27,7 @@ export function CopyCodeButton({
 
   async function copy(button: HTMLButtonElement) {
     clearTimeout(timer.current);
-    const ok = await writeClipboard(code, button);
+    const ok = await writeClipboard(text, button);
     setResult(ok ? "copied" : "failed");
     timer.current = setTimeout(() => setResult(null), 2500);
   }

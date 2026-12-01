@@ -96,6 +96,8 @@ d1=$(mktemp -d)   # 같은 운영 설정으로 임시 로컬 D1에 마이그레�
 - `src/` 화면(React), `worker/` API(Cloudflare Worker), `shared/` 둘이 함께 쓰는 타입, `migrations/` D1 스키마
 - 화면 스타일은 Vite의 Tailwind CSS 유틸리티와 기능별 CSS를 함께 쓴다. `src/index.css`는 Tailwind 테마와 유틸리티를 불러오고 기존 폼 및 대화창 기본 스타일을 유지한다(Preflight 비활성화).
 - 화면 경로: `/` 입장(방 만들기, 입장 코드로 들어가기, 개인 코드로 다시 들어가기, 이어서 들어가기), `/rooms/:roomId` 방(방 입장 코드, 내 개인 코드)
+- 초대 링크는 거실의 `초대하기`에서 기기 공유 메뉴로 보내거나 `링크 복사`로 가져올 수 있다. 받은 링크를 열면 입장 코드가 채워지고, 받는 사람이 이름을 적고 `들어가기`를 누른다. 코드를 바꾸면 이전 링크로는 새로 들어올 수 없다. [초대 링크 검증 절차](.agents/skills/verify-tadaktadak/features/room-menu.md#초대-링크-검증)
+- 링크의 `/#invite=<입장 코드>`에서 코드는 HTTP 요청과 Referer에 포함되지 않는 fragment로 전달한다. 입장 화면은 코드를 읽은 뒤 현재 주소를 `/#entry-join`으로 바꾼다. 새로고침 후 다시 채우려면 받은 링크를 다시 연다. 공개 미리보기는 기존 입장 화면과 같다. [Fetch 표준](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch)
 - API: `POST /api/rooms`, `POST /api/rooms/join`, `POST /api/rooms/reenter`, `GET /api/rooms/:roomId`, `GET /api/rooms/:roomId/personal-code`, `GET /api/me/rooms`. 신원은 HttpOnly 세션 쿠키(`tadak_session`)로 서버가 정하고, 방 데이터와 개인 코드는 그 세션이 방 참여자일 때만 준다
 - 두 가지 코드: **방 입장 코드**(숫자 8자리, 방 전체가 공유, 새 참여자 입장에만 씀)와 **개인 재입장 코드**(영문·숫자 12자리 `XXXX-XXXX-XXXX`, 참여자 한 명만 앎). 다른 브라우저에서는 개인 코드 하나만 넣으면 서버가 참여자와 방을 찾아 잇는다(방 입장 코드가 바뀌어도 된다). 그 브라우저가 그 방에 이미 다른 참여자로 들어와 있으면 연결을 바꾸지 않고 409로 알린다. 개인 코드는 DB에 원문 없이 전역 고유 해시(찾기용)와 세션 쿠키로만 풀리는 암호문(원래 브라우저에서 다시 보기용)으로 둔다(`migrations/0002_personal_codes.sql`). 별도 비밀값은 필요 없다
 - 방장 관리 API: `POST /api/rooms/:roomId/invite-code`는 현재 코드(`{code}`)를 받아 입장 코드를 교체하고, `DELETE /api/rooms/:roomId/participants/:participantId`는 참여자의 이 방 연결과 개인 코드를 무효화한다. 내보낸 참여자의 양말·장식·카드는 방에서 숨긴다.

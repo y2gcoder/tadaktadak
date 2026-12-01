@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { NAME_MAX_LENGTH, normalizeRoomCode, type MyRoomsResponse } from "../../../shared/rooms";
 import { Field } from "../../components/Field";
 import { PixelMenuIcon, type PixelMenuIconKind } from "../../components/PixelMenuIcon";
 import { api } from "../../lib/api";
+import { consumeInviteCode } from "../../lib/invite-link";
 import { describeFailure, type FailureMessage } from "../../lib/messages";
 import { navigate, roomPath } from "../../lib/router";
 import { FRESH_ENTRY } from "../reentry/fresh-entry";
@@ -252,6 +253,21 @@ function JoinForm() {
   const codeRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
+  useLayoutEffect(() => {
+    // 부모의 해시 구역 이동보다 먼저 주소를 정리한다. 같은 문서에서 새 초대 링크를 열 때도 적용한다.
+    const fillFromInvite = () => {
+      const inviteCode = consumeInviteCode();
+      if (inviteCode === null) return;
+      setCode(inviteCode);
+      setName("");
+      setFailure(null);
+      setCodeHint(inviteCode ? null : "초대 링크의 코드가 올바르지 않아요. 입장 코드를 직접 입력해 주세요.");
+    };
+    fillFromInvite();
+    addEventListener("hashchange", fillFromInvite);
+    return () => removeEventListener("hashchange", fillFromInvite);
+  }, []);
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true);
@@ -272,7 +288,7 @@ function JoinForm() {
     <section id="entry-join" className="card" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>입장 코드로 들어가기</h2>
       <p className="hint">처음 들어가는 방이면 받은 입장 코드와 이름을 넣어 주세요.</p>
-      <form onSubmit={submit}>
+      <form aria-labelledby={`${id}-title`} method="post" onSubmit={submit}>
         <Field
           id={`${id}-code`}
           label="방 입장 코드 (숫자 8자리)"

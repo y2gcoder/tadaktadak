@@ -208,7 +208,7 @@ const LAYOUT = `(() => {
 
 // 복사 버튼과 이웃 버튼·대화창의 자리(#34). 문구가 나타나고 사라져도 같아야 한다.
 const RECTS = (panel) => `(() => { const p = ${PANEL(panel)}; const r = (e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round).join(","); }; return JSON.stringify({ panel: r(p), buttons: [...p.querySelectorAll(".code-row button")].map(r) }); })()`;
-const STATUS = (panel) => `${PANEL(panel)}?.querySelector(".copy-status [role=status]")?.textContent ?? ""`;
+const STATUS = (panel) => `${PANEL(panel)}?.querySelector(".code-row .copy-status [role=status]")?.textContent ?? ""`;
 
 async function main() {
   let ws;
