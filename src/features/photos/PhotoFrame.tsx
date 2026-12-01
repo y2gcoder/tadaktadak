@@ -16,15 +16,18 @@ export function PhotoFrame({
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const cache = useRef<PhotoCache>(new Map()).current;
+  const thumbnails = useRef<PhotoCache>(new Map()).current;
+  const details = useRef<PhotoCache>(new Map()).current;
   const newestId = photos[0]?.id;
-  const newest = usePhotoPixels(roomId, newestId, cache);
+  const newest = usePhotoPixels(roomId, newestId, thumbnails, "thumbnail");
 
   useEffect(() => {
-    for (const id of cache.keys()) {
-      if (!photos.some((photo) => photo.id === id)) cache.delete(id);
+    for (const cache of [thumbnails, details]) {
+      for (const id of cache.keys()) {
+        if (!photos.some((photo) => photo.id === id)) cache.delete(id);
+      }
     }
-  }, [cache, photos]);
+  }, [thumbnails, details, photos]);
 
   return (
     <>
@@ -33,7 +36,7 @@ export function PhotoFrame({
         setOpen(true);
       }}>
         <span className="photo-frame__picture" aria-hidden="true">
-          {newest.pixels ? <PixelPhoto pixels={newest.pixels} /> : newestId ? null : "+"}
+          {newest.image ? <PixelPhoto image={newest.image} /> : newestId ? null : "+"}
         </span>
         <span className="winter-room__object-label">액자</span>
       </button>
@@ -43,8 +46,8 @@ export function PhotoFrame({
           photos={photos}
           me={me}
           participants={participants}
-          cache={cache}
-          newest={newest}
+          thumbnails={thumbnails}
+          details={details}
           onChange={onChange}
           onClose={() => {
             setOpen(false);

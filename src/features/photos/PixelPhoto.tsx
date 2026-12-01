@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PHOTO_HEIGHT, PHOTO_WIDTH } from "../../../shared/photos";
+import type { PixelImage } from "../../../shared/photos";
 import { fetchPhoto } from "./api";
 import { drawPixelPhoto } from "./pixels";
 
-export type PhotoCache = Map<string, Uint8Array>;
+export type PhotoCache = Map<string, PixelImage>;
 
-export function usePhotoPixels(roomId: string, id: string | undefined, cache: PhotoCache) {
+export function usePhotoPixels(roomId: string, id: string | undefined, cache: PhotoCache, variant: "thumbnail" | "detail") {
   const [result, setResult] = useState<{ id: string; failed: boolean }>();
   const [attempt, setAttempt] = useState(0);
 
@@ -15,9 +15,9 @@ export function usePhotoPixels(roomId: string, id: string | undefined, cache: Ph
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 10_000);
 
-    void fetchPhoto(roomId, id, controller.signal).then((pixels) => {
+    void fetchPhoto(roomId, id, variant, controller.signal).then((image) => {
       if (!current) return;
-      cache.set(id, pixels);
+      cache.set(id, image);
       setResult({ id, failed: false });
     }, () => {
       if (current) setResult({ id, failed: true });
@@ -27,29 +27,29 @@ export function usePhotoPixels(roomId: string, id: string | undefined, cache: Ph
       controller.abort();
       window.clearTimeout(timeout);
     };
-  }, [roomId, id, cache, attempt]);
+  }, [roomId, id, cache, variant, attempt]);
 
   function retry() {
     setResult(undefined);
     setAttempt((value) => value + 1);
   }
 
-  return { pixels: id ? cache.get(id) : undefined, failed: result?.id === id && result?.failed, retry };
+  return { image: id ? cache.get(id) : undefined, failed: result?.id === id && result?.failed, retry };
 }
 
-export function PixelPhoto({ pixels, label }: { pixels: Uint8Array; label?: string }) {
+export function PixelPhoto({ image, label }: { image: PixelImage; label?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
 
   useLayoutEffect(() => {
-    if (canvas.current) drawPixelPhoto(canvas.current, pixels);
-  }, [pixels]);
+    if (canvas.current) drawPixelPhoto(canvas.current, image);
+  }, [image]);
 
   return (
     <canvas
       className="pixel-photo"
       ref={canvas}
-      width={PHOTO_WIDTH}
-      height={PHOTO_HEIGHT}
+      width={image.width}
+      height={image.height}
       role={label ? "img" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
