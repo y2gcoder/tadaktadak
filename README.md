@@ -63,6 +63,7 @@ GitHub `production` 환경(배포 브랜치 `main`만)에 둔다.
 | 변수 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 계정 ID(소문자 16진수 32자) |
 | 변수 | `CLOUDFLARE_D1_DATABASE_ID` | 운영 D1 `tadaktadak`의 ID(UUID) |
 | 변수 | `WORKERS_DEV_URL` | `https://tadaktadak.<계정 하위 도메인>.workers.dev`(경로·포트 없음) |
+| 변수(선택) | `SENTRY_BROWSER_DSN` | Sentry 브라우저 프로젝트의 공개 DSN. 비어 있으면 브라우저 오류 수집이 꺼진다 |
 | secret | `CLOUDFLARE_D1_MIGRATION_TOKEN` | 계정 범위 `D1 Write`. 4단계에서만 쓴다 |
 | secret | `CLOUDFLARE_DEPLOY_TOKEN` | `tadaktadak` Worker 단위 `Editor`. 3·5단계에서만 쓴다 |
 
@@ -82,6 +83,13 @@ d1=$(mktemp -d)   # 같은 운영 설정으로 임시 로컬 D1에 마이그레�
 ```
 
 판정 규칙과 실패 경우(다른 브랜치, 빈 변수, 다른 Worker·D1, 계정의 D1 목록과 ID 불일치·중복·없음, 빌드 전 설정, 배포 중단, 응답 이상)는 `test/deploy.test.ts`가 확인한다. [모바일 출시 후보 검증](https://github.com/y2gcoder/tadaktadak/issues/13#issuecomment-7270375033) · [Cloudflare GitHub Actions 안내](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)
+
+## 방 만들기 연결 오류 추적
+
+- 브라우저가 방 만들기마다 난수 UUID v4를 `X-Tadak-Request-Id`에 넣는다. Workers Logs에서 같은 `requestId`의 `room_create_received`와 `room_create_completed`를 찾는다. 완료 로그는 D1 트랜잭션 완료 여부(`saved`), 응답 상태(`status`), Worker의 I/O 기준 경과 시간(`durationMs`)을 담는다. 없는 ID와 형식이 틀린 ID는 Worker가 새 UUID로 바꾼다. [Workers 타이머](https://developers.cloudflare.com/workers/runtime-apis/performance/)
+- Sentry는 방 만들기 `fetch` 거절과 2xx 응답의 JSON 읽기 실패만 보낸다. `requestId` 태그로 같은 요청을 검색할 수 있고, 이벤트에는 단계(`fetch` 또는 `response_body`), 경과 시간, 고정된 오류 분류, 앱 버전(배포 커밋), JSON 읽기 실패 때의 HTTP 상태가 남는다. 자동 이벤트와 리플레이를 끄고, 오류 원문·사용자 데이터·브라우저 페이지 URL을 이벤트에 넣지 않는다. 수집 요청의 Cookie·Referer 전송과 이벤트의 IP 추론도 끈다. 브라우저의 교차 출처 요청에는 통상적인 Origin 헤더가 붙는다. [Sentry 태그](https://docs.sentry.io/platforms/javascript/enriching-events/tags/) · [Sentry 수집 항목](https://docs.sentry.io/platforms/javascript/data-management/data-collected/)
+- Workers Logs에서 호출 로그·트레이스·Issues를 끄고 플랫폼 URL의 쿼리를 제거한다. 방 생성의 경로는 고정된 `/api/rooms`다. Cloudflare가 붙이는 실행 메타데이터는 운영 확인에서 점검한다. 2026-12-01 기준 Cloudflare Paid는 계정 전체에 수집 50 GB와 저장 10 GB-month를 포함하며 초과 시 각각 GB당 $0.25, GB-month당 $0.10이다. Sentry Developer 무료 플랜에는 오류 5천 건이 포함된다. 운영에 켜기 전에 계정의 공유 사용량과 프로젝트 한도를 확인한다. [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) · [URL 쿼리 제거 설정](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/script_and_version_settings/methods/edit/) · [Cloudflare 요금](https://developers.cloudflare.com/observability/pricing/) · [Sentry 요금](https://sentry.io/pricing/)
+- [로컬 검증과 iPhone Safari 판정](.agents/skills/verify-tadaktadak/features/entry-reentry.md#방-만들기-연결-오류-검증)은 정상 201, 저장 뒤 응답 유실, 201 본문 파싱 실패, 400 거절을 다룬다.
 
 ## 구성
 
