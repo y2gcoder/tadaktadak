@@ -2,7 +2,7 @@
 // 검증 전용 로컬 서버: 서버 시각을 정해 둔 채로 실제 화면 여정을 브라우저로 확인한다(카드 공개 전후).
 //   mise run build && mise exec -- node scripts/clock-server.mjs [port] [clock-file]
 // 빌드한 Worker(dist/worker/index.js)와 정적 자산(dist/client)을 그대로 쓰고, D1 자리에는 migrations/를 모두 적용한
-// 임시 SQLite(끝나면 삭제)를 붙인다. 개발 DB(.wrangler/state)는 건드리지 않는다.
+// 임시 SQLite와 로컬 R2(끝나면 삭제)를 붙인다. 개발 DB(.wrangler/state)는 건드리지 않는다.
 // 서버 시각: clock-file(기본: 임시 디렉터리의 clock)에 ISO 시각(예: 2026-12-24T15:00:00.000Z)을 쓰면 요청마다 그 값을 읽는다.
 // 파일이 비어 있으면 실제 시각이다. 이 스크립트는 127.0.0.1에만 열고 배포물에 들어가지 않는다. Worker에는 시각을 받는 경로가 없다.
 // 요청·응답 본문은 출력하지 않는다.
@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getPlatformProxy } from "wrangler";
 import { openClockD1 } from "./lib/clock-d1.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -35,7 +36,8 @@ function clock() {
 
 const { db, binding } = openClockD1(clock, join(dir, "d1.sqlite"));
 const { default: worker } = await import(workerPath);
-const env = { DB: binding };
+const platform = await getPlatformProxy({ configPath: join(root, "wrangler.jsonc"), persist: false, remoteBindings: false, envFiles: [] });
+const env = { DB: binding, PHOTO_DETAILS: platform.env.PHOTO_DETAILS };
 const types = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png",
   ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".svg": "image/svg+xml",
@@ -69,14 +71,18 @@ const server = createServer(async (req, res) => {
   }
 });
 
-function shutdown() {
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
   server.close();
   db.close();
   rmSync(dir, { recursive: true, force: true });
+  await platform.dispose();
   process.exit(0);
 }
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+process.prependListener("SIGINT", shutdown);
+process.prependListener("SIGTERM", shutdown);
 
 server.listen(port, "127.0.0.1", () => {
   console.log(`http://127.0.0.1:${port}/  서버 시각 파일: ${clockFile}`);

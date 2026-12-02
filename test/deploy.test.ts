@@ -11,6 +11,7 @@ const FAKE = {
   GITHUB_REF: "refs/heads/main",
   CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
   CLOUDFLARE_D1_DATABASE_ID: "00000000-0000-4000-8000-000000000000",
+  CLOUDFLARE_PHOTO_R2_BUCKET: "tadaktadak-private-photos-example",
   WORKERS_DEV_URL: "https://tadaktadak.example-sub.workers.dev",
 };
 const URL = FAKE.WORKERS_DEV_URL;
@@ -33,7 +34,7 @@ function fixture(edit: (config: Record<string, any>) => void = () => {}) {
     assets: { directory: "../client", not_found_handling: "single-page-application" },
     d1_databases: [{ binding: "DB", database_name: "tadaktadak", migrations_dir: "../../migrations" }],
     kv_namespaces: [],
-    r2_buckets: [],
+    r2_buckets: [{ binding: "PHOTO_DETAILS", bucket_name: "tadaktadak-photos-local" }],
   };
   edit(config);
   const configPath = join(worker, "wrangler.json");
@@ -46,7 +47,7 @@ function rejects(run: () => unknown, pattern: RegExp) {
   assert.throws(run, (error: unknown) => error instanceof DeployCheckError && pattern.test(error.message));
 }
 
-test("운영 설정에는 빌드 설정 그대로에 계정과 D1 ID만 더한다", () => {
+test("운영 설정에는 계정과 D1 ID를 더하고 R2 버킷을 교체한다", () => {
   const f = fixture();
   try {
     assert.deepEqual(prepare(FAKE, f.configPath, f.outputPath), { url: URL });
@@ -54,6 +55,8 @@ test("운영 설정에는 빌드 설정 그대로에 계정과 D1 ID만 더한�
     const production = JSON.parse(readFileSync(f.outputPath, "utf8"));
     assert.equal(production.account_id, FAKE.CLOUDFLARE_ACCOUNT_ID);
     assert.deepEqual(production.d1_databases, [{ ...built.d1_databases[0], database_id: FAKE.CLOUDFLARE_D1_DATABASE_ID }]);
+    assert.deepEqual(production.r2_buckets, [{ binding: "PHOTO_DETAILS", bucket_name: FAKE.CLOUDFLARE_PHOTO_R2_BUCKET }]);
+    production.r2_buckets = built.r2_buckets;
     delete production.account_id;
     production.d1_databases = built.d1_databases;
     assert.deepEqual(production, built);
@@ -77,13 +80,16 @@ test("main이 아니거나 수동 실행이 아니면 설정을 만들지 않는
 test("비었거나 형식이 틀린 Actions 변수는 거절한다", () => {
   const f = fixture();
   try {
-    for (const name of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "WORKERS_DEV_URL"]) {
+    for (const name of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "CLOUDFLARE_PHOTO_R2_BUCKET", "WORKERS_DEV_URL"]) {
       rejects(() => prepare({ ...FAKE, [name]: "" }, f.configPath, f.outputPath), new RegExp(`${name}가 비어`));
       rejects(() => prepare({ ...FAKE, [name]: "   " }, f.configPath, f.outputPath), new RegExp(`${name}가 비어`));
     }
     rejects(() => prepare({ ...FAKE, CLOUDFLARE_ACCOUNT_ID: "A".repeat(32) }, f.configPath, f.outputPath), /16진수 32자리/);
     rejects(() => prepare({ ...FAKE, CLOUDFLARE_ACCOUNT_ID: "a".repeat(31) }, f.configPath, f.outputPath), /16진수 32자리/);
     rejects(() => prepare({ ...FAKE, CLOUDFLARE_D1_DATABASE_ID: "tadaktadak" }, f.configPath, f.outputPath), /UUID/);
+    for (const bucket of ["tadaktadak-photos-local", "A_B", "xy", "bucket.example", "bucket/objects"]) {
+      rejects(() => prepare({ ...FAKE, CLOUDFLARE_PHOTO_R2_BUCKET: bucket }, f.configPath, f.outputPath), /승인한 운영 버킷/);
+    }
   } finally {
     f.cleanup();
   }
@@ -119,8 +125,12 @@ test("빌드하지 않았거나 다른 대상을 가리키는 설정은 거절�
     ["미리 보기 주소 켜짐", (c) => (c.preview_urls = true), /preview_urls/],
     ["routes", (c) => (c.routes = [{ pattern: "example.com/*" }]), /routes/],
     ["route", (c) => (c.route = "example.com/*"), /routes/],
-    ["KV 바인딩", (c) => (c.kv_namespaces = [{ binding: "KV" }]), /KV·R2/],
-    ["R2 바인딩", (c) => (c.r2_buckets = [{ binding: "R2" }]), /KV·R2/],
+    ["KV 바인딩", (c) => (c.kv_namespaces = [{ binding: "KV" }]), /KV 바인딩/],
+    ["R2 바인딩", (c) => (c.r2_buckets = [{ binding: "R2" }]), /R2에는/],
+    ["R2 없음", (c) => (c.r2_buckets = []), /R2에는/],
+    ["R2 추가", (c) => c.r2_buckets.push(c.r2_buckets[0]), /R2에는/],
+    ["R2 운영 이름", (c) => (c.r2_buckets[0].bucket_name = "remote"), /R2에는/],
+    ["R2 원격 연결", (c) => (c.r2_buckets[0].remote = true), /R2에는/],
     ["D1 없음", (c) => (c.d1_databases = []), /하나가 아닙니다: 0/],
     ["D1 둘", (c) => c.d1_databases.push({ ...c.d1_databases[0], binding: "DB2" }), /하나가 아닙니다: 2/],
     ["다른 D1 이름", (c) => (c.d1_databases[0].database_name = "other"), /D1 바인딩이 DB/],

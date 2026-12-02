@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 운영 배포(.github/workflows/deploy.yml)의 대상 확인과 배포 뒤 확인. 의존성 없이 Node(타입 제거 실행)로 돈다.
-//   node scripts/deploy.ts config   빌드한 Worker 설정(dist/worker/wrangler.json)을 검사하고, 운영 계정·D1 ID를 넣은
+//   node scripts/deploy.ts config   빌드한 Worker 설정(dist/worker/wrangler.json)을 검사하고, 운영 계정·D1 ID·R2 버킷 이름을 넣은
 //                                   dist/worker/wrangler.production.json을 만든다. 원격 호출은 없다.
 //   node scripts/deploy.ts deployments <file>
 //                                   wrangler deployments list --json 결과가 읽혔는지(Worker 토큰이 유효한지) 확인한다.
@@ -10,7 +10,7 @@
 //                                   wrangler deploy의 출력 파일(WRANGLER_OUTPUT_FILE_PATH)에서 새 버전이 기대한 workers.dev 주소
 //                                   하나를 대상으로 기록했는지 확인한다.
 //   node scripts/deploy.ts health   공개 도메인과 workers.dev의 앱 셸(GET /), D1(GET /api/health)을 확인한다(쓰기 없음).
-// 입력(환경 변수): GITHUB_REF, GITHUB_EVENT_NAME, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, WORKERS_DEV_URL.
+// 입력(환경 변수): GITHUB_REF, GITHUB_EVENT_NAME, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, CLOUDFLARE_PHOTO_R2_BUCKET, WORKERS_DEV_URL.
 // 계정·D1 ID는 비밀이 아니지만 공개 저장소의 Actions 기록에 남기지 않으려고 길이만 출력한다. API 토큰은 읽지 않는다.
 // 판정: 모두 맞으면 종료 코드 0, 하나라도 어긋나면 이유를 출력하고 1.
 
@@ -22,6 +22,8 @@ import { fileURLToPath } from "node:url";
 export const WORKER_NAME = "tadaktadak";
 export const D1_BINDING = "DB";
 export const D1_DATABASE_NAME = "tadaktadak";
+export const PHOTO_R2_BINDING = "PHOTO_DETAILS";
+export const LOCAL_PHOTO_R2_BUCKET = "tadaktadak-photos-local";
 export const MAIN_REF = "refs/heads/main";
 const PUBLIC_SITE_URL = "https://tadaktadak.app";
 
@@ -57,6 +59,14 @@ export function accountId(env: Env): string {
 export function databaseId(env: Env): string {
   const value = required(env, "CLOUDFLARE_D1_DATABASE_ID");
   if (!UUID.test(value)) fail("CLOUDFLARE_D1_DATABASE_ID는 소문자 UUID(8-4-4-4-12)여야 합니다");
+  return value;
+}
+
+export function photoBucketName(env: Env): string {
+  const value = required(env, "CLOUDFLARE_PHOTO_R2_BUCKET");
+  if (value === LOCAL_PHOTO_R2_BUCKET || value.length < 3 || !DNS_LABEL.test(value)) {
+    fail("CLOUDFLARE_PHOTO_R2_BUCKET에는 승인한 운영 버킷 이름이 필요합니다");
+  }
   return value;
 }
 
@@ -114,8 +124,14 @@ export function checkBuiltConfig(config: WorkerConfig, configDir: string): void 
   if (config.workers_dev !== true) fail("workers_dev가 true가 아닙니다(기존 주소를 유지해야 합니다)");
   if (config.preview_urls !== false) fail("preview_urls가 false가 아닙니다");
   if (config.route !== undefined || (config.routes?.length ?? 0) > 0) fail("route·routes가 있습니다(커스텀 도메인은 대시보드에서 연결합니다)");
-  // 자동 생성(provisioning) 대상이 될 수 있는 바인딩은 D1 하나뿐이어야 한다.
-  if ((config.kv_namespaces?.length ?? 0) > 0 || (config.r2_buckets?.length ?? 0) > 0) fail("KV·R2 바인딩이 있습니다. 운영 ID를 넣는 방법을 먼저 정하세요");
+  if ((config.kv_namespaces?.length ?? 0) > 0) fail("KV 바인딩이 있습니다");
+  const r2 = config.r2_buckets;
+  if (!Array.isArray(r2) || r2.length !== 1 || !r2[0] || typeof r2[0] !== "object" ||
+      !("binding" in r2[0]) || r2[0].binding !== PHOTO_R2_BINDING ||
+      !("bucket_name" in r2[0]) || r2[0].bucket_name !== LOCAL_PHOTO_R2_BUCKET ||
+      Object.keys(r2[0]).length !== 2) {
+    fail("빌드한 R2에는 PHOTO_DETAILS 로컬 바인딩 하나만 있어야 합니다");
+  }
   const d1 = config.d1_databases ?? [];
   if (d1.length !== 1) fail(`D1 바인딩이 하나가 아닙니다: ${d1.length}개`);
   const [db] = d1;
@@ -126,10 +142,14 @@ export function checkBuiltConfig(config: WorkerConfig, configDir: string): void 
   if (!db.migrations_dir || !existsSync(resolve(configDir, db.migrations_dir, "0001_rooms.sql"))) fail("D1 마이그레이션 폴더를 찾지 못했습니다");
 }
 
-// 검사한 빌드 설정에 운영 계정과 D1 ID만 넣는다. 나머지(Worker 이름, D1 이름·바인딩, 자산, 마이그레이션 경로)는 그대로다.
+// 검사한 빌드 설정에 운영 계정과 D1 ID, 승인된 R2 버킷 이름을 넣는다.
 export function productionConfig(config: WorkerConfig, env: Env): WorkerConfig {
   const [db] = config.d1_databases ?? [];
-  return { ...config, account_id: accountId(env), d1_databases: [{ ...db, database_id: databaseId(env) }] };
+  return {
+    ...config, account_id: accountId(env),
+    d1_databases: [{ ...db, database_id: databaseId(env) }],
+    r2_buckets: [{ binding: PHOTO_R2_BINDING, bucket_name: photoBucketName(env) }],
+  };
 }
 
 export function prepare(env: Env, configPath: string, outputPath: string): { url: string } {
@@ -235,7 +255,7 @@ async function main(argv: string[], env: Env): Promise<void> {
   const [command, arg] = argv;
   if (command === "config") {
     const { url } = prepare(env, built, production);
-    console.log(`ok    빌드 설정 확인: Worker ${WORKER_NAME}, D1 ${D1_BINDING}(${D1_DATABASE_NAME}), workers.dev 유지, 배포 설정에 KV·R2·routes 없음`);
+    console.log(`ok    빌드 설정 확인: Worker ${WORKER_NAME}, D1 ${D1_BINDING}(${D1_DATABASE_NAME}), 승인된 R2 바인딩 하나, workers.dev 유지, KV·routes 없음`);
     console.log(`ok    ${production} 작성: account_id ${env.CLOUDFLARE_ACCOUNT_ID?.trim().length}자, database_id ${env.CLOUDFLARE_D1_DATABASE_ID?.trim().length}자`);
     console.log(`ok    배포 주소 ${url}`);
     if (env.GITHUB_OUTPUT) writeFileSync(env.GITHUB_OUTPUT, `url=${url}\npublic_url=${PUBLIC_SITE_URL}\nconfig=${production}\n`, { flag: "a" });

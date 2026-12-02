@@ -10,19 +10,19 @@
 ```sh
 mise run setup    # 도구, 커밋 훅, 의존성(잠금 파일 그대로) 설치
 mise run doctor   # 개발 환경 점검
-mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1
+mise run dev      # http://localhost:5173 에서 화면 + Worker API + 로컬 D1·R2
 ```
 
 ## 개발 명령
 
 | 명령 | 하는 일 |
 |---|---|
-| `mise run dev` | 로컬 D1에 마이그레이션을 적용하고 Vite 개발 서버를 띄운다. Worker(`worker/`)는 로컬 workerd에서 돌고 `DB` 바인딩은 `.wrangler/state`의 로컬 D1(SQLite)에 붙는다 |
+| `mise run dev` | 로컬 D1에 마이그레이션을 적용하고 Vite 개발 서버를 띄운다. Worker(`worker/`)의 D1·R2 바인딩은 `.wrangler/state`에 로컬 상태를 둔다 |
 | `pnpm db:migrate` | `migrations/`를 로컬 D1에 적용 |
 | `mise run typecheck` | `worker-configuration.d.ts`가 `wrangler.jsonc`와 맞는지 확인하고 화면·Worker·설정 파일을 타입 검사 |
 | `mise run build` | `dist/client`(정적 자산)와 `dist/worker`(Worker) 빌드 |
 | `mise run test` | 단위 테스트(`node --test test/*.test.ts`): 세션 만료 경계, 방 경로 판정, 개인 코드 형식, 배포 대상 판정 |
-| `mise run smoke` | 빌드 결과를 `vite preview`로 띄워 앱 셸, `/api/health`(Worker와 D1), API 404, 방·개인 코드 재입장 여정(`scripts/room-flow.mjs`)과 카드 전송·마감·열람 여정(`scripts/card-flow.mjs`), 픽셀 선물·공개 경계(`scripts/gift-flow.mjs`)와 기존 글 선물 마이그레이션(`scripts/gift-migration-flow.mjs`)을 확인. `mise run smoke dev`는 개발 서버로 확인. 실행마다 임시 D1을 만들어 쓰고 지우므로 개발 DB(`.wrangler/state`)는 바뀌지 않는다 |
+| `mise run smoke` | 빌드 결과를 `vite preview`로 띄워 앱 셸, `/api/health`(Worker와 D1), API 404, 방·개인 코드 재입장 여정(`scripts/room-flow.mjs`)과 카드 전송·마감·열람 여정(`scripts/card-flow.mjs`), 픽셀 선물·공개 경계(`scripts/gift-flow.mjs`)와 기존 글 선물 마이그레이션(`scripts/gift-migration-flow.mjs`)을 확인. `mise run smoke dev`는 개발 서버로 확인. 실행마다 임시 D1·R2로 사진 업로드·이전과 복구도 확인하고 상태를 지우므로 개발 상태(`.wrangler/state`)는 바뀌지 않는다 |
 | `mise run check` | PR CI와 같은 순서로 타입 검사, 단위 테스트, 빌드, smoke |
 
 `wrangler.jsonc`의 바인딩이나 호환 날짜를 바꾸면 `pnpm cf-typegen`으로 Worker 타입을 다시 만든다.
@@ -43,18 +43,18 @@ GitHub Actions에서 `main`의 검사를 통과한 커밋을 Wrangler로 배포�
 
 ### 배포 워크플로
 
-Actions → `deploy` → Run workflow(`main`). 수동 실행(`workflow_dispatch`)이고 `main`이 아니면 첫 단계에서 멈춘다. GitHub 토큰은 읽기 전용(`contents: read`)이고, 운영 작업은 `deploy-production` 그룹으로 한 번에 하나씩 돌며 진행 중인 실행은 취소하지 않는다.
+Actions → `deploy` → Run workflow(`main`). 사진 저장소 적용은 [운영 절차와 승인 범위](docs/photo-storage.md)를 따른다. 수동 실행(`workflow_dispatch`)이고 `main`이 아니면 첫 단계에서 멈춘다. GitHub 토큰은 읽기 전용(`contents: read`)이고, 운영 작업은 `deploy-production` 그룹으로 한 번에 하나씩 돌며 진행 중인 실행은 취소하지 않는다.
 
 | 순서 | 단계 | Cloudflare 값 |
 |---|---|---|
 | 1 | PR CI와 같은 설치(잠금 파일 그대로)·타입 검사·단위 테스트·빌드·`smoke.sh preview` | 없음 |
-| 2 | `node scripts/deploy.ts config`: 빌드한 `dist/worker/wrangler.json`의 Worker 이름(`tadaktadak`)·D1 바인딩(`DB` → `tadaktadak`)·`workers_dev: true`·`preview_urls: false`·routes와 KV·R2 없음·git에 원격 ID 없음을 확인하고, 계정·D1 ID만 더한 `dist/worker/wrangler.production.json`을 만든다. 이어서 `wrangler deploy --dry-run` | 변수만 |
+| 2 | `node scripts/deploy.ts config`: 빌드한 `dist/worker/wrangler.json`의 Worker 이름(`tadaktadak`)·D1 바인딩(`DB` → `tadaktadak`)·R2 로컬 바인딩(`PHOTO_DETAILS`)·`workers_dev: true`·`preview_urls: false`·routes와 KV 없음·git에 원격 ID 없음을 확인하고, 계정·D1 ID를 더하고 R2 버킷을 교체한 `dist/worker/wrangler.production.json`을 만든다. 이어서 `wrangler deploy --dry-run` | 변수만 |
 | 3 | `wrangler deployments list --name tadaktadak --json`(읽기 전용, 출력은 숨김)으로 Worker 토큰이 tadaktadak을 읽을 수 있는지 확인. 토큰이 비었거나 틀려 D1만 바뀐 채 멈추지 않게 D1보다 먼저 한다 | Worker 토큰만 |
 | 4 | 첫 호출로 `wrangler d1 list --json`(읽기 전용, 출력은 숨김): 운영 설정의 D1 ID가 이 계정의 `tadaktadak` D1 하나와 정확히 같아야 한다(ID 없음·이름 다름·같은 이름 중복이면 중단). 이어서 `wrangler d1 migrations list` → `apply` → `list`(남은 것이 없어야 통과), `--remote --config dist/worker/wrangler.production.json` | D1 토큰만 |
 | 5 | 빌드 지문이 1의 빌드 그대로인지 확인한 뒤 `wrangler deploy --config dist/worker/wrangler.production.json`. 출력 파일에서 새 버전과 Wrangler의 발행 대상인 `WORKERS_DEV_URL`을 확인 | Worker 토큰만 |
 | 6 | `node scripts/deploy.ts health`: `WORKERS_DEV_URL`과 `https://tadaktadak.app`에서 HTTPS GET `/`(앱 셸)와 GET `/api/health`(`ok`, Worker·D1 ok). 리디렉션 없이 200이어야 하고 5초 간격 최대 12번 | 없음 |
 
-마이그레이션과 배포는 같은 운영 설정 파일을 쓰므로 같은 계정·Worker·D1을 본다. 고정한 Wrangler 4.164.0은 `wrangler deploy`에서 ID 없는 바인딩의 리소스를 자동으로 만들고(`--experimental-provision` 기본값 true), D1 명령은 ID가 없으면 이름으로 찾는다. 그래서 2단계가 원격 호출 전에 ID를 채우고, 배포에는 `--no-x-provision --no-autoconfig`을 준다. 빌드 결과 위치(`dist/worker/wrangler.json`, `dist/client`)는 고정한 `@cloudflare/vite-plugin` 1.70.1의 빌드 출력과 `wrangler deploy --dry-run`으로 확인했다(확인일 2026-11-30).
+마이그레이션과 배포는 같은 운영 설정 파일을 쓰므로 같은 계정·Worker·D1을 본다. 고정한 Wrangler 4.164.0은 `wrangler deploy`에서 지정한 바인딩의 리소스가 없으면 자동으로 만들고(`--experimental-provision` 기본값 true), D1 명령은 ID가 없으면 이름으로 찾는다. 그래서 2단계가 원격 호출 전에 D1 ID와 승인된 R2 버킷 이름을 채우고, 배포에는 `--no-x-provision --no-autoconfig`을 준다. 빌드 결과 위치(`dist/worker/wrangler.json`, `dist/client`)는 고정한 `@cloudflare/vite-plugin` 1.70.1의 빌드 출력과 `wrangler deploy --dry-run`으로 확인했다(확인일 2026-11-30).
 
 GitHub `production` 환경(배포 브랜치 `main`만)에 둔다.
 
@@ -62,6 +62,7 @@ GitHub `production` 환경(배포 브랜치 `main`만)에 둔다.
 |---|---|---|
 | 변수 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 계정 ID(소문자 16진수 32자) |
 | 변수 | `CLOUDFLARE_D1_DATABASE_ID` | 운영 D1 `tadaktadak`의 ID(UUID) |
+| 변수 | `CLOUDFLARE_PHOTO_R2_BUCKET` | 승인된 비공개 사진 상세 전용 R2 버킷 이름 |
 | 변수 | `WORKERS_DEV_URL` | `https://tadaktadak.<계정 하위 도메인>.workers.dev`(경로·포트 없음) |
 | 변수(선택) | `SENTRY_BROWSER_DSN` | Sentry 브라우저 프로젝트의 공개 DSN. 비어 있으면 브라우저 오류 수집이 꺼진다 |
 | secret | `CLOUDFLARE_D1_MIGRATION_TOKEN` | 계정 범위 `D1 Write`. 4단계에서만 쓴다 |
@@ -75,6 +76,7 @@ GitHub `production` 환경(배포 브랜치 `main`만)에 둔다.
 mise run build
 export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main \
   CLOUDFLARE_ACCOUNT_ID=$(printf 'a%.0s' {1..32}) CLOUDFLARE_D1_DATABASE_ID=00000000-0000-4000-8000-000000000000 \
+  CLOUDFLARE_PHOTO_R2_BUCKET=tadaktadak-photos-example \
   WORKERS_DEV_URL=https://tadaktadak.example.workers.dev
 mise exec -- node scripts/deploy.ts config
 ./node_modules/.bin/wrangler deploy --dry-run --config dist/worker/wrangler.production.json --no-x-provision --no-autoconfig
@@ -108,7 +110,7 @@ d1=$(mktemp -d)   # 같은 운영 설정으로 임시 로컬 D1에 마이그레�
 - 선물 목록: `GET /api/rooms/:roomId/gifts`는 카드와 같은 공개 시각(D1 시각) 전에는 상자 ID만 준다. 정각부터는 방의 모두에게 남긴 순서대로 아이템·보낸 사람·한마디를 준다. 글 전용 선물에는 `item`이 없고 한마디 없는 아이템에는 `body: ""`가 온다. 내보낸 참여자의 선물은 빠지고, 열린 거실은 3초마다 읽는다(ETag가 같으면 304).
 - 사진 액자는 창문과 트리 사이에 있다. 방 참여자는 사진을 골라 픽셀 미리보기를 보고 최대 6장까지 함께 걸 수 있다. 거실에는 가장 최근에 건 사진이 보이고, 액자를 열면 한 장씩 넘겨 볼 수 있다. 작성자는 자기 사진을, 방장은 어느 사진이든 내릴 수 있다. 내리거나 작성자가 방에서 내보내지면 사진은 보이지 않고 빈자리가 생긴다. [사진 액자 검증](.agents/skills/verify-tadaktadak/features/photo-frame.md)
 - 브라우저는 기존 216색 팔레트로 64×48 썸네일과 긴 변 최대 256px인 상세 사진을 만든다. 상세 사진은 브라우저가 읽은 방향과 비율에 맞추며 작은 원본의 픽셀 수는 유지한다. 명시적으로 걸 때 두 변환본만 전송한다. 상세에는 너비·높이 4바이트와 팔레트 인덱스가 들어가며, 전체 업로드는 최대 68,612바이트다.
-- 방 상태의 `photos`는 사진 ID와 작성자 ID만 최신순으로 담는다. `GET|PUT|DELETE /api/rooms/:roomId/photos/:photoId`는 기존 64×48 읽기·쓰기와 삭제를 지원하고, 새 클라이언트는 v2로 걸고 열어 본 한 장을 `GET …/:photoId/detail`로 요청한다. 기존 사진은 상세 경로에서도 64×48 원래 픽셀을 돌려준다. D1의 썸네일과 상세 BLOB은 한 트랜잭션에서 저장한다. 6장 확인과 같은 요청 재시도 판정도 이 트랜잭션에서 끝낸다. [D1 한도](https://developers.cloudflare.com/d1/platform/limits/) · [D1 트랜잭션](https://developers.cloudflare.com/d1/sql-api/sql-statements/#transactions)
+- 방 상태의 `photos`는 사진 ID와 작성자 ID만 최신순으로 담는다. `GET|PUT|DELETE /api/rooms/:roomId/photos/:photoId`는 기존 64×48 읽기·쓰기와 삭제를 지원하고, 새 클라이언트는 v2로 걸고 열어 본 한 장을 `GET …/:photoId/detail`로 요청한다. 기존 사진은 상세 경로에서도 64×48 원래 픽셀을 돌려준다. 새 상세는 비공개 R2에 저장하고, D1에서 쓰기 검사를 마친 사진만 방에 표시한다. D1의 기존 상세 BLOB도 같은 경로에서 열 수 있다. [사진 저장소 운영 절차](docs/photo-storage.md)
 - 트리 장식 API: `GET|POST /api/rooms/:roomId/decorations`, `PATCH|DELETE /api/rooms/:roomId/decorations/:id`. 장식 하나가 D1 한 행이라 함께 저장해도 서로 덮어쓰지 않고, 옮기기·떼기는 세션의 참여자가 단 장식에만 된다. 달기는 화면이 만든 장식 ID로 보내 응답을 잃고 다시 보내도 한 번만 저장되고(열린 화면은 결과가 확정될 때까지 같은 자리 재시도에 그 ID를 다시 쓴다), 옮기기는 화면이 본 서버 `version`이 같을 때만 반영해 늦게 도착한 옛 요청이나 다른 기기가 먼저 옮긴 경우 409로 거절한다. 열린 거실은 3초마다 다시 읽는다(ETag가 같으면 304)
 - `wrangler.jsonc` Worker 설정. `/api/*`는 Worker가, 나머지는 정적 자산과 SPA 대체(`index.html`)가 처리한다. 원격 계정·D1 ID는 두지 않는다(운영 값은 배포 워크플로가 빌드 결과에만 넣는다)
 - 버전: 도구는 `mise.toml`, 의존성은 `pnpm-lock.yaml`. `pnpm-workspace.yaml`이 7일 숙성(`minimumReleaseAge`)과 설치 스크립트 허용 목록을 정한다

@@ -17,10 +17,18 @@
 
 ## Driving it with Playwright
 
-Preconditions: `mise run build` 뒤 [시각 고정 서버](../SKILL.md#launch)를 빈 포트에서 띄우고 `clock <run> pre`로 잡는다. 설치한 playwright-core의 디렉터리와 합성 샘플 디렉터리를 지정한다. 검증 이미지에는 실제 사람이나 운영 정보가 없어야 한다.
+`mise run build` 뒤 빈 포트와 임시 상태 디렉터리로 로컬 workerd를 띄운다. 같은 위치를 Wrangler, Vite, 브라우저 검사에 넘긴다. 검증 이미지에는 실제 사람이나 운영 정보가 없어야 한다.
 
 ```sh
-PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/photo-engines.mjs \
+state=$(mktemp -d)
+mise exec -- ./node_modules/.bin/wrangler d1 migrations apply DB --local --persist-to "$state"
+TADAK_PERSIST_DIR="$state" mise exec -- pnpm preview --host 127.0.0.1 --port <빈-포트> --strictPort
+```
+
+다른 터미널에서 `PHOTO_STORAGE_STATE`에 같은 상태 디렉터리를 주고, playwright-core와 합성 샘플 디렉터리를 지정한다. 끝나면 이 실행의 서버를 끄고 임시 상태를 지운다. 서버 시각을 고정할 때는 [시각 고정 서버](../SKILL.md#launch)에서 `clock <run> pre`로 잡고 `PHOTO_STORAGE_STATE`를 생략한다. 이 경우 기존 D1 상세 시드와 복사·정리는 `mise run check`에서 판정한다.
+
+```sh
+PHOTO_STORAGE_STATE="$state" PLAYWRIGHT_CORE=<dir> mise exec -- node .agents/skills/verify-tadaktadak/scripts/photo-engines.mjs \
   http://127.0.0.1:<port> <evidence-dir> <sample-dir>
 ```
 
@@ -28,10 +36,12 @@ PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/photo-engine
 - `photo-choose`는 회전 JPEG와 기준 인물 JPEG가 모두 188×256이고 픽셀이 가까운지 본다. 별도의 합성 입력으로 4:3·9:16·정사각형의 변환 크기와 작은 원본의 픽셀 수 보존을 확인한다. 큰 JPEG·크기 초과·깨진 입력을 점검하고 HEIC는 디코딩과 JPEG/PNG 안내 중 실제 동작을 기록한다. 실제 iPhone 사진 보관함·촬영 및 iOS Safari의 HEIC 전달 경로는 별도 판정한다. [Safari 17 HEIC 지원](https://webkit.org/blog/14445/webkit-features-in-safari-17-0/#heic)
 - `photo-hang`은 미리보기까지 사진 요청 0건, 걸기 뒤 썸네일과 상세 변환본을 담은 PUT 한 건을 확인한다. 요청에 원본 바이트·파일명·합성 EXIF 표시가 없어야 한다. 마지막 장의 응답이 끊겨도 이미 6장을 받은 작성자가 같은 요청으로 저장을 확인할 수 있고, 다른 브라우저에는 6장 안내가 보인다.
 - `photo-page`와 `photo-target`은 쿠키가 분리된 두 참여자로 확인한다. 320×568·390×844에서 썸네일은 64×48이고 거실의 44px 액자와 기존 물건의 누르기 영역·탭 순서가 유지돼야 한다. 새로고침과 닫힌 상태의 폴링은 최신 썸네일 한 장만 받고, 액자를 열거나 넘기면 선택한 사진의 상세만 받는다. 읽기와 미리보기의 픽셀·표시 크기가 같고 가로 넘침 없이 닫기·이전/다음·사진 고르기·액자에 걸기 버튼을 쓸 수 있어야 한다. 합성 표본 전체와 얼굴, 기존 사진의 64×48 열람, 카드·선물·트리·초대 열기, Esc·닫기의 초점 복귀도 확인한다.
-- `photo-remove`는 작성자와 방장의 내리기, 작성자가 아닌 일반 참여자의 삭제 버튼 부재, 두 브라우저의 액자 갱신을 확인한다. `mise run check`의 `scripts/photo-flow.mjs`는 v1 사진이 있는 DB의 마이그레이션, v1·v2 쓰기와 읽기, 크기·포맷·권한, 마지막 자리 경합, 상세 저장에 실패했을 때 썸네일 롤백, 삭제와 내보내기 뒤 상세 정리·늦은 재시도를 확인한다. 합성 캡처와 액자 접근성 스냅샷, `clock.sh db` 행 수, 검증 SHA를 함께 남긴다.
+- `photo-remove`는 작성자와 방장의 내리기, 작성자가 아닌 일반 참여자의 삭제 버튼 부재, 두 브라우저의 액자 갱신을 확인한다. 합성 캡처와 액자 접근성 스냅샷, 검증 SHA를 남긴다.
+- `PHOTO_STORAGE_STATE`를 주면 두 크기의 실제 로컬 workerd에서 기존 64×48과 상세 BLOB을 시드하고 새 사진을 UI에서 건다. 복사와 D1 사본 정리 전후에 두 브라우저의 액자가 세 사진을 같은 순서·치수·색으로 여는지 확인한다.
+- `mise run check`의 `scripts/photo-flow.mjs`는 기존 사진이 있는 DB의 마이그레이션, v1·v2 쓰기와 읽기, 크기·포맷·권한, 마지막 자리 경합, 실패한 상세 저장의 전파 차단, 삭제와 내보내기 뒤 늦은 재시도를 확인한다. `scripts/photo-storage-flow.mjs`는 기존 바이트·SHA-256·행 수 대조, 복사 페이지 중단과 재개, R2와 D1 양쪽의 실패, 동시 내리기·내보내기, 사본 복원 및 객체 정리를 임시 D1·R2에서 확인한다.
 
 ## Gotchas
 
 - 64×48과 40×30을 비교했을 때 단체 표본의 안경과 얼굴 윤곽이 64×48에서 더 또렷했다. 216색은 64색보다 피부 명암과 머리카락 경계가 덜 뭉쳤다. 작은 썸네일은 어두운 여백으로 원본 비율을 보존하며 상세는 사진 자체 비율로 그린다.
-- 썸네일은 3,072바이트, 상세는 4바이트 크기 정보와 한 픽셀당 1바이트로 최대 65,540바이트다. 부속 상세 테이블을 쓰면 방 상태·썸네일 쿼리가 커진 BLOB에 접근하지 않고, 기존 64×48 BLOB과 활성 사진 인덱스를 그대로 쓸 수 있다. 두 행의 저장은 D1 batch에 묶고, 내릴 때는 트리거에서 상세 행도 지운다. 오래된 재시도를 막기 위해 사진 ID는 남긴다. [D1 한도](https://developers.cloudflare.com/d1/platform/limits/) · [D1 트랜잭션](https://developers.cloudflare.com/d1/sql-api/sql-statements/#transactions)
+- 썸네일은 3,072바이트, 상세는 4바이트 크기 정보와 한 픽셀당 1바이트로 최대 65,540바이트다. 방 상태와 썸네일 요청은 상세 바이트에 접근하지 않는다. 새 상세는 비공개 R2에 먼저 저장하고 가시화는 D1 batch에서 결정한다. 기존 상세는 복사와 대조 뒤에도 정리 전까지 D1에서 읽는다. 내릴 때는 상세 참조를 끊고 오래된 재시도를 막기 위해 사진 ID를 남긴다. [사진 상세 저장소 전환](../../../../docs/photo-storage.md)
 - 20MiB 초과는 파일 디코딩 호출 전에, 32MP 초과는 브라우저가 디코딩한 크기로 판정한다. 브라우저 디코더가 여는 형식은 기기에 따라 다르다. `setFiles`는 파일 선택 이후 경로를 확인하므로 기기 카메라나 사진 보관함을 대신하지 않는다.
