@@ -26,4 +26,4 @@ create table photo_storage (
   r2_writes integer not null check (r2_writes in (0, 1)),
   write_generation integer not null default 0
 );
-insert into photo_storage (singleton, r2_writes) values (1, 1);
+insert into photo_storage (singleton, r2_writes) values (1, 0);

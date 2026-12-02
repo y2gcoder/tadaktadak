@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { dismissWelcome } from "./dismiss-welcome.mjs";
-import { transferPhotoPage } from "../../../../scripts/lib/photo-storage.mjs";
+import { setPhotoWriteStore, transferPhotoPage } from "../../../../scripts/lib/photo-storage.mjs";
 import { isPixelPhoto, readPhotoDetail, PHOTO_BYTES, PHOTO_DETAIL_TYPE, PHOTO_LIMIT, PHOTO_TYPE } from "../../../../shared/photos.ts";
 
 const [base, shots, samples] = process.argv.slice(2);
@@ -499,6 +499,7 @@ if (storageState) {
 
 let failures = 0;
 try {
+  if (platform) await setPhotoWriteStore(platform.env.DB, true);
   for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]]) {
     const browser = await engine.launch(name === "chromium" ? { executablePath: process.env.CHROME_PATH } : {});
     console.log(`=== ${name} ${browser.version()} ===`);

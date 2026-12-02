@@ -30,14 +30,15 @@ function activeDetail(db, sequence) {
   return db.prepare(`select ${DETAIL_COLUMNS} ${ACTIVE_DETAILS} and f.sequence = ?`).bind(sequence).first();
 }
 
-async function copyDetail(db, bucket, row, source) {
+async function copyDetail(db, bucket, row, source, generation) {
+  const currentMode = "exists (select 1 from photo_storage where singleton = 1 and r2_writes = 1 and write_generation = ?)";
   const object = { object_key: newPhotoObjectKey(), sha256: await sha256Hex(source) };
   // Register an attempt before writing. Cleanup removes this claim before deleting its object.
   const intent = await db.prepare(
     `insert into photo_objects (object_key, sha256, room_id, photo_id, author_id)
      select ?, ?, f.room_id, f.id, f.author_id from photos f join photo_details d on d.photo_sequence = f.sequence
-      where f.sequence = ? and f.pixels is not null and f.detail_key is null and d.pixels = ?`,
-  ).bind(object.object_key, object.sha256, row.sequence, source).run();
+      where f.sequence = ? and f.pixels is not null and f.detail_key is null and d.pixels = ? and ${currentMode}`,
+  ).bind(object.object_key, object.sha256, row.sequence, source, generation).run();
   if (!intent.meta.changes) return { copied: false, current: await activeDetail(db, row.sequence) };
 
   await putPhotoObject(bucket, object, source);
@@ -48,8 +49,8 @@ async function copyDetail(db, bucket, row, source) {
     `update photos set detail_key = ?
       where sequence = ? and pixels is not null and detail_key is null
         and exists (select 1 from photo_details d where d.photo_sequence = photos.sequence and d.pixels = ?)
-        and exists (select 1 from photo_objects where object_key = ?)`,
-  ).bind(object.object_key, row.sequence, source, object.object_key).run();
+        and exists (select 1 from photo_objects where object_key = ?) and ${currentMode}`,
+  ).bind(object.object_key, row.sequence, source, object.object_key, generation).run();
   const current = await activeDetail(db, row.sequence);
   return { copied: Boolean(linked.meta.changes), current };
 }
@@ -67,11 +68,13 @@ async function verifyDetail(db, bucket, row) {
 }
 
 export async function transferPhotoPage(db, bucket, action, after, limit) {
-  if (action === "prune" || action === "restore") {
-    const mode = await db.prepare("select r2_writes from photo_storage").first("r2_writes");
-    if (action === "prune" && mode !== 1) throw new PhotoStorageError("D1 쓰기 모드에서 사본 정리 중단");
-    if (action === "restore" && mode !== 0) throw new PhotoStorageError("복구 전에 use-d1 실행 필요");
-  }
+  const needsWriteMode = action === "copy" || action === "prune" || action === "restore";
+  const storage = needsWriteMode
+    ? await db.prepare("select r2_writes, write_generation from photo_storage where singleton = 1").first()
+    : null;
+  if (action === "copy" && storage?.r2_writes !== 1) throw new PhotoStorageError("복사 전에 use-r2 실행 필요");
+  if (action === "prune" && storage?.r2_writes !== 1) throw new PhotoStorageError("D1 쓰기 모드에서 사본 정리 중단");
+  if (action === "restore" && storage?.r2_writes !== 0) throw new PhotoStorageError("복구 전에 use-d1 실행 필요");
   const { results } = await db.prepare(
     `select ${DETAIL_COLUMNS} ${ACTIVE_DETAILS} and f.sequence > ? order by f.sequence limit ?`,
   ).bind(after, limit).all();
@@ -80,7 +83,7 @@ export async function transferPhotoPage(db, bucket, action, after, limit) {
   for (let row of results) {
     if (action === "copy" && !row.object_key) {
       const source = checkedBlob(row);
-      const copied = await copyDetail(db, bucket, row, source);
+      const copied = await copyDetail(db, bucket, row, source, storage.write_generation);
       if (copied.copied) totals.copied++;
       if (!copied.current) {
         totals.skipped++;

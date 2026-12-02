@@ -121,7 +121,8 @@ async function run() {
   const legacy = randomUUID(), old = randomUUID(), second = randomUUID(), latest = randomUUID();
   const small = new Uint8Array(PHOTO_BYTES).fill(37), oldPixels = v2(22), secondPixels = v2(45), latestPixels = v2(79);
   await body(await owner("PUT", photoPath(legacy), small, null, { "Content-Type": PHOTO_TYPE }), 201);
-  await setPhotoWriteStore(db, false);
+  assert.equal((await photoStorageStatus(db)).r2_writes, 0);
+  await assert.rejects(page("copy", 0), /복사 전에 use-r2/);
   await body(await owner("PUT", photoPath(old), oldPixels), 201);
   await body(await artist("PUT", photoPath(second), secondPixels), 201);
   await setPhotoWriteStore(db, true);
@@ -145,8 +146,12 @@ async function run() {
   assert.deepEqual(new Uint8Array(await stored.arrayBuffer()), detailOf(oldPixels));
   const sameObject = { object_key: linked.detail_key, sha256: linked.sha256 };
   await putPhotoObject(bucket, sameObject, detailOf(oldPixels));
+  assert.equal((await bucket.head(linked.detail_key)).version, stored.version);
   await assert.rejects(putPhotoObject(bucket, { ...sameObject, sha256: await sha256Hex(detailOf(secondPixels)) }, detailOf(secondPixels)),
     /photo_object_mismatch/);
+  const unchanged = await bucket.get(linked.detail_key);
+  assert.equal(unchanged.version, stored.version);
+  assert.deepEqual(new Uint8Array(await unchanged.arrayBuffer()), detailOf(oldPixels));
   assert.equal((await page("copy", before.sequence - 1)).totals.copied, 0);
 
   const checkpointDir = join(state, "photo-checkpoints");
@@ -157,6 +162,15 @@ async function run() {
   assert.equal(cli().matched, 1);
   assert.equal(statSync(checkpoint).mode & 0o777, 0o600);
   const savedCursor = readFileSync(checkpoint, "utf8");
+
+  const copying = pause("put");
+  const oldCopy = page("copy", copied.next, 1, copying.store);
+  await assert.rejects(withPause(oldCopy, copying, async () => {
+    await setPhotoWriteStore(db, false);
+    await setPhotoWriteStore(db, true);
+  }), /복사 도중 원본·저장 상태 변경/);
+  assert.equal((await row(second)).detail_key, null);
+  await photo(await guest("GET", photoPath(second) + "/detail"), detailOf(secondPixels));
 
   await db.prepare(`create trigger test_copy_publish_failure before update of detail_key on photos
     when new.detail_key is not null begin select raise(abort, 'synthetic copy interruption'); end`).run();
@@ -202,7 +216,7 @@ async function run() {
   await photo(await guest("GET", photoPath(old) + "/detail"), detailOf(oldPixels));
   await photo(await guest("GET", photoPath(second) + "/detail"), detailOf(secondPixels));
   assert.deepEqual((await body(await guest("GET", path), 200)).photos, snapshot);
-  console.log("ok    로컬 D1·R2 혼합 열람, 페이지 중단·같은 체크포인트 재개·재실행, 실제 바이트·SHA-256·건수 및 ID/작성자/순서 보존, 불일치에서 검증·정리 중단");
+  console.log("ok    로컬 D1·R2 혼합 열람, 페이지 중단·같은 체크포인트 재개·재실행, 실제 바이트·SHA-256·건수 및 ID/작성자/순서 보존, 조건부 재작성·쓰기 모드 세대 변경·불일치에서 안전하게 중단");
 
   const failedId = randomUUID(), uncertainId = randomUUID(), pendingId = randomUUID(), kickedId = randomUUID(), fenceId = randomUUID();
   const newPixels = v2(88);

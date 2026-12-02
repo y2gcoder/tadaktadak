@@ -25,7 +25,7 @@ mise exec -- ./node_modules/.bin/wrangler d1 migrations apply DB --local --persi
 TADAK_PERSIST_DIR="$state" mise exec -- pnpm preview --host 127.0.0.1 --port <빈-포트> --strictPort
 ```
 
-다른 터미널에서 `PHOTO_STORAGE_STATE`에 같은 상태 디렉터리를 주고, playwright-core와 합성 샘플 디렉터리를 지정한다. 끝나면 이 실행의 서버를 끄고 임시 상태를 지운다. 서버 시각을 고정할 때는 [시각 고정 서버](../SKILL.md#launch)에서 `clock <run> pre`로 잡고 `PHOTO_STORAGE_STATE`를 생략한다. 이 경우 기존 D1 상세 시드와 복사·정리는 `mise run check`에서 판정한다.
+다른 터미널에서 `PHOTO_STORAGE_STATE`에 같은 임시 상태 디렉터리를 주고, playwright-core와 합성 샘플 디렉터리를 지정한다. 검사 스크립트가 이 임시 DB에서만 R2 쓰기를 켠다. 끝나면 이 실행의 서버를 끄고 임시 상태를 지운다. 서버 시각을 고정할 때는 [시각 고정 서버](../SKILL.md#launch)에서 `clock <run> pre`로 잡고 `PHOTO_STORAGE_STATE`를 생략한다. 이 경우 기존 D1 상세 시드와 복사·정리는 `mise run check`에서 판정한다.
 
 ```sh
 PHOTO_STORAGE_STATE="$state" PLAYWRIGHT_CORE=<dir> mise exec -- node .agents/skills/verify-tadaktadak/scripts/photo-engines.mjs \

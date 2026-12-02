@@ -18,7 +18,7 @@ const MEMBERSHIP = `select ps.room_id, ps.participant_id, p.role
   join participants p on p.id = ps.participant_id and p.room_id = ps.room_id and p.removed_at is null
   where ps.session_id = ? and ps.room_id = ?`;
 
-export async function routePhotos(request: Request, { DB: db, PHOTO_DETAILS: bucket }: Env, pathname: string): Promise<Response | null> {
+export async function routePhotos(request: Request, { DB: db, PHOTO_DETAILS: bucket }: { DB: D1Database; PHOTO_DETAILS?: R2Bucket }, pathname: string): Promise<Response | null> {
   const [, roomId, id, detailPath] = PHOTO_PATH.exec(pathname) ?? [];
   if (!roomId || !id || !isRoomId(roomId) || !isRoomId(id)) return null;
   if (detailPath ? request.method !== "GET" : !["GET", "PUT", "DELETE"].includes(request.method)) return null;
@@ -79,7 +79,7 @@ type PhotoRead = {
   sha256?: string | null;
 };
 
-async function readPhoto(db: D1Database, bucket: R2Bucket, sessionId: string, roomId: string, id: string, detail: boolean): Promise<Response> {
+async function readPhoto(db: D1Database, bucket: R2Bucket | undefined, sessionId: string, roomId: string, id: string, detail: boolean): Promise<Response> {
   const row = await db.prepare(
     `select f.pixels ${detail ? ", d.pixels as detail, o.object_key, o.sha256" : ""}
        from (${MEMBERSHIP}) me
@@ -91,6 +91,7 @@ async function readPhoto(db: D1Database, bucket: R2Bucket, sessionId: string, ro
   if (row.detail) return photoResponse(Uint8Array.from(row.detail), PHOTO_DETAIL_TYPE);
   if (!row.object_key || !row.sha256) return photoResponse(Uint8Array.from(row.pixels), PHOTO_TYPE);
 
+  if (!bucket) return apiError(503, "photo_unavailable");
   const bytes = await getPhotoObject(bucket, { object_key: row.object_key, sha256: row.sha256 }).catch(() => null);
   // Membership or the photo can change while R2 is reading.
   const current = await db.prepare(
@@ -139,7 +140,7 @@ function settledWrite(row: WriteRow): Response | null {
   return null;
 }
 
-async function savePhoto(db: D1Database, bucket: R2Bucket, sessionId: string, roomId: string, id: string, upload: PhotoUpload): Promise<Response> {
+async function savePhoto(db: D1Database, bucket: R2Bucket | undefined, sessionId: string, roomId: string, id: string, upload: PhotoUpload): Promise<Response> {
   const { detail } = upload;
   if (!detail) return publishPhoto(db, { ...upload, sessionId, roomId, id, checksum: null }, null);
   const checksum = await sha256Hex(detail);
@@ -149,9 +150,9 @@ async function savePhoto(db: D1Database, bucket: R2Bucket, sessionId: string, ro
     db.prepare(
       `insert into photo_objects (object_key, sha256, room_id, photo_id, author_id)
        select ?, ?, me.room_id, ?, me.participant_id from (${MEMBERSHIP}) me
-        where ${PHOTO_R2_WRITES} = 1 and ${HAS_SPACE}
+        where ? = 1 and ${PHOTO_R2_WRITES} = 1 and ${HAS_SPACE}
           and not exists (select 1 from photos where room_id = me.room_id and id = ?)`,
-    ).bind(key, checksum, id, sessionId, roomId, PHOTO_LIMIT, id),
+    ).bind(key, checksum, id, sessionId, roomId, Number(Boolean(bucket)), PHOTO_LIMIT, id),
     writeResult(db, data),
   ]);
   const row = before.results[0];
@@ -159,7 +160,7 @@ async function savePhoto(db: D1Database, bucket: R2Bucket, sessionId: string, ro
   const settled = settledWrite(row);
   if (settled) return settled;
   if (!row.r2_writes) return publishPhoto(db, data, null);
-  if (!stage.meta.changes) return apiError(503, "photo_unavailable");
+  if (!bucket || !stage.meta.changes) return apiError(503, "photo_unavailable");
 
   try {
     await putPhotoObject(bucket, { object_key: key, sha256: checksum }, detail);

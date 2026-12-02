@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { checkD1Target, checkDeployed, checkDeploymentsReadable, checkOnce, DeployCheckError, prepare, waitHealthy, workersDevUrl } from "../scripts/deploy.ts";
+import { checkD1Target, checkDeployed, checkDeploymentsReadable, checkOnce, checkPhotoStorage, DeployCheckError, prepare, waitHealthy, workersDevUrl } from "../scripts/deploy.ts";
 
 // 형식만 맞는 가짜 값. 실제 계정·D1·주소가 아니다.
 const FAKE = {
@@ -65,6 +65,47 @@ test("운영 설정에는 계정과 D1 ID를 더하고 R2 버킷을 교체한다
   }
 });
 
+test("R2 변수가 없으면 일반 배포 설정에서 로컬 R2 바인딩을 뺀다", () => {
+  const f = fixture();
+  try {
+    for (const bucket of [undefined, "", "   "]) {
+      assert.deepEqual(prepare({ ...FAKE, CLOUDFLARE_PHOTO_R2_BUCKET: bucket }, f.configPath, f.outputPath), { url: URL });
+      const production = JSON.parse(readFileSync(f.outputPath, "utf8"));
+      assert.deepEqual(production.r2_buckets, []);
+      assert.equal(production.d1_databases[0].database_id, FAKE.CLOUDFLARE_D1_DATABASE_ID);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("R2 없는 배포는 확장 전 마이그레이션과 비활성 D1 상태에서만 허용한다", () => {
+  const result = (row: object) => [{ success: true, results: [row] }];
+  const legacy = { storage_table: 0, objects_table: 0, detail_index: 0 };
+  assert.equal(checkPhotoStorage((sql) => {
+    assert.match(sql, /sqlite_schema/);
+    return result(legacy);
+  }, true), "legacy");
+  rejects(() => checkPhotoStorage(() => result(legacy), false), /확장 스키마/);
+  rejects(() => checkPhotoStorage(() => result({ ...legacy, storage_table: 1 }), true), /확장 스키마/);
+
+  const expanded = { storage_table: 1, objects_table: 1, detail_index: 1 };
+  const dormant = { r2_writes: 0, write_generation: 0, has_references: 0 };
+  const query = (row: unknown) => (sql: string) => sql.includes("sqlite_schema") ? result(expanded) : row;
+  assert.equal(checkPhotoStorage(query(result(dormant)), true), "d1");
+  assert.equal(checkPhotoStorage(query(result(dormant)), false), "d1");
+  for (const unsafe of [
+    { ...dormant, r2_writes: 1 },
+    { ...dormant, write_generation: 2 },
+    { ...dormant, has_references: 1 },
+  ]) {
+    rejects(() => checkPhotoStorage(query(result(unsafe)), false), /R2_BUCKET 없이 배포할 수 없습니다/);
+  }
+  rejects(() => checkPhotoStorage(query([{ success: true, results: [] }]), false), /응답을 확인하지 못했습니다/);
+  rejects(() => checkPhotoStorage(query([{ success: false, results: [dormant] }]), false), /응답을 확인하지 못했습니다/);
+  rejects(() => checkPhotoStorage(query(result({ ...dormant, write_generation: "0" })), false), /활성화 이력/);
+});
+
 test("main이 아니거나 수동 실행이 아니면 설정을 만들지 않는다", () => {
   const f = fixture();
   try {
@@ -80,7 +121,7 @@ test("main이 아니거나 수동 실행이 아니면 설정을 만들지 않는
 test("비었거나 형식이 틀린 Actions 변수는 거절한다", () => {
   const f = fixture();
   try {
-    for (const name of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "CLOUDFLARE_PHOTO_R2_BUCKET", "WORKERS_DEV_URL"]) {
+    for (const name of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "WORKERS_DEV_URL"]) {
       rejects(() => prepare({ ...FAKE, [name]: "" }, f.configPath, f.outputPath), new RegExp(`${name}가 비어`));
       rejects(() => prepare({ ...FAKE, [name]: "   " }, f.configPath, f.outputPath), new RegExp(`${name}가 비어`));
     }

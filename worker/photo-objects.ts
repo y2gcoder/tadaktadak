@@ -22,7 +22,7 @@ export async function getPhotoObject(bucket: R2Bucket, object: PhotoObject): Pro
 
 export async function putPhotoObject(bucket: R2Bucket, object: PhotoObject, bytes: Uint8Array<ArrayBuffer>): Promise<void> {
   const stored = await bucket.put(object.object_key, bytes, {
-    onlyIf: { etagDoesNotMatch: "*" },
+    onlyIf: new Headers({ "If-None-Match": "*" }),
     sha256: object.sha256,
   });
   if (!stored && !(await getPhotoObject(bucket, object))) throw new Error("photo_object_mismatch");
