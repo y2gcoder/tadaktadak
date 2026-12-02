@@ -58,10 +58,16 @@ async function request(context, method, path, status, data, headers) {
   return response.json();
 }
 
-async function submitJoin(page, name) {
+async function submitJoin(page, name, status) {
   const form = joinForm(page);
-  await form.getByLabel("방에서 쓸 이름").fill(name);
-  await form.getByRole("button", { name: "들어가기", exact: true }).tap();
+  const field = form.getByLabel("방에서 쓸 이름");
+  await field.fill(name);
+  const [response] = await Promise.all([
+    page.waitForResponse((response) => new URL(response.url()).pathname === "/api/rooms/join"
+      && response.request().method() === "POST"),
+    field.press("Enter"),
+  ]);
+  assert.equal(response.status(), status, "입장 폼 응답 상태");
 }
 
 async function stable(page, count, height) {
@@ -320,7 +326,7 @@ async function run(browser, tag, viewport) {
     const fifthPage = await fifth.newPage();
     await fifthPage.goto(new URL("/#entry-join", base).href);
     await joinForm(fifthPage).getByLabel(/방 입장 코드/).fill(code);
-    await submitJoin(fifthPage, names[4]);
+    await submitJoin(fifthPage, names[4], 201);
     await dismissWelcome(fifthPage, (target) => target.tap());
     const { me: fifthMe } = await request(fifth, "GET", roomPath, 200);
     assert.equal(fifthMe.name, names[4]);
@@ -340,7 +346,7 @@ async function run(browser, tag, viewport) {
     const sixth = await sixContext.newPage();
     const invite = new URL(`/#invite=${code}`, base).href;
     await sixth.goto(invite);
-    await submitJoin(sixth, names[5]);
+    await submitJoin(sixth, names[5], 201);
     await dismissWelcome(sixth, (target) => target.tap());
     await stable(sixth, 6, 186);
     await owner.bringToFront();
@@ -353,13 +359,13 @@ async function run(browser, tag, viewport) {
 
     const late = await (await device()).newPage();
     await late.goto(invite);
-    await submitJoin(late, "늦은 친구");
+    await submitJoin(late, "늦은 친구", 409);
     const notice = "방장 포함 6명이 모두 들어와서 방이 가득 찼어요.";
     await joinForm(late).getByRole("alert").getByText(notice).waitFor();
     // 같은 브라우저에서 링크 대신 직접 코드를 넣어도 같은 안내가 나온다.
     await late.reload();
     await joinForm(late).getByLabel(/방 입장 코드/).fill(code);
-    await submitJoin(late, "늦은 친구");
+    await submitJoin(late, "늦은 친구", 409);
     await joinForm(late).getByRole("alert").getByText(notice).waitFor();
     await late.close();
     await owner.bringToFront();
