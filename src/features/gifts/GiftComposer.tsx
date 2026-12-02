@@ -1,5 +1,5 @@
 import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
-import { GIFT_BODY_MAX_LENGTH, GIFT_ITEMS, normalizeOptionalGiftBody, type GiftItem } from "../../../shared/gifts";
+import { GIFT_BODY_MAX_LENGTH, GIFT_ITEMS, GIFTS_PER_PARTICIPANT, normalizeOptionalGiftBody, type GiftItem } from "../../../shared/gifts";
 import { ApiFailure } from "../../lib/api";
 import "../cards/card-composer.css";
 import { ComposerFooter, useFitToVisualViewport } from "../cards/composer-layout";
@@ -26,6 +26,7 @@ export function GiftComposer({
   const bodyId = useId();
   const itemId = useId();
   const itemErrorId = useId();
+  const limitId = useId();
   const hintId = useId();
   const errorId = useId();
   const summaryId = useId();
@@ -102,6 +103,9 @@ export function GiftComposer({
 
         {step === "write" && (
           <form noValidate onSubmit={(event) => void leave(event)}>
+            <p id={limitId} className="card-composer__hint">
+              한 사람당 선물을 최대 {GIFTS_PER_PARTICIPANT}개 놓을 수 있어요.
+            </p>
             <fieldset className="gift-composer__items" disabled={sending}>
               <legend>선물 하나 고르기</legend>
               <div className="gift-composer__choices">
@@ -157,7 +161,7 @@ export function GiftComposer({
               </p>
               {failure && <p role="alert">{failure}</p>}
               <div className="card-composer__actions">
-                <button type="submit" aria-describedby={summaryId} aria-disabled={sending || undefined}>
+                <button type="submit" aria-describedby={`${limitId} ${summaryId}`} aria-disabled={sending || undefined}>
                   {sending ? "놓는 중…" : "트리 아래에 놓기"}
                 </button>
                 <button type="button" className="card-composer__secondary" disabled={sending} onClick={() => dialog.current?.close()}>닫기</button>
@@ -204,6 +208,8 @@ function describeFailure(error: unknown): string {
         return "한마디를 확인하고 다시 놓아 주세요.";
       case "invalid_gift_item":
         return "선물을 하나 골라 다시 놓아 주세요.";
+      case "gift_limit":
+        return `선물을 이미 ${GIFTS_PER_PARTICIPANT}개 이상 놓아서 더 놓을 수 없어요.`;
       case "not_found":
         return "선물 놓기가 잠시 어려워요. 잠시 뒤 다시 눌러 주세요.";
     }

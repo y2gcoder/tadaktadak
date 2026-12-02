@@ -17,6 +17,7 @@ const room = "00000000-0000-4000-8000-000000000058";
 const otherRoom = "00000000-0000-4000-8000-000000000059";
 const owner = "00000000-0000-4000-8000-00000000005a";
 const friend = "00000000-0000-4000-8000-00000000005b";
+const decoration = "00000000-0000-4000-8000-00000000005c";
 const date = "2026-11-30T10:00:00.000Z";
 const old = [
   { id: "c".repeat(32), sender_id: owner, body: "먼저 남긴 글 🕯", created_at: date },
@@ -42,15 +43,20 @@ try {
     insert into rooms (id, code, created_at) values ('${room}', '87654321', '${date}'), ('${otherRoom}', '87654322', '${date}');
     insert into participants (id, room_id, name, role, joined_at) values
       ('${owner}', '${room}', '시험 방장', 'owner', '${date}'), ('${friend}', '${room}', '시험 친구', 'member', '${date}');
+    insert into decorations (id, room_id, participant_id, kind, x, y, created_at, updated_at)
+      values ('${decoration}', '${room}', '${friend}', 'star', 100, 80, '${date}', '${date}');
     ${[old[2], old[1], old[0]].map((gift) => insert(gift)).join(";\n")};
   `);
   const beforeIndexes = indexes();
   const beforeKeys = foreignKeys();
+  const beforeDecoration = query("select * from decorations");
   assert.deepEqual(query(`${select} ${sorted}`), old);
 
   wrangler(["migrations", "apply"]);
   assert.equal(query("PRAGMA table_info(gifts)").some(({ name }) => name === "item"), true, "선물 종류 열이 추가됨");
   assert.deepEqual(query(`${select}, g.item ${sorted}`), old.map((gift) => ({ ...gift, item: null })));
+  assert.equal(beforeDecoration.length, 1);
+  assert.deepEqual(query("select * from decorations"), beforeDecoration);
   assert.deepEqual(indexes(), beforeIndexes);
   assert.deepEqual(query("PRAGMA index_info(gifts_room)").map(({ name }) => name), ["room_id", "created_at", "id"]);
   assert.deepEqual(foreignKeys(), beforeKeys);

@@ -118,7 +118,10 @@ async function verifyWorker() {
   const hiddenGift = gift();
   await data(await observer("POST", gifts + "/items", keptGift), 201);
   await data(await member("POST", gifts + "/items", hiddenGift), 201);
-  assert.equal((await data(await observer("GET", gifts), 200)).gifts.length, 2);
+  const giftsBefore = await observer("GET", gifts);
+  const oldGiftEtag = giftsBefore.headers.get("ETag");
+  assert.ok(oldGiftEtag);
+  assert.equal((await data(giftsBefore, 200)).gifts.length, 2);
 
   const toMember = card(memberId);
   const fromMember = card(f.observerId);
@@ -141,11 +144,11 @@ async function verifyWorker() {
     await denied(await device("GET", room), 404, "room_not_found");
     await denied(await device("GET", `${room}/personal-code`), 404, "room_not_found");
     await denied(await device("POST", "/api/rooms/reenter", { personalCode }), 404, "personal_code_not_found");
-    await denied(await device("GET", decorations), 404, "room_not_found");
+    await denied(await device("GET", decorations, undefined, { "If-None-Match": oldEtag }), 404, "room_not_found");
     await denied(await device("GET", cards), 404, "room_not_found");
     await denied(await device("GET", `${cards}/${toMember.cardId}`), 404, "room_not_found");
     await denied(await device("POST", cards, fromMember), 404, "room_not_found");
-    await denied(await device("GET", gifts), 404, "room_not_found");
+    await denied(await device("GET", gifts, undefined, { "If-None-Match": oldGiftEtag }), 404, "room_not_found");
     await denied(await device("POST", gifts + "/items", gift()), 404, "room_not_found");
   }
   await denied(await browser(base)("POST", "/api/rooms/reenter", { personalCode }), 404, "personal_code_not_found");
@@ -168,11 +171,56 @@ async function verifyWorker() {
     await denied(await observer("POST", cards, card(memberId)), 404, "recipient_not_found");
     assert.deepEqual(await data(await observer("GET", cards), 200), { open: false, opensAt: CARDS_OPEN_AT });
   }
-  assert.deepEqual((await data(await observer("GET", gifts), 200)).gifts.map(({ id }) => id), [keptGift.giftId]);
+  const giftsAfter = await observer("GET", gifts, undefined, { "If-None-Match": oldGiftEtag });
+  assert.notEqual(giftsAfter.headers.get("ETag"), oldGiftEtag);
+  assert.deepEqual((await data(giftsAfter, 200)).gifts.map(({ id }) => id), [keptGift.giftId]);
   const newIdentity = await data(await member("POST", "/api/rooms/join", { code: rotated.room.code, name: "새 참여" }), 201);
   assert.notEqual(newIdentity.me.id, memberId);
   await denied(await member("POST", "/api/rooms/reenter", { personalCode }), 404, "personal_code_not_found");
   console.log("ok    내보낸 참여자의 장식·선물 상자·이전 ETag와 쓰기 권한 제거, 전송 가능 시간에는 해당 양말로 전송·재시도 거절, 현재 코드로 새 신원 입장");
+}
+
+async function verifyContentLimits() {
+  const r = await fixture(base);
+  const otherDevice = browser(base);
+  await data(await otherDevice("POST", "/api/rooms/reenter", { personalCode: r.personalCode }), 200);
+
+  const placed = Array.from({ length: 5 }, decoration);
+  for (const item of placed) await data(await r.member("POST", r.decorations, item), 201);
+  const lastDecorations = [decoration(), decoration()];
+  const decRace = await Promise.all([r.member, otherDevice].map((send, i) => send("POST", r.decorations, lastDecorations[i])));
+  assert.deepEqual(decRace.map(({ status }) => status).sort(), [201, 409], "장식 마지막 자리 경합");
+  const whichDecoration = decRace.findIndex(({ status }) => status === 201);
+  const sixth = lastDecorations[whichDecoration];
+  await denied(decRace[1 - whichDecoration], 409, "decoration_limit");
+  await data(await otherDevice("POST", r.decorations, sixth), 200);
+  await data(await r.member("PATCH", `${r.decorations}/${sixth.id}`, { x: 101, y: 76, version: 1 }), 200);
+  await data(await r.observer("POST", r.decorations, decoration()), 201);
+  assert.equal((await data(await r.observer("GET", r.decorations), 200)).decorations.length, 7);
+  assert.equal((await r.member("DELETE", `${r.decorations}/${sixth.id}`)).status, 204);
+  await data(await otherDevice("POST", r.decorations, decoration()), 201);
+
+  const items = r.gifts + "/items";
+  const firstGift = gift();
+  await data(await r.member("POST", items, firstGift), 201);
+  const legacy = { giftId: gift().giftId, body: "두 번째 글 선물" };
+  const item = gift();
+  const giftRace = await Promise.all([r.member("POST", r.gifts, legacy), otherDevice("POST", items, item)]);
+  assert.deepEqual(giftRace.map(({ status }) => status).sort(), [201, 409], "두 선물 경로의 마지막 자리 경합");
+  const whichGift = giftRace.findIndex(({ status }) => status === 201);
+  await denied(giftRace[1 - whichGift], 409, "gift_limit");
+  await data(await otherDevice("POST", items, firstGift), 200);
+  await data(await otherDevice("POST", whichGift === 0 ? r.gifts : items, [legacy, item][whichGift]), 200);
+  await denied(await otherDevice("POST", items, { ...firstGift, body: "바뀐 글" }), 409, "gift_conflict");
+  await data(await r.observer("POST", items, gift()), 201);
+  assert.equal((await data(await r.observer("GET", r.gifts), 200)).gifts.length, 3);
+
+  await data(await r.owner("DELETE", r.remove), 200);
+  await denied(await otherDevice("POST", items, firstGift), 404, "room_not_found");
+  await denied(await otherDevice("POST", r.decorations, placed[0]), 404, "room_not_found");
+  assert.equal((await data(await r.observer("GET", r.gifts), 200)).gifts.length, 1);
+  assert.equal((await data(await r.observer("GET", r.decorations), 200)).decorations.length, 1);
+  console.log("ok    참가자별 장식 6개·선물 2개, 두 기기의 마지막 자리 경합, 같은 ID 재시도, 다른 사람의 자리와 내보내기 보존");
 }
 
 // SQL을 준비한 뒤 실행 직전에 다른 Worker 요청을 끝내서 경합 순서를 고정한다.
@@ -331,5 +379,6 @@ async function verifyRacesAndOpenedCards() {
   }
 }
 
+await verifyContentLimits();
 await verifyWorker();
 if (mode === "preview") await verifyRacesAndOpenedCards();

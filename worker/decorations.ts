@@ -1,5 +1,6 @@
 // 트리 장식 API(#8). 방 접근과 소유자는 요청 본문이 아니라 서버가 확인한 세션 → 참여자 관계로 정한다.
 import {
+  DECORATIONS_PER_PARTICIPANT,
   isDecorationId,
   isDecorationKind,
   isDecorationVersion,
@@ -10,12 +11,14 @@ import {
   type DecorationsResponse,
 } from "../shared/decorations";
 import { isRoomId } from "../shared/rooms";
-import { apiError, isCrossOrigin, json, readJsonBody, sha256Hex } from "./http";
+import { apiError, isCrossOrigin, json, readJsonBody } from "./http";
 import { readSession } from "./session";
 
 const DECORATIONS_PATH = /^\/api\/rooms\/([^/]+)\/decorations(?:\/([^/]+))?$/;
 
 type DecorationRow = { id: string; participant_id: string; kind: DecorationKind; x: number; y: number; version: number; updated_at: string };
+type DecorationListRow = { etag: string } & (DecorationRow | { id: null });
+type DecorationAddRow = DecorationRow | { id: null; full: number };
 
 const SELECT_COLUMNS = "id, participant_id, kind, x, y, version, updated_at";
 const LINK_EXISTS = `exists (
@@ -23,6 +26,12 @@ const LINK_EXISTS = `exists (
 )`;
 const ACTIVE_DECORATION = `exists (
   select 1 from participants where id = d.participant_id and removed_at is null
+)`;
+const ADD_MEMBER = `participant_sessions me
+  join participants p on p.id = me.participant_id and p.room_id = me.room_id and p.removed_at is null`;
+const HAS_SPACE = `not exists (
+  select 1 from decorations where room_id = me.room_id and participant_id = me.participant_id
+  limit 1 offset ${DECORATIONS_PER_PARTICIPANT - 1}
 )`;
 
 // /api/rooms/:roomId/decorations[/:decorationId] 요청이면 응답을, 아니면 null을 돌려준다(index.ts가 404로 처리).
@@ -59,19 +68,29 @@ async function currentParticipant(db: D1Database, request: Request, roomId: stri
 async function listDecorations(request: Request, db: D1Database, roomId: string): Promise<Response> {
   const session = await readSession(db, request);
   if (!session) return apiError(404, "room_not_found");
+  const previousTag = request.headers.get("If-None-Match");
+  // 같은 ETag에서는 인덱스로 찾을 방 ID를 NULL로 넘겨 장식 행을 읽지 않는다.
   const { results } = await db.prepare(
-    `select d.* from participant_sessions ps
-       left join decorations d on d.room_id = ps.room_id and ${ACTIVE_DECORATION}
-      where ps.session_id = ? and ps.room_id = ?
+    `with room_view as (
+       select r.id as room_id, '"decorations-v1-' || r.id || '-' || r.decoration_revision || '"' as etag
+         from participant_sessions ps
+         join participants p on p.id = ps.participant_id and p.room_id = ps.room_id and p.removed_at is null
+         join rooms r on r.id = ps.room_id
+        where ps.session_id = ? and ps.room_id = ?
+     )
+     select room_view.etag, d.id, d.participant_id, d.kind, d.x, d.y, d.version, d.updated_at
+       from room_view
+       left join decorations d on d.room_id = case when room_view.etag is not ? then room_view.room_id end
+        and ${ACTIVE_DECORATION}
       order by d.created_at, d.id`,
-  ).bind(session.id, roomId)
-    .all<DecorationRow>();
-  if (!results.length) return apiError(404, "room_not_found");
-  const body = { decorations: results[0]?.id ? results.map(toDecoration) : [] } satisfies DecorationsResponse;
-  const etag = `"${(await sha256Hex(JSON.stringify(body))).slice(0, 32)}"`;
-  if (request.headers.get("If-None-Match") === etag) {
+  ).bind(session.id, roomId, previousTag).all<DecorationListRow>();
+  const [first] = results;
+  if (!first) return apiError(404, "room_not_found");
+  const { etag } = first;
+  if (previousTag === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store" } });
   }
+  const body = { decorations: results.filter((row) => row.id !== null).map(toDecoration) } satisfies DecorationsResponse;
   return json(body, { headers: { ETag: etag } });
 }
 
@@ -86,24 +105,27 @@ async function addDecoration(request: Request, db: D1Database, roomId: string): 
   if (!isDecorationId(body.id) || !isDecorationKind(body.kind) || !position) return apiError(400, "invalid_decoration");
 
   const now = new Date().toISOString();
-  const [inserted, current] = await db.batch<DecorationRow>([
+  const [inserted, current] = await db.batch<DecorationAddRow>([
     db
       .prepare(
         `insert into decorations (id, room_id, participant_id, kind, x, y, created_at, updated_at)
-         select ?, ?, ?, ?, ?, ?, ?, ? where ${LINK_EXISTS}
+         select ?, me.room_id, me.participant_id, ?, ?, ?, ?, ?
+           from ${ADD_MEMBER}
+          where me.session_id = ? and me.room_id = ? and me.participant_id = ? and ${HAS_SPACE}
          on conflict (id) do nothing`,
       )
-      .bind(body.id, roomId, participantId, body.kind, position.x, position.y, now, now, sessionId, roomId, participantId),
+      .bind(body.id, body.kind, position.x, position.y, now, now, sessionId, roomId, participantId),
     db.prepare(
-      `select ${SELECT_COLUMNS} from decorations where id = ? and room_id = ? and participant_id = ? and ${LINK_EXISTS}`,
-    ).bind(body.id, roomId, participantId, sessionId, roomId, participantId),
+      `select d.id, d.participant_id, d.kind, d.x, d.y, d.version, d.updated_at,
+              case when d.id is null then not (${HAS_SPACE}) else 0 end as full
+         from ${ADD_MEMBER}
+         left join decorations d on d.id = ? and d.room_id = me.room_id and d.participant_id = me.participant_id
+        where me.session_id = ? and me.room_id = ? and me.participant_id = ?`,
+    ).bind(body.id, sessionId, roomId, participantId),
   ]);
   const row = current?.results[0];
-  // 같은 id가 다른 사람·다른 방 장식이면 다시 보낸 요청이 아니다. 그 장식이 있다는 것은 알리지 않는다.
-  if (!row) {
-    const current = await currentParticipant(db, request, roomId);
-    return current?.participantId === participantId ? apiError(400, "invalid_decoration") : apiError(404, "room_not_found");
-  }
+  if (!row) return apiError(404, "room_not_found");
+  if (row.id === null) return row.full ? apiError(409, "decoration_limit") : apiError(400, "invalid_decoration");
   return json({ decoration: toDecoration(row) } satisfies DecorationResponse, { status: inserted?.meta.changes ? 201 : 200 });
 }
 

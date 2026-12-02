@@ -95,6 +95,7 @@ async function verifyItemBoundary() {
     await json(await call(friend, "POST", { ...cookie, item: "star" }), 409, { error: "gift_conflict" });
     await json(await call(owner, "POST", old, { legacy: true }), 201, { id: old.giftId });
     await json(await call(owner, "POST", old, { legacy: true }), 200, { id: old.giftId });
+    await json(await call(owner, "POST", star), 409, { error: "gift_limit" });
     await json(await call(owner, "POST", { ...old, item: "cocoa" }), 409, { error: "gift_conflict" });
     await json(await call(friend, "POST", cookie, { legacy: true }), 409, { error: "gift_conflict" });
     for (const item of [undefined, null, 3, [], "snow", "COCOA"]) {
@@ -276,7 +277,10 @@ async function verifyWorker() {
   for (const { giftId, item, body, who } of gifts) {
     await json(await hidden(await post(write, { giftId, item, body }, who.cookie), [item, body].filter(Boolean)), 201, { id: giftId });
   }
-  await json(await post(write, { giftId: gifts[1].giftId, item: "cookie", body: gifts[1].body }, friend.cookie), 200, { id: gifts[1].giftId });
+  const beforeRetry = (await get(path, friend.cookie)).headers.get("ETag");
+  const retries = await Promise.all(Array.from({ length: 3 }, () => post(write, { giftId: gifts[1].giftId, item: "cookie", body: gifts[1].body }, friend.cookie)));
+  for (const retry of retries) await json(retry, 200, { id: gifts[1].giftId });
+  assert.equal((await get(path, friend.cookie, { "If-None-Match": beforeRetry })).status, 304);
   await json(await post(write, { giftId: gifts[1].giftId, item: "cookie", body: "다른 글" }, friend.cookie), 409, { error: "gift_conflict" });
   await json(await post(write, { giftId: gifts[1].giftId, item: "star", body: gifts[1].body }, friend.cookie), 409, { error: "gift_conflict" });
   await json(await post(write, { giftId: "d".repeat(32), item: "star", body: "세션 없음" }), 404, roomNotFound);
@@ -364,7 +368,97 @@ async function verifyBuiltWorker() {
   }
 }
 
+async function verifyUnchangedPolls() {
+  const { default: worker } = await import("../dist/worker/index.js");
+  const { db, env: { DB: binding }, ids, cookies, setNow } = await fixture({ room: ["방장", "친구"], foreign: ["다른 방"] });
+  let listRows = 0;
+  const tracked = {
+    ...binding,
+    prepare(sql) {
+      const prepared = binding.prepare(sql);
+      return {
+        ...prepared,
+        bind(...values) {
+          const bound = prepared.bind(...values);
+          return {
+            ...bound,
+            async all() {
+              const result = await bound.all();
+              listRows += result.results.length;
+              return result;
+            },
+          };
+        },
+      };
+    },
+  };
+  const path = `http://localhost/api/rooms/${ids.room}`;
+  const call = (endpoint, who, { etag, method = "GET", body } = {}) => {
+    listRows = 0;
+    return worker.fetch(new Request(`${path}/${endpoint}`, {
+      method,
+      headers: { Cookie: cookies[who], ...(etag && { "If-None-Match": etag }), ...(body && { "Content-Type": "application/json" }) },
+      body: body && JSON.stringify(body),
+    }), { DB: tracked });
+  };
+  const get = (endpoint, who, etag) => call(endpoint, who, { etag });
+  try {
+    const stamp = "2026-12-01T00:00:00.000Z";
+    const gift = db.prepare("insert into gifts (id, room_id, sender_id, body, created_at) values (?, ?, ?, ?, ?)");
+    const decoration = db.prepare(
+      "insert into decorations (id, room_id, participant_id, kind, x, y, created_at, updated_at) values (?, ?, ?, 'ball', 100, 80, ?, ?)",
+    );
+    for (let i = 0; i < 13; i++) {
+      gift.run(crypto.randomUUID().replaceAll("-", ""), ids.room, ids.친구, "기존 글 선물", stamp);
+      decoration.run(crypto.randomUUID(), ids.room, ids.친구, stamp, stamp);
+    }
+    for (const endpoint of ["decorations", "gifts"]) {
+      const first = await get(endpoint, "방장");
+      const etag = first.headers.get("ETag");
+      assert.equal(first.status, 200, endpoint);
+      assert.ok(etag);
+      assert.equal((await json(first, 200))[endpoint].length, 13);
+      const idle = await get(endpoint, "친구", etag);
+      assert.equal(idle.status, 304);
+      assert.equal(await idle.text(), "");
+      assert.ok(listRows <= 1, `${endpoint}: 304 brought ${listRows} list rows back from D1`);
+      assert.equal((await get(endpoint, "다른 방", etag)).status, 404);
+    }
+    const locked = await get("gifts", "방장");
+    const lockedTag = locked.headers.get("ETag");
+    assert.ok((await json(locked, 200)).gifts.every((entry) => Object.keys(entry).join() === "id"));
+    setNow(AT);
+    const opened = await get("gifts", "방장", lockedTag);
+    const openTag = opened.headers.get("ETag");
+    assert.notEqual(openTag, lockedTag);
+    const { gifts } = await json(opened, 200);
+    assert.equal(gifts.length, 13);
+    assert.ok(gifts.every((entry) => entry.body === "기존 글 선물"));
+    assert.equal((await get("gifts", "방장", openTag)).status, 304);
+    assert.ok(listRows <= 1);
+    console.log("ok    장식·선물의 304는 목록 행을 가져오지 않고, 같은 ETag로도 다른 방은 404와 선물 공개 정각은 200");
+
+    const giftBody = { giftId: gifts[0].id, body: gifts[0].body };
+    await json(await call("gifts", "친구", { method: "POST", body: giftBody }), 200, { id: giftBody.giftId });
+    await json(await call("gifts", "친구", { method: "POST", body: { ...giftBody, giftId: crypto.randomUUID().replaceAll("-", "") } }), 409, { error: "gift_limit" });
+    const { decorations: existing } = await json(await get("decorations", "친구"), 200);
+    const { id, x, y, kind, version } = existing[0];
+    await json(await call("decorations", "친구", { method: "POST", body: { id, x, y, kind } }), 200);
+    await json(await call("decorations", "친구", { method: "POST", body: { id: crypto.randomUUID(), x, y, kind } }), 409, { error: "decoration_limit" });
+    await json(await call(`decorations/${id}`, "친구", { method: "PATCH", body: { x: 101, y, version } }), 200);
+    assert.equal((await call(`decorations/${id}`, "친구", { method: "DELETE" })).status, 204);
+    assert.equal((await json(await get("decorations", "방장"), 200)).decorations.length, 12);
+    assert.equal(db.prepare("select count(*) as n from gifts").get().n, 13);
+    console.log("ok    기존 초과 데이터는 읽기·동일 재시도·장식 옮기기와 떼기 가능, 새 추가만 거절");
+  } finally {
+    db.close();
+  }
+}
+
 await verifyItemBoundary();
 await verifyClock();
 if (base) await verifyWorker();
-if (mode === "preview") await verifyBuiltWorker();
+if (mode === "preview") {
+  await verifyBuiltWorker();
+  await verifyUnchangedPolls();
+}

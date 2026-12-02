@@ -546,6 +546,11 @@ async function main() {
   const nextList = await serverList(B);
   check("이어서 다른 자리에 달면 새 장식(201)으로 저장된다", nextPost.status === 201 && nextList.some((d) => d.x === 102 && d.y === 74 && d.id !== bHold.postIds[0]), nextPost.status);
 
+  const cleanupIds = nextList.filter((d) => d.participantId === joined.me.id).slice(0, 2).map((d) => d.id);
+  const clearSlots = (page, ids) => page.eval(`Promise.all(${JSON.stringify(ids)}.map((id) => fetch("/api/rooms/${roomId}/decorations/" + id, { method: "DELETE" }).then((r) => r.status)))`);
+  const released = [...await clearSlots(B, cleanupIds), ...await clearSlots(A, [savedOnServer.id])];
+  check("이후 경합·연결 복구 여정용으로 앞서 단 장식을 뗀다", released.length === 3 && released.every((status) => status === 204), released);
+
   // 6-2. 전송이 늦어진 첫 달기: 요청을 서버에 닿기 전에 붙잡아 오류 → 아직 비어 있는 목록을 받음 → 같은 자리 Enter
   //      → 늦어진 첫 요청이 나중에 도착(같은 본문을 그대로 보내 흉내) → 같은 자리에는 한 행만. 확정 뒤 Enter는 새 장식.
   await B.press("ArrowLeft", 4); // (98,74)
