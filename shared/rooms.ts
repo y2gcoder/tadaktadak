@@ -51,6 +51,7 @@ export type ApiErrorCode =
   | "invalid_gift_body"
   | "invalid_gift_item"
   | "gift_conflict"
+  | "gift_limit"
   | "invalid_photo"
   | "photo_limit"
   | "photo_conflict"

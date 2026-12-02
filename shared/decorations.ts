@@ -3,6 +3,7 @@
 
 export const DECORATION_KINDS = ["ball", "star", "bell", "heart"] as const;
 export type DecorationKind = (typeof DECORATION_KINDS)[number];
+export const DECORATIONS_PER_PARTICIPANT = 6;
 
 // 열린 거실이 장식 목록을 다시 읽는 간격. 친구가 단 장식이 몇 초 안에 보여야 한다.
 export const DECORATION_POLL_MS = 3000;
@@ -28,7 +29,12 @@ export type DecorationsResponse = { decorations: Decoration[] };
 //   순서는 서버 번호로만 정하므로 기기 시계가 틀려도 영향이 없다.
 export type DecorationResponse = { decoration: Decoration };
 
-export type DecorationErrorCode = "invalid_decoration" | "decoration_not_found" | "decoration_conflict" | "not_owner";
+export type DecorationErrorCode =
+  | "invalid_decoration"
+  | "decoration_not_found"
+  | "decoration_conflict"
+  | "decoration_limit"
+  | "not_owner";
 
 // 장식 ID는 소문자 UUID다(서버 경로와 화면이 같은 규칙으로 거른다).
 export function isDecorationId(value: unknown): value is string {

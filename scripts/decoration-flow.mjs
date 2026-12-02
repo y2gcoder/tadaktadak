@@ -270,15 +270,15 @@ for (let round = 0; round < 5; round++) {
     guest.move(roomId, bId, { x: 108, y: 74 + round * 4 }),
   ]);
   const view = await host.list(roomId);
+  const [ar, br] = await Promise.all([host.remove(roomId, aId), guest.remove(roomId, bId)]);
   const ok = a.status === 201 && b.status === 201 && am.status === 200 && bm.status === 200 &&
     find(view, aId)?.x === 92 && find(view, aId)?.participantId === hostId &&
-    find(view, bId)?.x === 108 && find(view, bId)?.participantId === guestId;
+    find(view, bId)?.x === 108 && find(view, bId)?.participantId === guestId &&
+    ar.status === 204 && br.status === 204;
   if (ok) rounds++;
   else roundFailures.push({ round, a: a.status, b: b.status, am: am.status, bm: bm.status });
 }
-check("두 참여자가 동시에 달고 옮기기 5회 반복 → 매번 둘 다 저장되고 위치·소유자 보존", rounds === 5, roundFailures);
-const many = await Promise.all(Array.from({ length: 15 }, (_, i) => guest.add(roomId, { kind: "star", x: 100, y: 60 + i })));
-check("한 참여자가 동시에 15개를 달아도 모두 저장된다(개수 제한 없음)", many.every((r) => r.status === 201), many.map((r) => r.status));
+check("두 참여자가 동시에 달고 옮기고 떼기 5회 반복 → 매번 위치·소유자 보존", rounds === 5, roundFailures);
 
 // 9. 떼기와 재방문
 const beforeRemove = (await host.list(roomId)).headers.get("ETag");

@@ -27,7 +27,7 @@ export type DecorationApi = {
 
 // unconfirmed: 응답을 못 받아 저장됐는지 모른다(서버 목록으로 다시 맞춘다).
 // conflict: 그 사이 다른 곳에서 먼저 바뀌어 옮기지 않았다(서버 목록으로 다시 맞춘다).
-export type NoticeKind = "not_owner" | "gone" | "off_tree" | "unconfirmed" | "conflict";
+export type NoticeKind = "not_owner" | "gone" | "off_tree" | "unconfirmed" | "conflict" | "decoration_limit";
 
 export type SyncSnapshot = {
   decorations: readonly Decoration[];
@@ -377,6 +377,8 @@ function noticeKind(error: unknown): NoticeKind {
       return "off_tree";
     case "decoration_conflict":
       return "conflict";
+    case "decoration_limit":
+      return "decoration_limit";
     default:
       return "unconfirmed";
   }

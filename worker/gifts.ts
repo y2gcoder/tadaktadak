@@ -2,6 +2,7 @@
 // 공개 판정은 카드와 같은 공개 시각(GIFTS_OPEN_AT = CARDS_OPEN_AT)과 D1의 현재 시각으로 한다. 브라우저 시각은 쓰지 않는다.
 import {
   GIFTS_OPEN_AT,
+  GIFTS_PER_PARTICIPANT,
   isGiftId,
   isGiftItem,
   normalizeGiftBody,
@@ -16,6 +17,12 @@ import { readSession } from "./session.ts";
 
 const GIFTS_PATH = /^\/api\/rooms\/([^/]+)\/gifts(\/items)?$/;
 const CURRENT_TIME = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+const GIFT_MEMBER = `participant_sessions me
+  join participants p on p.id = me.participant_id and p.room_id = me.room_id and p.removed_at is null`;
+const HAS_SPACE = `not exists (
+  select 1 from gifts where room_id = me.room_id and sender_id = me.participant_id
+  limit 1 offset ${GIFTS_PER_PARTICIPANT - 1}
+)`;
 // 기존 body CHECK를 유지한다. 정규화한 글에는 공백 한 칸만 남을 수 없다.
 const NO_MESSAGE = " ";
 
@@ -103,26 +110,30 @@ async function leaveGift(request: Request, db: D1Database, roomId: string, withI
   if (message === null) return apiError(400, "invalid_gift_body");
   const body = message || NO_MESSAGE;
 
-  const inserted = await db.prepare(
-    `insert into gifts (id, room_id, sender_id, body, created_at, item)
-     select ?, me.room_id, me.participant_id, ?, ${CURRENT_TIME}, ?
-       from participant_sessions me
-       join participants p on p.id = me.participant_id and p.room_id = me.room_id and p.removed_at is null
-      where me.session_id = ? and me.room_id = ?
-     on conflict (id) do nothing
-     returning id`,
-  ).bind(input.giftId, body, item, session.id, roomId).first<LeaveGiftResponse>();
-  if (inserted) return json(inserted, { status: 201 });
-
-  const result = await db.prepare(
-    `select exists (select 1 from gifts
-                     where id = ? and room_id = me.room_id and sender_id = me.participant_id and body = ? and item is ?) as sent
-       from participant_sessions me
-       join participants p on p.id = me.participant_id and p.room_id = me.room_id and p.removed_at is null
-      where me.session_id = ? and me.room_id = ?`,
-  ).bind(input.giftId, body, item, session.id, roomId).first<{ sent: number }>();
+  const [inserted, current] = await db.batch<{ outcome: "sent" | "conflict" | "full" }>([
+    db.prepare(
+      `insert into gifts (id, room_id, sender_id, body, created_at, item)
+       select ?, me.room_id, me.participant_id, ?, ${CURRENT_TIME}, ?
+         from ${GIFT_MEMBER}
+        where me.session_id = ? and me.room_id = ? and ${HAS_SPACE}
+       on conflict (id) do nothing`,
+    ).bind(input.giftId, body, item, session.id, roomId),
+    db.prepare(
+      `select case
+                when g.id is not null then case when g.body = ? and g.item is ? then 'sent' else 'conflict' end
+                when ${HAS_SPACE} then 'conflict'
+                else 'full'
+              end as outcome
+         from ${GIFT_MEMBER}
+         left join gifts g on g.id = ? and g.room_id = me.room_id and g.sender_id = me.participant_id
+        where me.session_id = ? and me.room_id = ?`,
+    ).bind(body, item, input.giftId, session.id, roomId),
+  ]);
+  const result = current?.results[0];
   if (!result) return apiError(404, "room_not_found");
   // 응답을 잃고 같은 요청을 다시 보내면 이미 남긴 선물의 ID를 확인해 준다.
-  if (result.sent) return json({ id: input.giftId } satisfies LeaveGiftResponse);
-  return apiError(409, "gift_conflict");
+  if (result.outcome === "sent") {
+    return json({ id: input.giftId } satisfies LeaveGiftResponse, { status: inserted?.meta.changes ? 201 : 200 });
+  }
+  return apiError(409, result.outcome === "full" ? "gift_limit" : "gift_conflict");
 }

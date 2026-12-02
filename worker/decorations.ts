@@ -1,5 +1,6 @@
 // 트리 장식 API(#8). 방 접근과 소유자는 요청 본문이 아니라 서버가 확인한 세션 → 참여자 관계로 정한다.
 import {
+  DECORATIONS_PER_PARTICIPANT,
   isDecorationId,
   isDecorationKind,
   isDecorationVersion,
@@ -17,6 +18,7 @@ const DECORATIONS_PATH = /^\/api\/rooms\/([^/]+)\/decorations(?:\/([^/]+))?$/;
 
 type DecorationRow = { id: string; participant_id: string; kind: DecorationKind; x: number; y: number; version: number; updated_at: string };
 type DecorationListRow = { etag: string } & (DecorationRow | { id: null });
+type DecorationAddRow = DecorationRow | { id: null; full: number };
 
 const SELECT_COLUMNS = "id, participant_id, kind, x, y, version, updated_at";
 const LINK_EXISTS = `exists (
@@ -24,6 +26,12 @@ const LINK_EXISTS = `exists (
 )`;
 const ACTIVE_DECORATION = `exists (
   select 1 from participants where id = d.participant_id and removed_at is null
+)`;
+const ADD_MEMBER = `participant_sessions me
+  join participants p on p.id = me.participant_id and p.room_id = me.room_id and p.removed_at is null`;
+const HAS_SPACE = `not exists (
+  select 1 from decorations where room_id = me.room_id and participant_id = me.participant_id
+  limit 1 offset ${DECORATIONS_PER_PARTICIPANT - 1}
 )`;
 
 // /api/rooms/:roomId/decorations[/:decorationId] 요청이면 응답을, 아니면 null을 돌려준다(index.ts가 404로 처리).
@@ -97,24 +105,27 @@ async function addDecoration(request: Request, db: D1Database, roomId: string): 
   if (!isDecorationId(body.id) || !isDecorationKind(body.kind) || !position) return apiError(400, "invalid_decoration");
 
   const now = new Date().toISOString();
-  const [inserted, current] = await db.batch<DecorationRow>([
+  const [inserted, current] = await db.batch<DecorationAddRow>([
     db
       .prepare(
         `insert into decorations (id, room_id, participant_id, kind, x, y, created_at, updated_at)
-         select ?, ?, ?, ?, ?, ?, ?, ? where ${LINK_EXISTS}
+         select ?, me.room_id, me.participant_id, ?, ?, ?, ?, ?
+           from ${ADD_MEMBER}
+          where me.session_id = ? and me.room_id = ? and me.participant_id = ? and ${HAS_SPACE}
          on conflict (id) do nothing`,
       )
-      .bind(body.id, roomId, participantId, body.kind, position.x, position.y, now, now, sessionId, roomId, participantId),
+      .bind(body.id, body.kind, position.x, position.y, now, now, sessionId, roomId, participantId),
     db.prepare(
-      `select ${SELECT_COLUMNS} from decorations where id = ? and room_id = ? and participant_id = ? and ${LINK_EXISTS}`,
-    ).bind(body.id, roomId, participantId, sessionId, roomId, participantId),
+      `select d.id, d.participant_id, d.kind, d.x, d.y, d.version, d.updated_at,
+              case when d.id is null then not (${HAS_SPACE}) else 0 end as full
+         from ${ADD_MEMBER}
+         left join decorations d on d.id = ? and d.room_id = me.room_id and d.participant_id = me.participant_id
+        where me.session_id = ? and me.room_id = ? and me.participant_id = ?`,
+    ).bind(body.id, sessionId, roomId, participantId),
   ]);
   const row = current?.results[0];
-  // 같은 id가 다른 사람·다른 방 장식이면 다시 보낸 요청이 아니다. 그 장식이 있다는 것은 알리지 않는다.
-  if (!row) {
-    const current = await currentParticipant(db, request, roomId);
-    return current?.participantId === participantId ? apiError(400, "invalid_decoration") : apiError(404, "room_not_found");
-  }
+  if (!row) return apiError(404, "room_not_found");
+  if (row.id === null) return row.full ? apiError(409, "decoration_limit") : apiError(400, "invalid_decoration");
   return json({ decoration: toDecoration(row) } satisfies DecorationResponse, { status: inserted?.meta.changes ? 201 : 200 });
 }
 

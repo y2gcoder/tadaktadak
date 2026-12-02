@@ -12,6 +12,7 @@ import {
 import {
   clampToTree,
   DECORATION_KINDS,
+  DECORATIONS_PER_PARTICIPANT,
   isOnTree,
   TREE_BOUNDS,
   type Decoration,
@@ -111,6 +112,7 @@ function placeStyle(d: { x: number; y: number }, area: { x: number; y: number; w
 }
 
 const NOTICE_TEXT: Record<NoticeKind, string> = {
+  decoration_limit: `장식은 한 사람당 최대 ${DECORATIONS_PER_PARTICIPANT}개까지 달 수 있어요. 새 장식을 달려면 내 장식을 먼저 떼어 주세요.`,
   not_owner: "다른 사람이 단 장식은 옮기거나 뗄 수 없어요.",
   gone: "이미 떼어진 장식이에요.",
   off_tree: "트리 위에만 달 수 있어요.",
@@ -233,8 +235,8 @@ function TreeEditor({
       return;
     }
     setPlacingNext(false);
-    onAdd(tool, point.x, point.y);
     say(`${withObject(KIND_LABELS[tool])} 달았어요.`);
+    onAdd(tool, point.x, point.y);
   }
 
   function onCanvasClick(event: MouseEvent<HTMLDivElement>) {
@@ -355,7 +357,7 @@ function TreeEditor({
       <header className="tree-editor__header">
         <h2 id={titleId}>트리 꾸미기</h2>
         <p>
-          내 장식 {mine.length}개 · 모두 {snapshot.decorations.length}개
+          내 장식 {mine.length}개 (최대 {DECORATIONS_PER_PARTICIPANT}개) · 모두 {snapshot.decorations.length}개
         </p>
       </header>
 

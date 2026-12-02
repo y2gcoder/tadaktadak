@@ -5,6 +5,7 @@ import { GiftBox, GIFT_BOX_SIZE } from "./GiftBox";
 // 넘치는 상자는 선물 이름표의 개수로만 알린다.
 const SLOTS = [
   [82, 132], [100, 132], [91, 131], [73, 131], [109, 131], [118, 132], [64, 132], [70, 121],
+  [55, 132], [61, 121], [52, 122], [43, 121],
 ] as const;
 const SCENE = { width: 128, height: 144 } as const;
 

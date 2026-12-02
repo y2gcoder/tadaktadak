@@ -3,6 +3,7 @@
 import { CARDS_OPEN_AT, isCardId, normalizeMessageBody } from "./cards.ts";
 
 export const GIFTS_OPEN_AT = CARDS_OPEN_AT;
+export const GIFTS_PER_PARTICIPANT = 2;
 export const GIFT_BODY_MAX_LENGTH = 200;
 // 열린 거실이 선물 목록을 다시 읽는 간격(장식과 같다).
 export const GIFT_POLL_MS = 3000;
