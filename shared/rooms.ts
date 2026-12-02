@@ -4,6 +4,7 @@ import type { Photo } from "./photos";
 
 export const ROOM_CODE_LENGTH = 8;
 export const NAME_MAX_LENGTH = 12;
+export const ROOM_PARTICIPANT_LIMIT = 6;
 
 export type ParticipantRole = "owner" | "member";
 
@@ -62,6 +63,7 @@ export type ApiErrorCode =
   | "personal_code_unavailable"
   | "personal_code_conflict"
   | "room_not_found"
+  | "room_full"
   | "room_code_changed"
   | "participant_not_found"
   | "too_many_attempts"

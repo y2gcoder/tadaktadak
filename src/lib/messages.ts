@@ -1,4 +1,5 @@
 import { ApiFailure } from "./api";
+import { ROOM_PARTICIPANT_LIMIT } from "../../shared/rooms";
 
 // API 실패를 사람이 읽을 문장으로 바꾼다. field는 어느 입력란에 붙일지다(form이면 양식 전체).
 export type FailureMessage = { field: "code" | "name" | "personalCode" | "form"; text: string };
@@ -10,6 +11,8 @@ export function describeFailure(error: unknown): FailureMessage {
       return { field: "code", text: "입장 코드는 숫자 8자리예요." };
     case "code_not_found":
       return { field: "code", text: "이 코드로 열리는 방이 없어요. 코드를 다시 확인해 주세요." };
+    case "room_full":
+      return { field: "form", text: `방장 포함 ${ROOM_PARTICIPANT_LIMIT}명이 모두 들어와서 방이 가득 찼어요.` };
     case "invalid_personal_code":
       return { field: "personalCode", text: "개인 코드는 영문과 숫자 12자리예요." };
     case "personal_code_not_found":

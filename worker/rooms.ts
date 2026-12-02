@@ -1,6 +1,7 @@
 import {
   isRoomCode,
   normalizeName,
+  ROOM_PARTICIPANT_LIMIT,
   type JoinResponse,
   type MyRoomsResponse,
   type Participant,
@@ -114,20 +115,29 @@ export async function joinRoom(request: Request, env: Env): Promise<Response> {
   for (let attempt = 1; ; attempt++) {
     try {
       const [participant, link] = await insertParticipant(env.DB, { roomId: room.id, participantId, session, name, role: "member", now }, code);
-      const [result] = await env.DB.batch([
+      // 쓰기와 같은 트랜잭션에서 코드 교체와 같은 세션의 선행 입장을 판별한다.
+      const results = await env.DB.batch<{ participant_id: string | null }>([
         participant,
         ...(insertSession ? [insertSession({ sql: "select 1 from participants where id = ?", bindings: [participantId] })] : []),
         link,
+        env.DB.prepare(
+          `select ps.participant_id from rooms r
+             left join participant_sessions ps on ps.room_id = r.id and ps.session_id = ?
+            where r.id = ? and r.code = ?`,
+        ).bind(session.id, room.id, code),
       ]);
-      if (!result?.meta.changes) return apiError(404, "code_not_found");
+      if (!results[0]?.meta.changes) {
+        const match = results.at(-1)?.results[0];
+        if (!match) return apiError(404, "code_not_found");
+        if (!match.participant_id) return apiError(409, "room_full");
+        const state = await loadRoomState(env.DB, session, room.id, code);
+        return state?.me.id === match.participant_id
+          ? json({ ...state, rejoined: true } satisfies JoinResponse)
+          : apiError(404, "code_not_found");
+      }
       break;
     } catch (error) {
       if (attempt < CODE_ISSUE_ATTEMPTS && isPersonalCodeCollision(error)) continue;
-      // 같은 브라우저에서 동시에 두 번 들어오면 (session_id, room_id) 기본 키가 두 번째를 막는다. 먼저 만든 참여자로 잇는다.
-      if (String(error).includes("participant_sessions.session_id, participant_sessions.room_id")) {
-        const state = await loadRoomState(env.DB, session, room.id, code);
-        return state ? json({ ...state, rejoined: true } satisfies JoinResponse) : apiError(404, "code_not_found");
-      }
       throw error;
     }
   }
@@ -201,9 +211,15 @@ async function insertParticipant(
     db
       .prepare(
         `insert into participants (id, room_id, name, role, joined_at, personal_code_hash)
-         select ?, id, ?, ?, ?, ? from rooms where id = ? and (? is null or code = ?)`,
+         select ?, r.id, ?, ?, ?, ? from rooms r
+          where r.id = ? and (? is null or (
+            r.code = ?
+            and not exists (select 1 from participant_sessions where room_id = r.id and session_id = ?)
+            and (select count(*) from participants where room_id = r.id and removed_at is null) < ?
+          ))`,
       )
-      .bind(p.participantId, p.name, p.role, p.now, await personalCodeHash(personalCode), p.roomId, inviteCode ?? null, inviteCode ?? null),
+      .bind(p.participantId, p.name, p.role, p.now, await personalCodeHash(personalCode), p.roomId,
+        inviteCode ?? null, inviteCode ?? null, p.session.id, ROOM_PARTICIPANT_LIMIT),
     db
       .prepare(
         `insert into participant_sessions (session_id, room_id, participant_id, created_at, personal_code_box)

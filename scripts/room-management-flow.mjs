@@ -225,6 +225,27 @@ async function verifyRacesAndOpenedCards() {
   const send = (request) => worker.fetch(request, { DB: binding });
   try {
     const f = await fixture(origin, send);
+    const joinPath = "/api/rooms/join";
+    for (const name of ["네 번째", "다섯 번째"]) {
+      await data(await browser(origin, send)("POST", joinPath, { code: f.code, name }), 201);
+    }
+
+    let sharedBinding = binding;
+    const shared = browser(origin, (request) => worker.fetch(request, { DB: sharedBinding }));
+    await data(await shared("POST", "/api/rooms", { name: "같은 브라우저 세션" }), 201);
+    let lastSeat;
+    const sharedRace = interruptWrite(binding, /^insert into participants\b/, async () => {
+      sharedBinding = binding;
+      lastSeat = await data(await shared("POST", joinPath, { code: f.code, name: "먼저 온 요청" }), 201);
+    });
+    sharedBinding = sharedRace;
+    const duplicate = await data(await shared("POST", joinPath, { code: f.code, name: "나중에 쓰는 요청" }), 200);
+    sharedRace.verify();
+    assert.equal(duplicate.me.id, lastSeat.me.id);
+    assert.equal(duplicate.rejoined, true);
+    assert.equal(duplicate.participants.length, 6);
+    console.log("ok    같은 세션의 동시 요청 중 먼저 쓴 요청으로 마지막 자리가 차도 나중 요청은 같은 참여자로 이어짐");
+
     const roomCount = (table) => db.prepare(`select count(*) as n from ${table}`).get().n;
     const people = roomCount("participants");
     const sessions = roomCount("browser_sessions");
@@ -240,7 +261,7 @@ async function verifyRacesAndOpenedCards() {
     assert.throws(() => db.prepare("update rooms set code = ? where id = ?").run(f.code, roomId), /rooms\.code is retired/);
     assert.throws(() => db.prepare("insert into rooms (id, code, created_at) values (?, ?, ?)").run(randomUUID(), f.code, BEFORE),
       /rooms\.code is retired/);
-    console.log("ok    옛 코드 조회 후 쓰기 전에 교체 → 방 참여자·브라우저 세션이 생기지 않음");
+    console.log("ok    만석 방의 옛 코드 조회 후 쓰기 전에 교체 → 409 대신 404, 참여자·브라우저 세션 증가 없음");
 
     const memberCard = card(f.observerId);
     const activeCard = card(f.observerId);

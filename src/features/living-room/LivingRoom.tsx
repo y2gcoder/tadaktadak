@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ROOM_PARTICIPANT_LIMIT } from "../../../shared/rooms";
 import winterRoom from "./assets/winter-room.png";
+import extendedRoom from "./assets/winter-room-extended.png";
 import { RoomAmbience, useRoomMotion } from "./RoomAmbience";
 import "./living-room.css";
 
@@ -41,6 +43,20 @@ export type LivingRoomProps = {
 export type RoomAction = { label: string; onSelect: () => void };
 
 const stockingColors = ["rose", "teal", "gold", "plum"] as const;
+const ORIGINAL_MANTEL_SLOTS = 4;
+const MANTEL_EXTENSION = 42;
+
+function fitMantelNames(mantel: HTMLElement) {
+  for (const label of mantel.querySelectorAll<HTMLElement>(".winter-room__stocking-name")) {
+    const { lineHeight, paddingTop, paddingBottom } = getComputedStyle(label);
+    const maxHeight = 3 * parseFloat(lineHeight) + parseFloat(paddingTop) + parseFloat(paddingBottom);
+    label.style.removeProperty("--stocking-name-width");
+    for (const width of [1.125, 1.25, 1.5, 2, 3, 4, 6, 8]) {
+      if (label.scrollWidth <= label.clientWidth && label.clientHeight <= maxHeight) break;
+      label.style.setProperty("--stocking-name-width", String(width));
+    }
+  }
+}
 
 export function LivingRoom({
   name,
@@ -62,8 +78,14 @@ export function LivingRoom({
   const dialogTitleId = useId();
   const dialogDescriptionId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const mantel = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const motion = useRoomMotion();
+  const expanded = participants.length > ORIGINAL_MANTEL_SLOTS;
+  const mantelCount = Math.min(participants.length, expanded ? ROOM_PARTICIPANT_LIMIT : ORIGINAL_MANTEL_SLOTS);
+  const mantelParticipants = participants.slice(0, mantelCount);
+  const mantelLabels = JSON.stringify(mantelParticipants.map(({ id, name }) => [id, name]));
+  const extension = expanded ? MANTEL_EXTENSION : 0;
   const selectedParticipant = selection && "participantId" in selection
     ? participants.find(({ id }) => id === selection.participantId)
     : undefined;
@@ -82,6 +104,21 @@ export function LivingRoom({
   const hasDetails = Boolean(details);
   const treeAction = selection && "object" in selection && selection.object === "tree" ? onDecorateTree : undefined;
   const giftActions = selection && "object" in selection && selection.object === "gifts" ? gifts?.actions ?? [] : [];
+
+  useLayoutEffect(() => {
+    const group = mantel.current;
+    const scene = group?.parentElement;
+    if (!expanded || !group || !scene) return;
+    const fit = () => fitMantelNames(group);
+    fit();
+    const resize = new ResizeObserver(fit);
+    resize.observe(scene);
+    document.fonts.addEventListener("loadingdone", fit);
+    return () => {
+      resize.disconnect();
+      document.fonts.removeEventListener("loadingdone", fit);
+    };
+  }, [expanded, mantelLabels]);
 
   useLayoutEffect(() => {
     const panel = dialog.current;
@@ -109,6 +146,7 @@ export function LivingRoom({
 
   function renderStocking(participant: LivingRoomParticipant, index: number) {
     const own = participant.id === currentParticipantId;
+    const staggered = expanded && index < mantelCount;
     return (
       <button
         key={participant.id}
@@ -116,9 +154,11 @@ export function LivingRoom({
         type="button"
         data-color={stockingColors[index % stockingColors.length]}
         data-own={own}
+        style={staggered ? { gridColumn: index + 1 } : undefined}
         aria-label={`${participant.name}의 양말${own ? " (나)" : ""}`}
         aria-haspopup="dialog"
-        onClick={() => {
+        onClick={(event) => {
+          if (staggered) event.currentTarget.focus({ preventScroll: true });
           if (!own && onWriteCard) onWriteCard(participant.id);
           else setSelection({ participantId: participant.id });
         }}
@@ -142,26 +182,27 @@ export function LivingRoom({
           {menu}
         </header>
 
-        <div className="winter-room__scene" data-motion={motion.paused ? "paused" : "running"}>
-          <img src={winterRoom} alt="" width="128" height="144" />
-          <RoomAmbience />
+        <div className="winter-room__scene" data-motion={motion.paused ? "paused" : "running"}
+          data-staggered-stockings={expanded ? mantelCount : undefined}>
+          <img src={expanded ? extendedRoom : winterRoom} alt="" width="128" height={144 + extension} />
+          <RoomAmbience extension={extension} />
           {treeDecorations}
           {giftBoxes}
           {renderObject("window")}
           {photoFrame}
           {renderObject("tree")}
           {participants.length > 0 && (
-            <div className="winter-room__mantel" role="group" aria-label="벽난로 위 양말">
-              {participants.slice(0, stockingColors.length).map(renderStocking)}
+            <div ref={mantel} className="winter-room__mantel" role="group" aria-label="벽난로 위 양말">
+              {mantelParticipants.map(renderStocking)}
             </div>
           )}
           {renderObject("fireplace")}
           {renderObject("gifts")}
         </div>
 
-        {participants.length > stockingColors.length && (
+        {participants.length > mantelCount && (
           <div className="winter-room__more-stockings" role="group" aria-label="더 걸린 양말">
-            {participants.slice(stockingColors.length).map(renderStocking)}
+            {participants.slice(mantelCount).map((participant, index) => renderStocking(participant, mantelCount + index))}
           </div>
         )}
 

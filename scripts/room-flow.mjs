@@ -18,10 +18,11 @@ if (!base || !persistDir) {
 const SESSION_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
 
 // 서버와 같은 임시 D1에 SQL을 실행한다. 값은 이 스크립트가 만든 UUID·16진수·ISO 시각뿐이다.
-function sql(command) {
-  execFileSync("./node_modules/.bin/wrangler", ["d1", "execute", "DB", "--local", "--persist-to", persistDir, "--command", command], {
-    stdio: ["ignore", "ignore", "pipe"],
+function sql(command, read = false) {
+  const output = execFileSync("./node_modules/.bin/wrangler", ["d1", "execute", "DB", "--local", "--persist-to", persistDir, "--json", "--command", command], {
+    stdio: ["ignore", read ? "pipe" : "ignore", "pipe"],
   });
+  if (read) return JSON.parse(output)[0].results[0];
 }
 
 // 만든 시각을 지정한 세션을 넣고 기존 참여자에 잇는다. 쿠키에 넣을 토큰을 돌려준다.
@@ -323,13 +324,14 @@ check(
 const guestCodeAfter = await guest.personalCode(room.id);
 check("그 뒤에도 원래 개인 코드는 그대로다", guestCodeAfter.json?.personalCode === guestCode);
 
-const legacy = insertLegacyParticipant(room.id);
+const legacyRoom = (await new Browser("오래된 방의 방장").create("기존 방장")).json.room;
+const legacy = insertLegacyParticipant(legacyRoom.id);
 const legacyBrowser = new Browser("코드 없이 들어온 기존 참여자");
 legacyBrowser.cookies.set("tadak_session", legacy.token);
-const legacyCode = await legacyBrowser.personalCode(room.id);
+const legacyCode = await legacyBrowser.personalCode(legacyRoom.id);
 const legacyCodeValue = legacyCode.json?.personalCode ?? "";
 check("코드가 없던 기존 참여자는 처음 조회할 때 개인 코드를 받는다", legacyCode.status === 200 && PERSONAL_CODE_SHAPE.test(legacyCodeValue), legacyCode.text);
-const legacyAgain = await legacyBrowser.personalCode(room.id);
+const legacyAgain = await legacyBrowser.personalCode(legacyRoom.id);
 check("기존 참여자의 개인 코드도 다시 조회하면 같다", legacyAgain.json?.personalCode === legacyCodeValue);
 const legacyReenter = await new Browser("기존 참여자의 새 휴대폰").reenter(legacyCodeValue);
 check("기존 참여자도 받은 개인 코드로 재입장한다", legacyReenter.status === 200 && legacyReenter.json?.me?.id === legacy.participantId, legacyReenter.text);
@@ -412,14 +414,14 @@ const blocked = await attacker.join(otherCode(room.code), "공격");
 check(`${JOIN_LIMIT + 1}번째 → 429와 Retry-After`, blocked.status === 429 && Number(blocked.headers.get("Retry-After")) > 0 && blocked.json?.retryAfterSeconds > 0 && noRoomData(blocked), blocked.text);
 const blockedRight = await attacker.join(room.code, "공격");
 check("제한에 걸린 뒤에는 맞는 코드도 429 (데이터 없음)", blockedRight.status === 429 && noRoomData(blockedRight), blockedRight.text);
-const otherIp = await new Browser("다른 IP").join(room.code, "다른IP");
+const otherIp = await new Browser("다른 IP").join(newOtherCode, "다른IP");
 check("다른 IP의 입장은 영향받지 않는다", otherIp.status === 201, otherIp.text);
 
 const sharedIp = fakeIp();
 const family = new Browser("같은 와이파이 1", sharedIp);
 for (let i = 0; i < JOIN_LIMIT - 1; i++) await family.join(otherCode(room.code), "가족");
 const familyJoins = [];
-for (let i = 0; i < 3; i++) familyJoins.push((await new Browser(`같은 와이파이 ${i + 2}`, sharedIp).join(room.code, `가족${i}`)).status);
+for (let i = 0; i < 3; i++) familyJoins.push((await new Browser(`같은 와이파이 ${i + 2}`, sharedIp).join(newOtherCode, `가족${i}`)).status);
 check("틀린 코드 9번 뒤에도 맞는 코드 입장은 성공하고 세지 않는다", familyJoins.every((s) => s === 201), familyJoins);
 const tenth = await family.join(otherCode(room.code), "가족");
 const eleventh = await family.join(otherCode(room.code), "가족");
@@ -472,6 +474,68 @@ for (const r of (await maker.myRooms()).json?.rooms ?? []) makerCodes.push((awai
 check("여러 방에서 발급된 개인 코드는 모두 서로 다르다", makerCodes.every((c) => PERSONAL_CODE_SHAPE.test(c ?? "")) && new Set([...makerCodes, guestCode, hostCode, otherHostCode]).size === makerCodes.length + 3);
 const makerRooms = await maker.myRooms();
 check("한 브라우저가 여러 방에 참여할 수 있다", makerRooms.json?.rooms?.length === CREATE_LIMIT, makerRooms.json?.rooms?.length);
+
+// 9. 마지막 자리와 기존 초과 방. 초대 링크도 화면에서 같은 join 요청을 보낸다.
+const capacityHost = new Browser("정원 검증 방장");
+const capacity = (await capacityHost.create("정원 방장")).json;
+const { id: capacityId, code: capacityCode } = capacity.room;
+for (let i = 2; i <= 5; i++) {
+  const entry = await new Browser(`참여자 ${i}`).join(capacityCode, `참여자 ${i}`);
+  check(`${i}번째 참여자 입장 → 201`, entry.status === 201 && entry.json?.participants?.length === i, entry.status);
+}
+const contenders = Array.from({ length: 4 }, (_, i) => new Browser(`마지막 자리 후보 ${i}`));
+const beforeLastSeat = sql("select count(*) as sessions from browser_sessions", true);
+const lastSeat = await Promise.all(contenders.map((device) => device.join(capacityCode, device.label)));
+const winnerIndex = lastSeat.findIndex(({ status }) => status === 201);
+const winner = lastSeat[winnerIndex];
+check("마지막 자리 동시 요청 → 6번째만 201, 나머지는 409 room_full (데이터·쿠키 없음)",
+  lastSeat.filter(({ status }) => status === 201).length === 1 && winner?.json?.participants?.length === 6
+  && lastSeat.every((entry, i) => i === winnerIndex || (entry.status === 409 && entry.json?.error === "room_full" && noRoomData(entry))),
+  lastSeat.map(({ status }) => status),
+);
+const counts = () => sql(`select
+  (select count(*) from participants where room_id = '${capacityId}') as people,
+  (select count(*) from participants where room_id = '${capacityId}' and personal_code_hash is not null) as codes,
+  (select count(*) from participant_sessions where room_id = '${capacityId}') as links,
+  (select count(*) from browser_sessions) as sessions`, true);
+const fullRows = counts();
+check("정원 경합 뒤 참여자·개인 코드·방 연결 각 6개, 새 브라우저 세션 한 개만 추가",
+  fullRows.people === 6 && fullRows.codes === 6 && fullRows.links === 6 && fullRows.sessions === beforeLastSeat.sessions + 1, fullRows);
+const late = new Browser("일곱 번째");
+const lateEntry = await late.join(capacityCode, "늦은 친구");
+const fromOtherRoom = await other.join(capacityCode, "다른 방 참여자");
+check("만석에서 별도 신규 입장 → 409, 참여자·세션·개인 코드·연결 행 증가 없음",
+  lateEntry.status === 409 && lateEntry.json?.error === "room_full" && noRoomData(lateEntry)
+  && fromOtherRoom.status === 409 && fromOtherRoom.json?.error === "room_full" && noRoomData(fromOtherRoom)
+  && (await other.room(otherRoom.json.room.id)).json?.me?.id === otherRoom.json.me.id
+  && JSON.stringify(counts()) === JSON.stringify(fullRows), lateEntry.status);
+const winnerId = winner.json.me.id;
+const winnerCode = (await contenders[winnerIndex].personalCode(capacityId)).json?.personalCode;
+const sameDevice = await contenders[winnerIndex].join(capacityCode, "다른 이름");
+const anotherDevice = await new Browser("만석 다른 기기").reenter(winnerCode);
+check("만석에서도 같은 브라우저와 새 브라우저의 개인 코드로 같은 참여자 재입장",
+  [sameDevice, anotherDevice].every((entry) => entry.status === 200 && entry.json?.rejoined
+    && entry.json?.me?.id === winnerId && entry.json?.participants?.length === 6));
+
+const { participantId: extraId } = insertLegacyParticipant(capacityId);
+const over = await contenders[winnerIndex].join(capacityCode, "다른 이름");
+const overReentry = await new Browser("초과 방 다른 기기").reenter(winnerCode);
+check("기존 7명 방은 목록과 참여자를 보존하고 코드·개인 코드 재입장 허용",
+  [over, overReentry].every((entry) => entry.status === 200 && entry.json?.me?.id === winnerId
+    && entry.json?.participants?.length === 7 && entry.json.participants.some(({ id }) => id === extraId)));
+const denyOver = await late.join(capacityCode, "늦은 친구");
+check("기존 7명 방 새 입장 → 409", denyOver.status === 409 && denyOver.json?.error === "room_full" && noRoomData(denyOver));
+const remove = (id) => capacityHost.request("DELETE", `/api/rooms/${capacityId}/participants/${id}`);
+const backToSix = await remove(extraId);
+const stillFull = await late.join(capacityCode, "늦은 친구");
+check("기존 7명 방에서 한 명 내보내도 6명이라 만석", backToSix.json?.participants?.length === 6
+  && stillFull.status === 409 && stillFull.json?.error === "room_full" && noRoomData(stillFull));
+const backToFive = await remove(winnerId);
+const oldPersonal = await new Browser("내보낸 참여자의 개인 코드").reenter(winnerCode);
+const replacement = await late.join(capacityCode, "늦은 친구");
+check("5명이 되면 신규 입장 허용, 내보낸 참여자의 개인 코드는 거절",
+  backToFive.json?.participants?.length === 5 && oldPersonal.status === 404
+  && replacement.status === 201 && replacement.json?.participants?.length === 6 && replacement.json?.me?.id !== winnerId);
 
 if (failures) {
   console.log(`방 여정 점검 실패: ${failures}개`);
