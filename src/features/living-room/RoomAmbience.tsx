@@ -45,11 +45,10 @@ const pixels = (list: ReadonlyArray<readonly [number, number, string]>) =>
 const flakes = (list: ReadonlyArray<readonly [number, number]>) =>
   list.flatMap(([x, y]) => [0, 1].map((k) => <rect key={`${x}-${y}-${k}`} x={x} y={y - k * FLAKE_PERIOD} width="1" height="1" />));
 
-// 속성이 없어 거실이 3초마다 다시 그려져도 이 그림은 다시 그리지 않는다.
-export const RoomAmbience = memo(function RoomAmbience() {
+export const RoomAmbience = memo(function RoomAmbience({ extension }: { extension: number }) {
   const clipId = useId();
   return (
-    <svg className="room-ambience" viewBox="0 0 128 144" preserveAspectRatio="none" shapeRendering="crispEdges" aria-hidden="true" focusable="false">
+    <svg className="room-ambience" viewBox={`0 0 128 ${144 + extension}`} preserveAspectRatio="none" shapeRendering="crispEdges" aria-hidden="true" focusable="false">
       <clipPath id={clipId}>
         {GLASS.map(([x, y, width, height]) => <rect key={`${x}-${y}`} x={x} y={y} width={width} height={height} />)}
       </clipPath>
@@ -57,11 +56,13 @@ export const RoomAmbience = memo(function RoomAmbience() {
         <g className="room-ambience__snow room-ambience__snow--slow">{flakes(SLOW_FLAKES)}</g>
         <g className="room-ambience__snow room-ambience__snow--fast">{flakes(FAST_FLAKES)}</g>
       </g>
-      <g className="room-ambience__flame room-ambience__flame--left">{pixels(FLAME_LEFT)}</g>
-      <g className="room-ambience__flame room-ambience__flame--right">{pixels(FLAME_RIGHT)}</g>
-      {SPARKS.map(([x, y, fill, delay]) => (
-        <rect key={`${x}-${y}`} className="room-ambience__spark" x={x} y={y} width="1" height="1" fill={fill} style={{ animationDelay: `${delay}s` }} />
-      ))}
+      <g transform={extension ? `translate(0 ${extension})` : undefined}>
+        <g className="room-ambience__flame room-ambience__flame--left">{pixels(FLAME_LEFT)}</g>
+        <g className="room-ambience__flame room-ambience__flame--right">{pixels(FLAME_RIGHT)}</g>
+        {SPARKS.map(([x, y, fill, delay]) => (
+          <rect key={`${x}-${y}`} className="room-ambience__spark" x={x} y={y} width="1" height="1" fill={fill} style={{ animationDelay: `${delay}s` }} />
+        ))}
+      </g>
     </svg>
   );
 });

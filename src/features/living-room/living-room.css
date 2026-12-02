@@ -110,7 +110,7 @@
   image-rendering: pixelated;
 }
 
-/* 그림과 같은 128×144 격자의 움직임(#59). 누르기·초점을 받지 않고 물건 버튼과 양말 아래에 깔린다. */
+/* 그림과 같은 격자의 움직임(#59). 누르기·초점을 받지 않고 물건 버튼과 양말 아래에 깔린다. */
 .room-ambience {
   position: absolute;
   inset: 0;
@@ -211,6 +211,44 @@
   inset: 74% 3% 3% 56%;
   /* 남긴 선물 상자(#25)가 바닥에 놓이므로 이름표는 그림 속 선물 위쪽에 둔다. */
   place-items: start center;
+}
+
+/* 확장 그림의 위쪽은 그대로이고 트리와 화구는 벽돌 42행만큼 내려간다. */
+.winter-room__scene[data-staggered-stockings] {
+  --room-pixel: calc(100cqw / 128);
+  --scene-scale: calc(144 / 186);
+  --scene-shift: calc(42 / 186 * 100%);
+  container-type: inline-size;
+}
+
+@media (max-height: 36rem) {
+  .winter-room__scene[data-staggered-stockings] {
+    margin-block-start: -0.5rem;
+  }
+}
+
+[data-staggered-stockings] :is(.tree-decorations, .gift-boxes) {
+  inset-block-start: var(--scene-shift);
+}
+
+[data-staggered-stockings] .winter-room__object--window {
+  inset-block: calc(10% * var(--scene-scale)) calc(100% - 41% * var(--scene-scale));
+}
+
+.winter-room [data-staggered-stockings] .photo-frame {
+  inset-block-start: calc(18% * var(--scene-scale));
+}
+
+[data-staggered-stockings] .winter-room__object--tree {
+  inset-block: calc(var(--scene-shift) + 16% * var(--scene-scale)) calc(27% * var(--scene-scale));
+}
+
+[data-staggered-stockings] .winter-room__object--fireplace {
+  inset-block: calc(var(--scene-shift) + 62% * var(--scene-scale)) calc(18% * var(--scene-scale));
+}
+
+[data-staggered-stockings] .winter-room__object--gifts {
+  inset-block: calc(var(--scene-shift) + 74% * var(--scene-scale)) calc(3% * var(--scene-scale));
 }
 
 .winter-room__object-label,
@@ -323,6 +361,87 @@
 
 .winter-room__stocking[data-own="true"]:is(:hover, :focus-visible) .winter-room__stocking-name {
   color: var(--room-ink);
+}
+
+[data-staggered-stockings] .winter-room__mantel {
+  --first-hook: 12;
+  --hook-gap: 11.8;
+  inset: calc(63 * var(--room-pixel)) 0 auto;
+  padding-block: calc(4 * var(--room-pixel)) 2px;
+  padding-inline-start: calc((var(--first-hook) - var(--hook-gap) / 2) * var(--room-pixel));
+  grid-template-columns: repeat(6, calc(var(--hook-gap) * var(--room-pixel)));
+  grid-template-rows: minmax(calc(23 * var(--room-pixel) - 2px), max-content) max-content;
+  justify-items: center;
+  align-items: start;
+  row-gap: 2px;
+  overflow: clip;
+  pointer-events: none;
+}
+
+[data-staggered-stockings="5"] .winter-room__mantel {
+  --first-hook: 17.9;
+}
+
+[data-staggered-stockings] .winter-room__stocking {
+  grid-row: 1;
+  grid-template-columns: minmax(0, 1fr);
+  inline-size: 18cqw;
+  pointer-events: auto;
+}
+
+[data-staggered-stockings] .winter-room__stocking:nth-child(even) {
+  grid-row: 2;
+}
+
+[data-staggered-stockings] .winter-room__stocking:focus-visible {
+  outline-offset: -1px;
+}
+
+/* 이름이 여러 줄이어도 줄의 윗부분은 선반에 맞춰 잘린다. */
+[data-staggered-stockings] .winter-room__stocking::before {
+  content: "";
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-start: 50%;
+  inline-size: calc(1.6 * var(--room-pixel));
+  block-size: 100cqw;
+  transform: translateX(-50%);
+  background: linear-gradient(90deg, #9b6853 50%, #d0a480 50%);
+  pointer-events: none;
+}
+
+[data-staggered-stockings] .winter-room__stocking-sprite {
+  inline-size: 30px;
+  block-size: 30px;
+  transform: translateX(22.222%);
+}
+
+[data-staggered-stockings] .winter-room__stocking:nth-child(5) .winter-room__stocking-sprite {
+  filter: hue-rotate(26deg) saturate(0.8) brightness(1.25);
+}
+
+[data-staggered-stockings] .winter-room__stocking:nth-child(6) .winter-room__stocking-sprite {
+  filter: hue-rotate(63deg) saturate(1.25) brightness(1.18);
+}
+
+[data-staggered-stockings] .winter-room__stocking-name {
+  --stocking-name-width: 1;
+  inline-size: max-content;
+  max-inline-size: calc((100% - 4px) * var(--stocking-name-width));
+  padding: 1px 0.5px;
+  font-size: 0.6875rem;
+  line-height: 1;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-wrap: balance;
+  /* 기기 글꼴의 넓은 글자·이모지가 세 줄을 넘을 때만 가로로 압축한다. */
+  transform: scaleX(calc(1 / var(--stocking-name-width)));
+}
+
+[data-staggered-stockings] .winter-room__stocking-owner {
+  inset-inline: auto 0;
 }
 
 .winter-room__footer {
