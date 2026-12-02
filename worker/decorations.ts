@@ -10,12 +10,13 @@ import {
   type DecorationsResponse,
 } from "../shared/decorations";
 import { isRoomId } from "../shared/rooms";
-import { apiError, isCrossOrigin, json, readJsonBody, sha256Hex } from "./http";
+import { apiError, isCrossOrigin, json, readJsonBody } from "./http";
 import { readSession } from "./session";
 
 const DECORATIONS_PATH = /^\/api\/rooms\/([^/]+)\/decorations(?:\/([^/]+))?$/;
 
 type DecorationRow = { id: string; participant_id: string; kind: DecorationKind; x: number; y: number; version: number; updated_at: string };
+type DecorationListRow = { etag: string } & (DecorationRow | { id: null });
 
 const SELECT_COLUMNS = "id, participant_id, kind, x, y, version, updated_at";
 const LINK_EXISTS = `exists (
@@ -59,19 +60,29 @@ async function currentParticipant(db: D1Database, request: Request, roomId: stri
 async function listDecorations(request: Request, db: D1Database, roomId: string): Promise<Response> {
   const session = await readSession(db, request);
   if (!session) return apiError(404, "room_not_found");
+  const previousTag = request.headers.get("If-None-Match");
+  // 같은 ETag에서는 인덱스로 찾을 방 ID를 NULL로 넘겨 장식 행을 읽지 않는다.
   const { results } = await db.prepare(
-    `select d.* from participant_sessions ps
-       left join decorations d on d.room_id = ps.room_id and ${ACTIVE_DECORATION}
-      where ps.session_id = ? and ps.room_id = ?
+    `with room_view as (
+       select r.id as room_id, '"decorations-v1-' || r.id || '-' || r.decoration_revision || '"' as etag
+         from participant_sessions ps
+         join participants p on p.id = ps.participant_id and p.room_id = ps.room_id and p.removed_at is null
+         join rooms r on r.id = ps.room_id
+        where ps.session_id = ? and ps.room_id = ?
+     )
+     select room_view.etag, d.id, d.participant_id, d.kind, d.x, d.y, d.version, d.updated_at
+       from room_view
+       left join decorations d on d.room_id = case when room_view.etag is not ? then room_view.room_id end
+        and ${ACTIVE_DECORATION}
       order by d.created_at, d.id`,
-  ).bind(session.id, roomId)
-    .all<DecorationRow>();
-  if (!results.length) return apiError(404, "room_not_found");
-  const body = { decorations: results[0]?.id ? results.map(toDecoration) : [] } satisfies DecorationsResponse;
-  const etag = `"${(await sha256Hex(JSON.stringify(body))).slice(0, 32)}"`;
-  if (request.headers.get("If-None-Match") === etag) {
+  ).bind(session.id, roomId, previousTag).all<DecorationListRow>();
+  const [first] = results;
+  if (!first) return apiError(404, "room_not_found");
+  const { etag } = first;
+  if (previousTag === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store" } });
   }
+  const body = { decorations: results.filter((row) => row.id !== null).map(toDecoration) } satisfies DecorationsResponse;
   return json(body, { headers: { ETag: etag } });
 }
 

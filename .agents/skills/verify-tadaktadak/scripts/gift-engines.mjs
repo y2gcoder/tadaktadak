@@ -57,6 +57,7 @@ async function createRoom(page, name) {
   await form.getByLabel("방에서 쓸 이름").fill(name);
   await page.keyboard.press("Enter");
   await page.waitForURL(/\/rooms\//);
+  await button(page, "거실 둘러보기").tap();
 }
 
 async function placeGift(page, item, body, { keyboard = false, capture } = {}) {
@@ -189,6 +190,7 @@ async function scenario(browser, tag, width, height) {
     await joinForm.getByLabel("방에서 쓸 이름").fill(AUTHOR[1]);
     await friend.keyboard.press("Enter");
     await friend.waitForURL(owner.url());
+    await button(friend, "거실 둘러보기").tap();
     pass();
 
     step = "작성·동기화와 카드·장식 저장";

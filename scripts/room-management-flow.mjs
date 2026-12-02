@@ -118,7 +118,10 @@ async function verifyWorker() {
   const hiddenGift = gift();
   await data(await observer("POST", gifts + "/items", keptGift), 201);
   await data(await member("POST", gifts + "/items", hiddenGift), 201);
-  assert.equal((await data(await observer("GET", gifts), 200)).gifts.length, 2);
+  const giftsBefore = await observer("GET", gifts);
+  const oldGiftEtag = giftsBefore.headers.get("ETag");
+  assert.ok(oldGiftEtag);
+  assert.equal((await data(giftsBefore, 200)).gifts.length, 2);
 
   const toMember = card(memberId);
   const fromMember = card(f.observerId);
@@ -141,11 +144,11 @@ async function verifyWorker() {
     await denied(await device("GET", room), 404, "room_not_found");
     await denied(await device("GET", `${room}/personal-code`), 404, "room_not_found");
     await denied(await device("POST", "/api/rooms/reenter", { personalCode }), 404, "personal_code_not_found");
-    await denied(await device("GET", decorations), 404, "room_not_found");
+    await denied(await device("GET", decorations, undefined, { "If-None-Match": oldEtag }), 404, "room_not_found");
     await denied(await device("GET", cards), 404, "room_not_found");
     await denied(await device("GET", `${cards}/${toMember.cardId}`), 404, "room_not_found");
     await denied(await device("POST", cards, fromMember), 404, "room_not_found");
-    await denied(await device("GET", gifts), 404, "room_not_found");
+    await denied(await device("GET", gifts, undefined, { "If-None-Match": oldGiftEtag }), 404, "room_not_found");
     await denied(await device("POST", gifts + "/items", gift()), 404, "room_not_found");
   }
   await denied(await browser(base)("POST", "/api/rooms/reenter", { personalCode }), 404, "personal_code_not_found");
@@ -168,7 +171,9 @@ async function verifyWorker() {
     await denied(await observer("POST", cards, card(memberId)), 404, "recipient_not_found");
     assert.deepEqual(await data(await observer("GET", cards), 200), { open: false, opensAt: CARDS_OPEN_AT });
   }
-  assert.deepEqual((await data(await observer("GET", gifts), 200)).gifts.map(({ id }) => id), [keptGift.giftId]);
+  const giftsAfter = await observer("GET", gifts, undefined, { "If-None-Match": oldGiftEtag });
+  assert.notEqual(giftsAfter.headers.get("ETag"), oldGiftEtag);
+  assert.deepEqual((await data(giftsAfter, 200)).gifts.map(({ id }) => id), [keptGift.giftId]);
   const newIdentity = await data(await member("POST", "/api/rooms/join", { code: rotated.room.code, name: "새 참여" }), 201);
   assert.notEqual(newIdentity.me.id, memberId);
   await denied(await member("POST", "/api/rooms/reenter", { personalCode }), 404, "personal_code_not_found");

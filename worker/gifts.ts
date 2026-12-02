@@ -11,7 +11,7 @@ import {
   type LeaveGiftResponse,
 } from "../shared/gifts.ts";
 import { isRoomId } from "../shared/rooms.ts";
-import { apiError, json, readJsonBody, sha256Hex } from "./http.ts";
+import { apiError, json, readJsonBody } from "./http.ts";
 import { readSession } from "./session.ts";
 
 const GIFTS_PATH = /^\/api\/rooms\/([^/]+)\/gifts(\/items)?$/;
@@ -29,6 +29,7 @@ export async function routeGifts(request: Request, env: Env, pathname: string): 
 }
 
 type GiftRow = {
+  etag: string;
   open: number;
   id: string | null;
   item: GiftItem | null;
@@ -42,25 +43,37 @@ type GiftRow = {
 async function listGifts(request: Request, db: D1Database, roomId: string): Promise<Response> {
   const session = await readSession(db, request);
   if (!session) return apiError(404, "room_not_found");
-  const opened = `${CURRENT_TIME} >= ?`;
+  const previousTag = request.headers.get("If-None-Match");
+  // 자정을 지나는 조회도 공개 여부를 한 번만 정해 ETag와 모든 행에 같이 쓴다.
   const { results } = await db.prepare(
-    `select ${opened} as open, g.id,
-            case when ${opened} then g.item end as item,
-            case when ${opened} then g.body end as body,
-            case when ${opened} then sender.id end as sender_id,
-            case when ${opened} then sender.name end as sender_name
-       from participant_sessions me
-       join participants me_p on me_p.id = me.participant_id and me_p.room_id = me.room_id and me_p.removed_at is null
-       left join gifts g on g.room_id = me.room_id
+    `with membership as materialized (
+       select r.id as room_id, r.gift_revision, ${CURRENT_TIME} >= ? as open
+         from participant_sessions me
+         join participants me_p on me_p.id = me.participant_id and me_p.room_id = me.room_id and me_p.removed_at is null
+         join rooms r on r.id = me.room_id
+        where me.session_id = ? and me.room_id = ?
+     ), room_view as (
+       select room_id, open, '"gifts-v1-' || room_id || '-' || gift_revision || '-' || open || '"' as etag
+         from membership
+     )
+     select room_view.etag, room_view.open, g.id,
+            case when room_view.open then g.item end as item,
+            case when room_view.open then g.body end as body,
+            case when room_view.open then sender.id end as sender_id,
+            case when room_view.open then sender.name end as sender_name
+       from room_view
+       left join gifts g on g.room_id = case when room_view.etag is not ? then room_view.room_id end
         and exists (select 1 from participants where id = g.sender_id and room_id = g.room_id and removed_at is null)
-       left join participants sender on sender.id = g.sender_id and sender.room_id = g.room_id
-      where me.session_id = ? and me.room_id = ?
+       left join participants sender on sender.id = case when room_view.open then g.sender_id end and sender.room_id = g.room_id
       order by g.created_at, g.id`,
-  ).bind(GIFTS_OPEN_AT, GIFTS_OPEN_AT, GIFTS_OPEN_AT, GIFTS_OPEN_AT, GIFTS_OPEN_AT, session.id, roomId).all<GiftRow>();
+  ).bind(GIFTS_OPEN_AT, session.id, roomId, previousTag).all<GiftRow>();
   const [first] = results;
   if (!first) return apiError(404, "room_not_found");
+  const { etag } = first;
+  if (previousTag === etag) {
+    return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store" } });
+  }
   const rows = results.filter((row) => row.id !== null);
-  // 'now'는 행마다 다시 읽힐 수 있다. 첫 행이 공개 전이면 정각을 지나는 중이라도 모든 행을 공개 전으로 답한다.
   const body: GiftsResponse = first.open
     ? {
         open: true,
@@ -73,10 +86,6 @@ async function listGifts(request: Request, db: D1Database, roomId: string): Prom
         })),
       }
     : { open: false, opensAt: GIFTS_OPEN_AT, gifts: rows.map((row) => ({ id: row.id! })) };
-  const etag = `"${(await sha256Hex(JSON.stringify(body))).slice(0, 32)}"`;
-  if (request.headers.get("If-None-Match") === etag) {
-    return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store" } });
-  }
   return json(body, { headers: { ETag: etag } });
 }
 

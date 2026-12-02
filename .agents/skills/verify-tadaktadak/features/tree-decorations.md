@@ -35,7 +35,7 @@ Preconditions:
 - **트리 밖.** 트리 칸의 초록이 아닌 곳을 누른다. `초록 트리 위를 눌러 주세요.`가 보이고 행 수는 그대로다.
 - **자동 두 브라우저 측정.** 키보드 조작·남의 장식 거절·동시 저장·연결 끊김 복구·다른 기기 세션까지 한 번에(캡처 디렉터리를 먼저 만든다): `mkdir -p "$run/evidence/decoration-browsers" && mise exec -- node scripts/decoration-browsers.mjs http://127.0.0.1:5299 "$run/evidence/decoration-browsers" 2>&1 | tee "$run/evidence/decoration-browsers.log"`. 모든 줄이 `ok`이고 마지막에 측정값 JSON이 나오면 통과다. 측정값(저장→상대 화면 ms)을 PR에 옮긴다.
 - **촘촘한 배치.** 빈 임시 방에서 `mkdir -p "$run/evidence/dense" && mise exec -- node scripts/decoration-browsers.mjs http://127.0.0.1:5299 "$run/evidence/dense" --dense`. 320×568·390×844에서 두 사람이 팔레트로 네 종류를 직접 달고, 거실·꾸미기 그림의 중심과 크기를 재방문 뒤 잰다. 44px 영역의 모서리와 겹친 구간을 탭하고 끌기, 동일 좌표 선택 바꾸기, Tab·Enter·방향키·Delete, 상대 화면의 제거 반영이 모두 `ok`여야 한다.
-- **API 경계.** `mise run smoke`의 `scripts/decoration-flow.mjs`가 같은 장식 ID 재전송·늦게 온 옛 이동·ETag 304·다른 방/출처 거절을 본다. 시간 제한과 재시도 순서는 `mise run test`의 `test/decoration-sync.test.ts`.
+- **API 경계.** `mise run smoke`의 `scripts/decoration-flow.mjs`가 같은 장식 ID 재전송·늦게 온 옛 이동·ETag 304·다른 방/출처 거절을 본다. ETag를 보낸 재조회는 같은 ID 재전송 뒤 304이며, 달기·옮기기·떼기 뒤 200과 새 목록이어야 한다. 시간 제한과 재시도 순서는 `mise run test`의 `test/decoration-sync.test.ts`.
 
 ## Gotchas
 
