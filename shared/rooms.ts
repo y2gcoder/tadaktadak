@@ -55,6 +55,7 @@ export type ApiErrorCode =
   | "photo_conflict"
   | "photo_not_found"
   | "photo_forbidden"
+  | "photo_unavailable"
   | "code_not_found"
   | "invalid_personal_code"
   | "personal_code_not_found"

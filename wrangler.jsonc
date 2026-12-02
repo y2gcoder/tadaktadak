@@ -1,5 +1,5 @@
 // 화면(정적 자산)과 API를 하나의 Worker로 묶는다(docs/adr/0001-web-stack.md).
-// 운영 배포는 .github/workflows/deploy.yml이 이 설정으로 빌드한 dist/worker/wrangler.json에 운영 계정·D1 ID를 넣어 한다
+// 운영 배포는 .github/workflows/deploy.yml이 이 설정으로 빌드한 dist/worker/wrangler.json에 운영 계정·D1 ID·R2 버킷 이름을 넣어 한다
 // (scripts/deploy.ts). 그래서 여기에는 원격 ID를 두지 않는다.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
@@ -32,5 +32,9 @@
       // 스키마는 migrations/에 둔다. 로컬 적용: pnpm db:migrate(dev와 smoke가 먼저 실행한다).
       "migrations_dir": "migrations"
     }
+  ],
+  // 운영 버킷 이름은 승인 뒤 배포 설정에만 넣는다. 이 이름은 로컬 개발·검증용이다.
+  "r2_buckets": [
+    { "binding": "PHOTO_DETAILS", "bucket_name": "tadaktadak-photos-local" }
   ]
 }

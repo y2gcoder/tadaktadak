@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { dismissWelcome } from "./dismiss-welcome.mjs";
+import { setPhotoWriteStore, transferPhotoPage } from "../../../../scripts/lib/photo-storage.mjs";
 import { isPixelPhoto, readPhotoDetail, PHOTO_BYTES, PHOTO_DETAIL_TYPE, PHOTO_LIMIT, PHOTO_TYPE } from "../../../../shared/photos.ts";
 
 const [base, shots, samples] = process.argv.slice(2);
@@ -157,7 +159,62 @@ async function overlapsNeither(page) {
   });
 }
 
-async function scenario(browser, engine, width, height) {
+async function mixedStorage(owner, guest, touch, key, tag, { DB: db, PHOTO_DETAILS: bucket }) {
+  await makeRoom(owner, guest);
+  const room = new URL(owner.url()).pathname.split("/").at(-1);
+  const legacy = randomUUID(), old = randomUUID();
+  const oldSource = new Uint8Array(4 + 96 * 128).fill(43);
+  oldSource.set([0, 96, 0, 128]);
+  const seed = (id, color) => db.prepare(
+    `insert into photos (id, room_id, author_id, pixels)
+      select ?, room_id, id, ? from participants where room_id = ? and role = 'owner'`,
+  ).bind(id, new Uint8Array(PHOTO_BYTES).fill(color), room);
+  await db.batch([
+    seed(legacy, 137),
+    seed(old, 43),
+    db.prepare(`insert into photo_details (photo_sequence, pixels)
+      select sequence, ? from photos where room_id = ? and id = ?`).bind(oldSource, room, old),
+  ]);
+
+  await owner.reload();
+  await touch(frame(owner));
+  await choose(owner, dimensionsFile(128, 96), touch);
+  const newDetail = await pixels(preview(owner));
+  await touch(button(gallery(owner), "액자에 걸기"));
+  await gallery(owner).getByText("사진을 걸었어요.").waitFor();
+  await closePhoto(owner, touch);
+
+  const check = async (page, act, phase) => {
+    await page.reload();
+    await act(frame(page));
+    const image = credit(page, "겨울이");
+    await image.waitFor();
+    assert.deepEqual(await dimensions(image), [128, 96]);
+    assert.deepEqual(await pixels(image), newDetail);
+    await act(button(gallery(page), "다음 사진"));
+    await image.waitFor();
+    assert.deepEqual(await dimensions(image), [96, 128]);
+    assert.ok((await pixels(image)).every((value, index) => value === [54, 51, 56, 255][index % 4]));
+    await shot(page, tag + "-" + phase + "-old-detail");
+    await act(button(gallery(page), "다음 사진"));
+    await image.waitFor();
+    assert.deepEqual(await dimensions(image), [64, 48]);
+    assert.ok((await pixels(image)).every((value, index) => value === [149, 195, 235, 255][index % 4]));
+    await closePhoto(page, act);
+  };
+
+  const sequence = await db.prepare("select sequence from photos where room_id = ? and id = ?").bind(room, old).first("sequence");
+  assert.equal((await db.prepare("select count(*) as n from photos where room_id = ? and detail_key is not null").bind(room).first("n")), 1);
+  await check(guest, key, "10-before-copy");
+  const copied = await transferPhotoPage(db, bucket, "copy", sequence - 1, 1);
+  assert.equal(copied.totals.copied, 1);
+  assert.equal(copied.totals.bytes, oldSource.length);
+  assert.equal((await transferPhotoPage(db, bucket, "prune", sequence - 1, 1)).totals.pruned, 1);
+  await check(owner, touch, "11-owner-after-copy");
+  await check(guest, key, "12-guest-after-copy");
+}
+
+async function scenario(browser, engine, width, height, storage) {
   const tag = `${engine}-${width}x${height}`;
   const ok = (message) => console.log(`ok    ${tag} ${message}`);
   const owner = await browser.newPage({ viewport: { width, height }, hasTouch: true, isMobile: engine === "chromium" });
@@ -413,6 +470,10 @@ async function scenario(browser, engine, width, height) {
       await dialog.waitFor({ state: "hidden" });
     }
     ok("창문·트리·벽난로·선물·양말·초대 열기, 키보드 창문→액자→트리와 초점 복귀");
+    if (storage) {
+      await mixedStorage(owner, guest, touch, key, tag, storage);
+      ok("실제 로컬 D1·R2에서 v1·기존 BLOB·신규 R2 혼합 열람, BLOB 복사·정리 뒤 두 브라우저 픽셀·순서 일치");
+    }
   } catch (error) {
     await shot(owner, tag + "-FAIL-owner").catch(() => {});
     await shot(guest, tag + "-FAIL-guest").catch(() => {});
@@ -426,21 +487,36 @@ async function scenario(browser, engine, width, height) {
   }
 }
 
+const storageState = process.env.PHOTO_STORAGE_STATE;
+let platform;
+if (storageState) {
+  assert.equal(new URL(base).hostname, "127.0.0.1");
+  const { getPlatformProxy } = await import("wrangler");
+  platform = await getPlatformProxy({
+    configPath: "wrangler.jsonc", envFiles: [], remoteBindings: false, persist: { path: join(storageState, "v3") },
+  });
+}
+
 let failures = 0;
-for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]]) {
-  const browser = await engine.launch(name === "chromium" ? { executablePath: process.env.CHROME_PATH } : {});
-  console.log(`=== ${name} ${browser.version()} ===`);
-  try {
-    for (const [width, height] of [[390, 844], [320, 568]]) {
-      try {
-        await scenario(browser, name, width, height);
-      } catch {
-        failures++;
+try {
+  if (platform) await setPhotoWriteStore(platform.env.DB, true);
+  for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]]) {
+    const browser = await engine.launch(name === "chromium" ? { executablePath: process.env.CHROME_PATH } : {});
+    console.log(`=== ${name} ${browser.version()} ===`);
+    try {
+      for (const [width, height] of [[390, 844], [320, 568]]) {
+        try {
+          await scenario(browser, name, width, height, platform?.env);
+        } catch {
+          failures++;
+        }
       }
+    } finally {
+      await browser.close();
     }
-  } finally {
-    await browser.close();
   }
+} finally {
+  await platform?.dispose();
 }
 console.log(`${failures} FAIL`);
 if (failures) process.exitCode = 1;

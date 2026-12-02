@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { checkD1Target, checkDeployed, checkDeploymentsReadable, checkOnce, DeployCheckError, prepare, waitHealthy, workersDevUrl } from "../scripts/deploy.ts";
+import { checkD1Target, checkDeployed, checkDeploymentsReadable, checkOnce, checkPhotoStorage, DeployCheckError, prepare, waitHealthy, workersDevUrl } from "../scripts/deploy.ts";
 
 // 형식만 맞는 가짜 값. 실제 계정·D1·주소가 아니다.
 const FAKE = {
@@ -11,6 +11,7 @@ const FAKE = {
   GITHUB_REF: "refs/heads/main",
   CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
   CLOUDFLARE_D1_DATABASE_ID: "00000000-0000-4000-8000-000000000000",
+  CLOUDFLARE_PHOTO_R2_BUCKET: "tadaktadak-private-photos-example",
   WORKERS_DEV_URL: "https://tadaktadak.example-sub.workers.dev",
 };
 const URL = FAKE.WORKERS_DEV_URL;
@@ -33,7 +34,7 @@ function fixture(edit: (config: Record<string, any>) => void = () => {}) {
     assets: { directory: "../client", not_found_handling: "single-page-application" },
     d1_databases: [{ binding: "DB", database_name: "tadaktadak", migrations_dir: "../../migrations" }],
     kv_namespaces: [],
-    r2_buckets: [],
+    r2_buckets: [{ binding: "PHOTO_DETAILS", bucket_name: "tadaktadak-photos-local" }],
   };
   edit(config);
   const configPath = join(worker, "wrangler.json");
@@ -46,7 +47,7 @@ function rejects(run: () => unknown, pattern: RegExp) {
   assert.throws(run, (error: unknown) => error instanceof DeployCheckError && pattern.test(error.message));
 }
 
-test("운영 설정에는 빌드 설정 그대로에 계정과 D1 ID만 더한다", () => {
+test("운영 설정에는 계정과 D1 ID를 더하고 R2 버킷을 교체한다", () => {
   const f = fixture();
   try {
     assert.deepEqual(prepare(FAKE, f.configPath, f.outputPath), { url: URL });
@@ -54,12 +55,55 @@ test("운영 설정에는 빌드 설정 그대로에 계정과 D1 ID만 더한�
     const production = JSON.parse(readFileSync(f.outputPath, "utf8"));
     assert.equal(production.account_id, FAKE.CLOUDFLARE_ACCOUNT_ID);
     assert.deepEqual(production.d1_databases, [{ ...built.d1_databases[0], database_id: FAKE.CLOUDFLARE_D1_DATABASE_ID }]);
+    assert.deepEqual(production.r2_buckets, [{ binding: "PHOTO_DETAILS", bucket_name: FAKE.CLOUDFLARE_PHOTO_R2_BUCKET }]);
+    production.r2_buckets = built.r2_buckets;
     delete production.account_id;
     production.d1_databases = built.d1_databases;
     assert.deepEqual(production, built);
   } finally {
     f.cleanup();
   }
+});
+
+test("R2 변수가 없으면 일반 배포 설정에서 로컬 R2 바인딩을 뺀다", () => {
+  const f = fixture();
+  try {
+    for (const bucket of [undefined, "", "   "]) {
+      assert.deepEqual(prepare({ ...FAKE, CLOUDFLARE_PHOTO_R2_BUCKET: bucket }, f.configPath, f.outputPath), { url: URL });
+      const production = JSON.parse(readFileSync(f.outputPath, "utf8"));
+      assert.deepEqual(production.r2_buckets, []);
+      assert.equal(production.d1_databases[0].database_id, FAKE.CLOUDFLARE_D1_DATABASE_ID);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("R2 없는 배포는 확장 전 마이그레이션과 비활성 D1 상태에서만 허용한다", () => {
+  const result = (row: object) => [{ success: true, results: [row] }];
+  const legacy = { storage_table: 0, objects_table: 0, detail_index: 0 };
+  assert.equal(checkPhotoStorage((sql) => {
+    assert.match(sql, /sqlite_schema/);
+    return result(legacy);
+  }, true), "legacy");
+  rejects(() => checkPhotoStorage(() => result(legacy), false), /확장 스키마/);
+  rejects(() => checkPhotoStorage(() => result({ ...legacy, storage_table: 1 }), true), /확장 스키마/);
+
+  const expanded = { storage_table: 1, objects_table: 1, detail_index: 1 };
+  const dormant = { r2_writes: 0, write_generation: 0, has_references: 0 };
+  const query = (row: unknown) => (sql: string) => sql.includes("sqlite_schema") ? result(expanded) : row;
+  assert.equal(checkPhotoStorage(query(result(dormant)), true), "d1");
+  assert.equal(checkPhotoStorage(query(result(dormant)), false), "d1");
+  for (const unsafe of [
+    { ...dormant, r2_writes: 1 },
+    { ...dormant, write_generation: 2 },
+    { ...dormant, has_references: 1 },
+  ]) {
+    rejects(() => checkPhotoStorage(query(result(unsafe)), false), /R2_BUCKET 없이 배포할 수 없습니다/);
+  }
+  rejects(() => checkPhotoStorage(query([{ success: true, results: [] }]), false), /응답을 확인하지 못했습니다/);
+  rejects(() => checkPhotoStorage(query([{ success: false, results: [dormant] }]), false), /응답을 확인하지 못했습니다/);
+  rejects(() => checkPhotoStorage(query(result({ ...dormant, write_generation: "0" })), false), /활성화 이력/);
 });
 
 test("main이 아니거나 수동 실행이 아니면 설정을 만들지 않는다", () => {
@@ -84,6 +128,9 @@ test("비었거나 형식이 틀린 Actions 변수는 거절한다", () => {
     rejects(() => prepare({ ...FAKE, CLOUDFLARE_ACCOUNT_ID: "A".repeat(32) }, f.configPath, f.outputPath), /16진수 32자리/);
     rejects(() => prepare({ ...FAKE, CLOUDFLARE_ACCOUNT_ID: "a".repeat(31) }, f.configPath, f.outputPath), /16진수 32자리/);
     rejects(() => prepare({ ...FAKE, CLOUDFLARE_D1_DATABASE_ID: "tadaktadak" }, f.configPath, f.outputPath), /UUID/);
+    for (const bucket of ["tadaktadak-photos-local", "A_B", "xy", "bucket.example", "bucket/objects"]) {
+      rejects(() => prepare({ ...FAKE, CLOUDFLARE_PHOTO_R2_BUCKET: bucket }, f.configPath, f.outputPath), /승인한 운영 버킷/);
+    }
   } finally {
     f.cleanup();
   }
@@ -119,8 +166,12 @@ test("빌드하지 않았거나 다른 대상을 가리키는 설정은 거절�
     ["미리 보기 주소 켜짐", (c) => (c.preview_urls = true), /preview_urls/],
     ["routes", (c) => (c.routes = [{ pattern: "example.com/*" }]), /routes/],
     ["route", (c) => (c.route = "example.com/*"), /routes/],
-    ["KV 바인딩", (c) => (c.kv_namespaces = [{ binding: "KV" }]), /KV·R2/],
-    ["R2 바인딩", (c) => (c.r2_buckets = [{ binding: "R2" }]), /KV·R2/],
+    ["KV 바인딩", (c) => (c.kv_namespaces = [{ binding: "KV" }]), /KV 바인딩/],
+    ["R2 바인딩", (c) => (c.r2_buckets = [{ binding: "R2" }]), /R2에는/],
+    ["R2 없음", (c) => (c.r2_buckets = []), /R2에는/],
+    ["R2 추가", (c) => c.r2_buckets.push(c.r2_buckets[0]), /R2에는/],
+    ["R2 운영 이름", (c) => (c.r2_buckets[0].bucket_name = "remote"), /R2에는/],
+    ["R2 원격 연결", (c) => (c.r2_buckets[0].remote = true), /R2에는/],
     ["D1 없음", (c) => (c.d1_databases = []), /하나가 아닙니다: 0/],
     ["D1 둘", (c) => c.d1_databases.push({ ...c.d1_databases[0], binding: "DB2" }), /하나가 아닙니다: 2/],
     ["다른 D1 이름", (c) => (c.d1_databases[0].database_name = "other"), /D1 바인딩이 DB/],

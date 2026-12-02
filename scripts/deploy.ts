@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 // 운영 배포(.github/workflows/deploy.yml)의 대상 확인과 배포 뒤 확인. 의존성 없이 Node(타입 제거 실행)로 돈다.
-//   node scripts/deploy.ts config   빌드한 Worker 설정(dist/worker/wrangler.json)을 검사하고, 운영 계정·D1 ID를 넣은
+//   node scripts/deploy.ts config   빌드한 Worker 설정(dist/worker/wrangler.json)을 검사하고, 운영 계정·D1 ID와 선택한 R2 바인딩을 넣은
 //                                   dist/worker/wrangler.production.json을 만든다. 원격 호출은 없다.
 //   node scripts/deploy.ts deployments <file>
 //                                   wrangler deployments list --json 결과가 읽혔는지(Worker 토큰이 유효한지) 확인한다.
 //   node scripts/deploy.ts d1-target <file>
 //                                   wrangler d1 list --json 결과에서 운영 설정의 D1 ID가 tadaktadak D1 하나와 정확히 같은지 확인한다.
+//   node scripts/deploy.ts photo-guard <config> <before|after> <D1 위치 옵션>  R2 없이 배포해도 안전한지 D1에서 확인한다.
 //   node scripts/deploy.ts deployed <wrangler-output-file>
 //                                   wrangler deploy의 출력 파일(WRANGLER_OUTPUT_FILE_PATH)에서 새 버전이 기대한 workers.dev 주소
 //                                   하나를 대상으로 기록했는지 확인한다.
 //   node scripts/deploy.ts health   공개 도메인과 workers.dev의 앱 셸(GET /), D1(GET /api/health)을 확인한다(쓰기 없음).
-// 입력(환경 변수): GITHUB_REF, GITHUB_EVENT_NAME, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, WORKERS_DEV_URL.
+// 입력(환경 변수): GITHUB_REF, GITHUB_EVENT_NAME, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, CLOUDFLARE_PHOTO_R2_BUCKET, WORKERS_DEV_URL.
 // 계정·D1 ID는 비밀이 아니지만 공개 저장소의 Actions 기록에 남기지 않으려고 길이만 출력한다. API 토큰은 읽지 않는다.
 // 판정: 모두 맞으면 종료 코드 0, 하나라도 어긋나면 이유를 출력하고 1.
 
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +24,8 @@ import { fileURLToPath } from "node:url";
 export const WORKER_NAME = "tadaktadak";
 export const D1_BINDING = "DB";
 export const D1_DATABASE_NAME = "tadaktadak";
+export const PHOTO_R2_BINDING = "PHOTO_DETAILS";
+export const LOCAL_PHOTO_R2_BUCKET = "tadaktadak-photos-local";
 export const MAIN_REF = "refs/heads/main";
 const PUBLIC_SITE_URL = "https://tadaktadak.app";
 
@@ -57,6 +61,14 @@ export function accountId(env: Env): string {
 export function databaseId(env: Env): string {
   const value = required(env, "CLOUDFLARE_D1_DATABASE_ID");
   if (!UUID.test(value)) fail("CLOUDFLARE_D1_DATABASE_ID는 소문자 UUID(8-4-4-4-12)여야 합니다");
+  return value;
+}
+
+export function photoBucketName(env: Env): string {
+  const value = required(env, "CLOUDFLARE_PHOTO_R2_BUCKET");
+  if (value === LOCAL_PHOTO_R2_BUCKET || value.length < 3 || !DNS_LABEL.test(value)) {
+    fail("CLOUDFLARE_PHOTO_R2_BUCKET에는 승인한 운영 버킷 이름이 필요합니다");
+  }
   return value;
 }
 
@@ -114,8 +126,14 @@ export function checkBuiltConfig(config: WorkerConfig, configDir: string): void 
   if (config.workers_dev !== true) fail("workers_dev가 true가 아닙니다(기존 주소를 유지해야 합니다)");
   if (config.preview_urls !== false) fail("preview_urls가 false가 아닙니다");
   if (config.route !== undefined || (config.routes?.length ?? 0) > 0) fail("route·routes가 있습니다(커스텀 도메인은 대시보드에서 연결합니다)");
-  // 자동 생성(provisioning) 대상이 될 수 있는 바인딩은 D1 하나뿐이어야 한다.
-  if ((config.kv_namespaces?.length ?? 0) > 0 || (config.r2_buckets?.length ?? 0) > 0) fail("KV·R2 바인딩이 있습니다. 운영 ID를 넣는 방법을 먼저 정하세요");
+  if ((config.kv_namespaces?.length ?? 0) > 0) fail("KV 바인딩이 있습니다");
+  const r2 = config.r2_buckets;
+  if (!Array.isArray(r2) || r2.length !== 1 || !r2[0] || typeof r2[0] !== "object" ||
+      !("binding" in r2[0]) || r2[0].binding !== PHOTO_R2_BINDING ||
+      !("bucket_name" in r2[0]) || r2[0].bucket_name !== LOCAL_PHOTO_R2_BUCKET ||
+      Object.keys(r2[0]).length !== 2) {
+    fail("빌드한 R2에는 PHOTO_DETAILS 로컬 바인딩 하나만 있어야 합니다");
+  }
   const d1 = config.d1_databases ?? [];
   if (d1.length !== 1) fail(`D1 바인딩이 하나가 아닙니다: ${d1.length}개`);
   const [db] = d1;
@@ -126,10 +144,15 @@ export function checkBuiltConfig(config: WorkerConfig, configDir: string): void 
   if (!db.migrations_dir || !existsSync(resolve(configDir, db.migrations_dir, "0001_rooms.sql"))) fail("D1 마이그레이션 폴더를 찾지 못했습니다");
 }
 
-// 검사한 빌드 설정에 운영 계정과 D1 ID만 넣는다. 나머지(Worker 이름, D1 이름·바인딩, 자산, 마이그레이션 경로)는 그대로다.
+// 검사한 빌드 설정에 운영 계정·D1 ID와 이름을 지정한 R2 바인딩을 넣는다.
 export function productionConfig(config: WorkerConfig, env: Env): WorkerConfig {
   const [db] = config.d1_databases ?? [];
-  return { ...config, account_id: accountId(env), d1_databases: [{ ...db, database_id: databaseId(env) }] };
+  const bucket = env.CLOUDFLARE_PHOTO_R2_BUCKET?.trim() ? photoBucketName(env) : null;
+  return {
+    ...config, account_id: accountId(env),
+    d1_databases: [{ ...db, database_id: databaseId(env) }],
+    r2_buckets: bucket ? [{ binding: PHOTO_R2_BINDING, bucket_name: bucket }] : [],
+  };
 }
 
 export function prepare(env: Env, configPath: string, outputPath: string): { url: string } {
@@ -152,6 +175,64 @@ function readJsonArray(file: string, what: string): unknown[] {
   }
   if (!Array.isArray(value)) fail(`${what}이 목록이 아닙니다`);
   return value;
+}
+
+const PHOTO_SCHEMA_SQL = `select
+  exists(select 1 from sqlite_schema where type = 'table' and name = 'photo_storage') as storage_table,
+  exists(select 1 from sqlite_schema where type = 'table' and name = 'photo_objects') as objects_table,
+  exists(select 1 from sqlite_schema where type = 'index' and tbl_name = 'photos' and name = 'photos_detail_key') as detail_index`;
+const PHOTO_STATE_SQL = `select r2_writes, write_generation,
+  exists(select 1 from photos where detail_key is not null) as has_references
+  from photo_storage where singleton = 1`;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function queryRow(response: unknown): Record<string, unknown> {
+  if (Array.isArray(response) && response.length === 1 && isObject(response[0])) {
+    const { success, results } = response[0];
+    if (success === true && Array.isArray(results) && results.length === 1 && isObject(results[0])) return results[0];
+  }
+  return fail("사진 저장 상태의 D1 응답을 확인하지 못했습니다");
+}
+
+export function checkPhotoStorage(query: (sql: string) => unknown, beforeMigrations: boolean): "legacy" | "d1" {
+  const { storage_table, objects_table, detail_index } = queryRow(query(PHOTO_SCHEMA_SQL));
+  const schema = [storage_table, objects_table, detail_index];
+  if (beforeMigrations && schema.every((value) => value === 0)) return "legacy";
+  if (!schema.every((value) => value === 1)) fail("사진 저장소 확장 스키마를 확인하지 못했습니다");
+  const { r2_writes, write_generation, has_references } = queryRow(query(PHOTO_STATE_SQL));
+  if ((r2_writes !== 0 && r2_writes !== 1) || (has_references !== 0 && has_references !== 1) ||
+      typeof write_generation !== "number" || !Number.isSafeInteger(write_generation) || write_generation < 0) {
+    fail("사진 저장 모드 또는 활성화 이력을 확인하지 못했습니다");
+  }
+  if (r2_writes || write_generation || has_references) {
+    fail("R2 활성화 이력 또는 사진 참조가 있어 CLOUDFLARE_PHOTO_R2_BUCKET 없이 배포할 수 없습니다");
+  }
+  return "d1";
+}
+
+function guardPhotoDeployment(configPath: string, phase: string, d1Location: string[]): void {
+  const [mode, option, state] = d1Location;
+  if ((phase !== "before" && phase !== "after") ||
+      !(mode === "--remote" && d1Location.length === 1 || mode === "--local" && option === "--persist-to" && state && d1Location.length === 3)) {
+    fail("사진 배포 검사에는 before/after와 --remote 또는 --local --persist-to <상태>가 필요합니다");
+  }
+  const config = JSON.parse(readFileSync(configPath, "utf8")) as WorkerConfig;
+  if (config.r2_buckets?.length) return;
+  const checked = checkPhotoStorage((sql) => {
+    try {
+      return JSON.parse(execFileSync("./node_modules/.bin/wrangler", [
+        "d1", "execute", D1_BINDING, "--config", configPath, "--json", "--command", sql, ...d1Location,
+      ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+    } catch {
+      return fail("사진 저장 상태를 D1에서 읽지 못했습니다");
+    }
+  }, phase === "before");
+  console.log(checked === "legacy"
+    ? "ok    사진 저장소 확장 전 스키마, R2 없이 마이그레이션 가능"
+    : "ok    사진 저장소 확장 완료, D1 쓰기와 R2 활성화 이력·참조 없음");
 }
 
 // 원격에 쓰기 전에, 운영 설정의 D1 ID가 이 계정의 tadaktadak D1 하나와 정확히 같은지 본다(wrangler d1 list --json 결과).
@@ -235,7 +316,7 @@ async function main(argv: string[], env: Env): Promise<void> {
   const [command, arg] = argv;
   if (command === "config") {
     const { url } = prepare(env, built, production);
-    console.log(`ok    빌드 설정 확인: Worker ${WORKER_NAME}, D1 ${D1_BINDING}(${D1_DATABASE_NAME}), workers.dev 유지, 배포 설정에 KV·R2·routes 없음`);
+    console.log(`ok    빌드 설정 확인: Worker ${WORKER_NAME}, D1 ${D1_BINDING}(${D1_DATABASE_NAME}), R2 바인딩 ${env.CLOUDFLARE_PHOTO_R2_BUCKET?.trim() ? "설정" : "생략"}, workers.dev 유지, KV·routes 없음`);
     console.log(`ok    ${production} 작성: account_id ${env.CLOUDFLARE_ACCOUNT_ID?.trim().length}자, database_id ${env.CLOUDFLARE_D1_DATABASE_ID?.trim().length}자`);
     console.log(`ok    배포 주소 ${url}`);
     if (env.GITHUB_OUTPUT) writeFileSync(env.GITHUB_OUTPUT, `url=${url}\npublic_url=${PUBLIC_SITE_URL}\nconfig=${production}\n`, { flag: "a" });
@@ -246,6 +327,8 @@ async function main(argv: string[], env: Env): Promise<void> {
   } else if (command === "d1-target" && arg) {
     checkD1Target(arg, JSON.parse(readFileSync(production, "utf8")) as WorkerConfig);
     console.log(`ok    CLOUDFLARE_D1_DATABASE_ID가 이 계정의 ${D1_DATABASE_NAME} D1 하나와 일치`);
+  } else if (command === "photo-guard" && arg && argv[2]) {
+    guardPhotoDeployment(arg, argv[2], argv.slice(3));
   } else if (command === "deployments" && arg) {
     checkDeploymentsReadable(arg);
     console.log(`ok    Worker 토큰으로 ${WORKER_NAME} 배포 기록을 읽음`);
@@ -253,7 +336,7 @@ async function main(argv: string[], env: Env): Promise<void> {
     await waitHealthy(workersDevUrl(env));
     await waitHealthy(PUBLIC_SITE_URL);
   } else {
-    console.error("사용법: node scripts/deploy.ts config | deployments <list.json> | d1-target <list.json> | deployed <wrangler-output-file> | health");
+    console.error("사용법: node scripts/deploy.ts config | deployments <list.json> | d1-target <list.json> | photo-guard <config> <before|after> <D1 위치 옵션> | deployed <wrangler-output-file> | health");
     process.exit(2);
   }
 }

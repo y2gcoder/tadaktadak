@@ -2,7 +2,7 @@
 # 순서: main 확인 → PR CI와 같은 검사(비밀값 없음) → 대상 확인과 wrangler deploy --dry-run(원격 호출 없음)
 #       → Worker 토큰 읽기 확인 → D1 대상 확인(d1 list)과 마이그레이션(D1 토큰만) → 검사한 빌드 배포(Worker 토큰만)
 #       → 공개 주소와 기존 주소의 HTTPS GET / 와 /api/health 확인(쓰기 없음).
-# 운영 환경 production의 Actions 변수: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, WORKERS_DEV_URL, SENTRY_BROWSER_DSN(선택)
+# 운영 환경 production의 Actions 변수: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, CLOUDFLARE_PHOTO_R2_BUCKET(선택), WORKERS_DEV_URL, SENTRY_BROWSER_DSN(선택)
 #                       secret: CLOUDFLARE_D1_MIGRATION_TOKEN(D1 마이그레이션), CLOUDFLARE_DEPLOY_TOKEN(tadaktadak Worker 배포)
 name: deploy
 
@@ -54,13 +54,14 @@ jobs:
         run: find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/dist.sha256"
       - name: 로컬 Worker·D1 점검
         run: bash scripts/smoke.sh preview
-      # 빌드한 설정의 Worker 이름·D1 바인딩·workers.dev 설정을 확인하고 운영 계정·D1 ID를 넣은 설정을 따로 만든다.
+      # 빌드한 설정의 Worker 이름·D1·R2 바인딩·workers.dev를 확인하고 운영 대상을 넣은 설정을 따로 만든다.
       # 자동 리소스 생성(--no-x-provision)과 프레임워크 자동 설정(--no-autoconfig)은 끈다.
       - name: 배포 대상 확인
         id: target
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          CLOUDFLARE_PHOTO_R2_BUCKET: ${{ vars.CLOUDFLARE_PHOTO_R2_BUCKET }}
           WORKERS_DEV_URL: ${{ vars.WORKERS_DEV_URL }}
         run: |
           node scripts/deploy.ts config
@@ -96,12 +97,14 @@ jobs:
           }
           node scripts/deploy.ts d1-target "$list"
           rm -f "$list" "$err"
+          node scripts/deploy.ts photo-guard "$CONFIG" before --remote
           echo "적용 전 대기 중인 마이그레이션:"
           $wrangler d1 migrations list DB --remote --config "$CONFIG"
           $wrangler d1 migrations apply DB --remote --config "$CONFIG"
           after=$($wrangler d1 migrations list DB --remote --config "$CONFIG")
           printf '%s\n' "$after"
           grep -qF "No migrations to apply" <<<"$after" || { echo "::error::적용 뒤에도 대기 중인 마이그레이션이 있습니다"; exit 1; }
+          node scripts/deploy.ts photo-guard "$CONFIG" after --remote
       - name: Worker 배포
         id: deploy
         env:

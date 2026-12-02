@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A local Worker with temporary D1: memberships, binary contract, ordering and concurrent capacity.
+// A local Worker with temporary D1 and R2: memberships, binary contract, ordering and concurrent capacity.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { PHOTO_BYTES, PHOTO_COLORS, PHOTO_LIMIT, PHOTO_TYPE } from "../shared/photos.ts";
 
 const [base, state] = process.argv.slice(2);
-assert.ok(base && state, "사용법: node scripts/photo-flow.mjs <base-url> <임시 D1>");
+assert.ok(base && state, "사용법: node scripts/photo-flow.mjs <base-url> <임시 상태>");
 const badOrigin = { Origin: "https://other.example" };
 const bytes = (color) => new Uint8Array(PHOTO_BYTES).fill(color);
 const detailType = "application/vnd.tadaktadak.pixel-photo.v2";
@@ -72,11 +72,20 @@ function upgrade() {
     assert.throws(() => insert.run("stranger", bytes(0)), /FOREIGN KEY/);
     insert.run("owner", bytes(7));
     db.exec(readFileSync(new URL("0009_photo_details.sql", migrations), "utf8"));
+    db.prepare("insert into photos (id, room_id, author_id, pixels) values ('detail', 'room', 'owner', ?)").run(bytes(8));
+    const oldDetail = v2(9, 11).subarray(PHOTO_BYTES);
+    db.prepare("insert into photo_details values (2, ?)").run(oldDetail);
+    db.exec(readFileSync(new URL("0010_photo_objects.sql", migrations), "utf8"));
     assert.deepEqual(db.prepare("select pixels from photos where id = 'photo'").get().pixels, bytes(7));
-    assert.equal(db.prepare("select count(*) as n from photo_details").get().n, 0);
+    assert.deepEqual(db.prepare("select pixels from photo_details where photo_sequence = 2").get().pixels, oldDetail);
+    assert.deepEqual(db.prepare("select id, author_id, detail_key from photos order by sequence").all().map((row) => ({ ...row })), [
+      { id: "photo", author_id: "owner", detail_key: null },
+      { id: "detail", author_id: "owner", detail_key: null },
+    ]);
     db.exec("update participants set removed_at = 'later' where id = 'owner'");
     const retired = db.prepare("select pixels from photos where id = 'photo'").get();
     assert.equal(retired.pixels, null);
+    assert.equal(db.prepare("select count(*) as n from photo_details").get().n, 0);
     assert.deepEqual(db.prepare("pragma foreign_key_check").all(), []);
     console.log("ok    기존 방과 v1 픽셀을 보존하는 추가 마이그레이션, BLOB 고정 길이·외래 키, 내보내기 뒤 픽셀 제거");
   } finally {
@@ -104,8 +113,9 @@ const putDetail = (caller, id, body = v2(256, 256), headers = {}) =>
 const sql = (command) => JSON.parse(execFileSync("./node_modules/.bin/wrangler", [
   "d1", "execute", "DB", "--local", "--persist-to", state, "--json", "--command", command,
 ], { encoding: "utf8" }))[0].results;
-const detailIds = () => sql(`select p.id from photo_details d
-  join photos p on p.sequence = d.photo_sequence where p.room_id = '${room.id}' order by p.sequence`).map(({ id }) => id);
+const detailIds = () => sql(`select id from photos where room_id = '${room.id}' and detail_key is not null order by sequence`).map(({ id }) => id);
+const legacyDetails = () => sql(`select count(*) as n from photo_details d
+  join photos f on f.sequence = d.photo_sequence where f.room_id = '${room.id}'`)[0].n;
 assert.deepEqual(await list(owner), []);
 
 const id = randomUUID();
@@ -172,7 +182,8 @@ await denied(await putDetail(author, id, v2(256, 192).fill(3, 0, PHOTO_BYTES)), 
 assert.deepEqual(detailIds(), []);
 assert.deepEqual(await list(owner), [{ id, authorId: artist.id }]);
 
-// Force the second write to fail inside the same D1 used by the Worker.
+// Exercise the D1 fallback transaction and the R2-before-D1 publication failure separately.
+sql("update photo_storage set r2_writes = 0;");
 sql(`create trigger test_photo_detail_failure before insert on photo_details
   begin select raise(abort, 'test detail insert failure'); end;`);
 try {
@@ -181,10 +192,22 @@ try {
   assert.deepEqual(await list(owner), [{ id, authorId: artist.id }]);
 } finally {
   sql("drop trigger test_photo_detail_failure");
+  sql("update photo_storage set r2_writes = 1;");
+}
+sql(`create trigger test_r2_publish_failure before insert on photos when new.detail_key is not null
+  begin select raise(abort, 'test publication failure'); end;`);
+try {
+  await denied(await putDetail(author, detailed), 500, "internal");
+  await denied(await owner("GET", path(detailed)), 404, "photo_not_found");
+  assert.deepEqual(await list(owner), [{ id, authorId: artist.id }]);
+  assert.deepEqual(detailIds(), []);
+} finally {
+  sql("drop trigger test_r2_publish_failure");
 }
 const details = await Promise.all([putDetail(author, detailed), putDetail(author, detailed)]);
 assert.deepEqual(details.map(({ status }) => status).sort(), [200, 201]);
 assert.deepEqual(detailIds(), [detailed]);
+assert.equal(legacyDetails(), 0);
 await denied(await putDetail(author, detailed, v2(256, 256, 15)), 409, "photo_conflict");
 await denied(await put(author, detailed), 409, "photo_conflict");
 await denied(await putDetail(member, detailed), 409, "photo_conflict");
@@ -201,7 +224,7 @@ const detail = await member("GET", detailPath(detailed));
 assert.equal(detail.headers.get("Content-Type"), detailType);
 assert.equal(detail.headers.get("Cross-Origin-Resource-Policy"), "same-origin");
 assert.deepEqual(new Uint8Array(await detail.arrayBuffer()), body.subarray(PHOTO_BYTES));
-console.log("ok    v2 크기·형식·팔레트·권한 검증, 상세 INSERT 실패 시 썸네일과 ID도 롤백, v1 클라이언트 읽기와 v1 사진 상세 열기 호환");
+console.log("ok    v2 크기·형식·팔레트·권한 검증, D1 상세와 R2 게시의 실패 시 액자 비노출, 재시도는 R2에만 상세 저장, v1 클라이언트 읽기와 v1 사진 상세 열기 호환");
 
 const expected = [{ id: detailed, authorId: artist.id }, { id, authorId: artist.id }];
 for (let i = 0; i < PHOTO_LIMIT - 3; i++) {
