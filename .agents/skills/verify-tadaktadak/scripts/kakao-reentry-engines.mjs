@@ -94,7 +94,14 @@ async function verify(browser, engine, width, height, platform) {
       await target.press("Enter");
     } else await target.tap();
   };
-  const snap = (page, name) => page.screenshot({ path: join(shots, `${engine}-${width}x${height}-${name}.png`) });
+  // 코드가 보일 수 있는 입력란·코드 칸은 회색으로 가려 찍는다.
+  const snap = (page, name, mask = []) =>
+    page.screenshot({ path: join(shots, `${engine}-${width}x${height}-${name}.png`), mask, maskColor: "#5a5a5a" });
+  // 요소 전체가 지금 화면(스크롤 없이) 안에 있는지.
+  const inView = (locator) => locator.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    return rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth;
+  });
 
   try {
     stage = "방장: 일반 브라우저에는 안내 없음";
@@ -118,15 +125,27 @@ async function verify(browser, engine, width, height, platform) {
     const kakaoA = await makePage(KAKAO_UA[platform]);
     await kakaoA.goto(inviteLink);
     await notice(kakaoA).waitFor();
+    await kakaoA.evaluate(() => document.fonts.ready);
     check("① 카카오톡 입장 화면에 안내가 보이고 코드가 채워진다", (await codeField(kakaoA).inputValue()) === code);
+    check("① 펼치기 전 첫 화면에 안내 제목·링크 복사·입장 코드 입력란이 모두 보인다",
+      (await inView(notice(kakaoA).locator(".kakao-notice__title"))) && (await inView(button(kakaoA, "초대 링크 복사")))
+        && (await inView(codeField(kakaoA))) && (await notice(kakaoA).locator("details").evaluate((el) => !el.open)));
+    check("① 링크 복사와 펼침 줄의 누름 영역이 44px 이상이다",
+      (await button(kakaoA, "초대 링크 복사").boundingBox()).height >= 44
+        && (await notice(kakaoA).locator("summary").boundingBox()).height >= 44);
+    check("① 가로 넘침이 없다", await kakaoA.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     check("① 주소에서 초대 코드가 지워진다(#65 동작 유지)", !kakaoA.url().includes(code));
     const menuText = await notice(kakaoA).locator("details").textContent();
     check(`① 메뉴 안내가 ${platform} 문구만 담는다`, platform === "ios"
       ? menuText.includes("iPhone") && !menuText.includes("Android")
       : menuText.includes("Android") && !menuText.includes("iPhone"));
-    await snap(kakaoA, "01-kakao-notice");
+    await snap(kakaoA, "01-kakao-notice", [codeField(kakaoA)]);
+    await activate(notice(kakaoA).locator("summary"));
+    check("① '옮기는 방법'을 누르면 플랫폼 메뉴 안내가 펼쳐진다",
+      await notice(kakaoA).locator("details li").first().isVisible());
+    await snap(kakaoA, "01b-kakao-notice-open", [codeField(kakaoA)]);
     await activate(button(kakaoA, "초대 링크 복사"));
-    await kakaoA.getByText("복사했어요. Safari나 Chrome 주소창에 붙여넣어 열어 주세요.", { exact: true }).last().waitFor();
+    await kakaoA.getByText("복사했어요. 주소창에 붙여넣어 주세요.", { exact: true }).last().waitFor();
     const copiedInvite = await clipboardRead(kakaoA);
     check("① 복사한 링크가 원래 초대 링크와 같다", copiedInvite === inviteLink);
 
@@ -166,7 +185,7 @@ async function verify(browser, engine, width, height, platform) {
     secrets.add(personal);
     secrets.add(personal.replaceAll("-", ""));
     check("② 개인 코드를 복사했다(12자리)", personal.replaceAll("-", "").length === 12);
-    await snap(kakaoB, "02-kakao-welcome-masked");
+    await snap(kakaoB, "02-kakao-welcome-masked", [kakaoB.locator(".personal-code-value")]);
     await dismissWelcome(kakaoB, activate);
     const kakaoMe = await roomState(kakaoB, roomId);
     check("② 카카오톡 쪽이 새 참여자다(3명)", kakaoMe.count === 3);
@@ -215,6 +234,32 @@ async function verify(browser, engine, width, height, platform) {
     // ③ 세션과 코드를 모두 잃은 경우: 이름과 방 입장 코드로는 기존 양말을 받지 못한다.
     stage = "③ 세션·코드 모두 잃음";
     const lost = await makePage();
+    await lost.goto(roomUrl);
+    await denied(lost).waitFor();
+
+    stage = "8자리 방 입장 코드를 개인 코드 칸에";
+    await personalField(lost).fill(code);
+    await activate(button(lost, "내 양말 찾기"));
+    const joinLink = lost.getByRole("link", { name: "처음 화면의 입장 코드로 들어가기", exact: true });
+    await joinLink.waitFor();
+    const roomPageError = await lost.locator('[id$="-personal-code-error"]').textContent();
+    check("8자리: 방 화면 오류는 위 폼이 아니라 처음 화면의 입장 코드 폼을 안내하고 링크를 준다",
+      roomPageError.includes("처음 화면의") && !roomPageError.includes("위 ") && (await denied(lost).isVisible())
+        && (await joinLink.boundingBox()).height >= 44);
+    await snap(lost, "04-eight-digit-room-error", [personalField(lost)]);
+    await activate(joinLink);
+    await lost.getByRole("heading", { name: "입장 코드로 들어가기" }).waitFor();
+    await lost.waitForFunction(() => document.activeElement?.textContent === "입장 코드로 들어가기");
+    check("8자리: 링크가 처음 화면의 입장 코드 구역 제목으로 초점을 옮기고 입력란이 보인다",
+      new URL(lost.url()).pathname === "/" && new URL(lost.url()).hash === "#entry-join" && (await inView(codeField(lost))));
+    await personalField(lost).fill(code);
+    await activate(button(lost, "내 양말 찾기"));
+    await lost.locator('#entry-reenter [id$="-personal-code-error"]').waitFor();
+    const homeError = await lost.locator('#entry-reenter [id$="-personal-code-error"]').textContent();
+    const above = await lost.evaluate(() =>
+      document.getElementById("entry-join").getBoundingClientRect().top < document.getElementById("entry-reenter").getBoundingClientRect().top);
+    check("8자리: 처음 화면의 개인 코드 폼은 실제로 위에 있는 입장 코드 폼을 안내한다",
+      homeError.includes("위 ") && above && (await lost.getByRole("link", { name: "처음 화면의 입장 코드로 들어가기" }).count()) === 0);
     await lost.goto(roomUrl);
     await denied(lost).waitFor();
     await personalField(lost).fill("ABCD-EFGH-JKLM");

@@ -9,17 +9,21 @@ import { navigate, roomPath } from "../../lib/router";
 // 입장 화면의 "개인 코드로 다시 들어가기". 다른 휴대폰이나 브라우저에서 개인 코드 하나만 넣으면 서버가 참여자와 방을 찾아
 // 원래 참여자(자기 양말)로 들어간다. 이름도 방 입장 코드도 묻지 않는다.
 // 방 화면의 '들어갈 수 없는 방'에도 같은 폼을 둔다(#81: 카카오톡 메뉴로 방 주소를 다른 브라우저에 옮긴 경우). 그때는 onEntered가 같은 방을 바로 연다.
+// onEntered가 있으면(방 화면) 입장 코드 폼이 같은 화면에 없으므로, 숫자 8자리를 넣었을 때 처음 화면의 입장 코드 구역으로 가는 링크를 준다.
 export function ReentryForm({ onEntered }: { onEntered?: (res: JoinResponse) => void } = {}) {
+  const onRoomPage = onEntered !== undefined;
   const id = useId();
   const [personalCode, setPersonalCode] = useState("");
   const [failure, setFailure] = useState<FailureMessage | null>(null);
   const [pending, setPending] = useState(false);
+  const [roomCodeEntered, setRoomCodeEntered] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true);
     setFailure(null);
+    setRoomCodeEntered(false);
     try {
       const res = await api.reenterRoom({ personalCode });
       if (onEntered) onEntered(res);
@@ -28,7 +32,10 @@ export function ReentryForm({ onEntered }: { onEntered?: (res: JoinResponse) => 
       const message = describeFailure(error);
       // 숫자 8자리는 방 입장 코드다. 어느 칸에 넣어야 하는지 알려 준다.
       if (message.field === "personalCode" && /^[0-9]{8}$/.test(personalCode.replace(/-/g, ""))) {
-        message.text = "숫자 8자리는 방 입장 코드예요. 새로 들어가려면 위 \"입장 코드로 들어가기\"에 넣어 주세요.";
+        message.text = onRoomPage
+          ? "숫자 8자리는 방 입장 코드예요. 새로 들어가려면 처음 화면의 \"입장 코드로 들어가기\"에 넣어 주세요."
+          : "숫자 8자리는 방 입장 코드예요. 새로 들어가려면 위 \"입장 코드로 들어가기\"에 넣어 주세요.";
+        setRoomCodeEntered(onRoomPage);
       }
       setFailure(message);
       setPending(false);
@@ -67,6 +74,19 @@ export function ReentryForm({ onEntered }: { onEntered?: (res: JoinResponse) => 
           {pending ? "찾는 중…" : "내 양말 찾기"}
         </button>
       </form>
+      {roomCodeEntered ? (
+        <a
+          className="home-link"
+          href="/#entry-join"
+          onClick={(event) => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            navigate("/#entry-join");
+          }}
+        >
+          처음 화면의 입장 코드로 들어가기
+        </a>
+      ) : null}
     </section>
   );
 }
