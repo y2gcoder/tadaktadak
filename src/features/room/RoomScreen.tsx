@@ -3,7 +3,7 @@ import type { GiftsResponse } from "../../../shared/gifts";
 import type { Photo } from "../../../shared/photos";
 import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
-import { navigate } from "../../lib/router";
+import { navigate, roomPath } from "../../lib/router";
 import { CardComposer } from "../cards/CardComposer";
 import { CardInbox } from "../cards/CardInbox";
 import { useTreeDecorations } from "../decorations/TreeDecorations";
@@ -15,6 +15,7 @@ import { LivingRoom } from "../living-room/LivingRoom";
 import { PhotoFrame } from "../photos/PhotoFrame";
 import { consumeFreshEntry } from "../reentry/fresh-entry";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
+import { ReentryForm } from "../reentry/ReentryForm";
 import { CopyCodeButton } from "./CopyCodeButton";
 import { InviteLinkActions } from "./InviteLinkActions";
 import { RoomManagementDialog, type ManagementAction } from "./RoomManagementDialog";
@@ -74,9 +75,19 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       <main className="shell">
         <h1>들어갈 수 없는 방</h1>
         <p>
-          이 브라우저는 아직 이 방의 참여자가 아니에요. 처음이면 받은 입장 코드로, 전에 들어갔던 방이면 처음 화면에서 개인 코드로 다시
-          들어와 주세요.
+          이 브라우저는 아직 이 방의 참여자가 아니에요. 전에 다른 브라우저나 카카오톡에서 들어갔다면 아래에 개인 코드를 넣어 내 양말을
+          찾아 주세요. 처음이면 처음 화면에서 받은 입장 코드로 들어와 주세요.
         </p>
+        <ReentryForm
+          onEntered={({ rejoined: _rejoined, ...room }) => {
+            if (room.room.id !== roomId) {
+              navigate(roomPath(room.room.id));
+              return;
+            }
+            revision.current += 1;
+            setLoad({ state: "ready", room });
+          }}
+        />
         <HomeLink />
       </main>
     );
