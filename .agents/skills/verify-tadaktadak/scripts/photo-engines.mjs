@@ -212,6 +212,41 @@ async function mixedStorage(owner, guest, touch, key, tag, { DB: db, PHOTO_DETAI
   assert.equal((await transferPhotoPage(db, bucket, "prune", sequence - 1, 1)).totals.pruned, 1);
   await check(owner, touch, "11-owner-after-copy");
   await check(guest, key, "12-guest-after-copy");
+
+  const objectKey = await db.prepare("select detail_key from photos where room_id = ? order by sequence desc limit 1")
+    .bind(room).first("detail_key");
+  const original = await (await bucket.get(objectKey)).arrayBuffer();
+  await frameCanvas(guest).waitFor();
+  const thumbnail = await pixels(frameCanvas(guest));
+  // Only this run's synthetic object. Give the real Worker valid-sized bytes with a bad digest.
+  await bucket.put(objectKey, new Uint8Array(original.byteLength));
+  try {
+    await guest.reload();
+    await frameCanvas(guest).waitFor();
+    assert.deepEqual(await pixels(frameCanvas(guest)), thumbnail);
+    const detail = guest.waitForResponse((response) => response.url().endsWith("/detail"));
+    await key(frame(guest));
+    assert.equal((await detail).status(), 503);
+    await button(gallery(guest), "사진 다시 불러오기").waitFor();
+    await shot(guest, tag + "-13-r2-detail-unavailable");
+    await closePhoto(guest, key);
+    await key(button(guest, "트리"));
+    const tree = guest.getByRole("dialog", { name: "트리", exact: true });
+    await tree.getByRole("button", { name: "장식 달기" }).waitFor();
+    await key(button(tree, "닫기"));
+    assert.deepEqual(await pixels(frameCanvas(guest)), thumbnail);
+    await shot(guest, tag + "-14-r2-thumbnail");
+    await key(frame(guest));
+    await button(gallery(guest), "사진 다시 불러오기").waitFor();
+  } finally {
+    await bucket.put(objectKey, original);
+  }
+  await key(button(gallery(guest), "사진 다시 불러오기"));
+  await credit(guest, "겨울이").waitFor();
+  assert.deepEqual(await pixels(credit(guest, "겨울이")), newDetail);
+  await shot(guest, tag + "-15-r2-detail-recovered");
+  await closePhoto(guest, key);
+  console.log(`ok    ${tag} R2 체크섬 오류 503, 거실 썸네일·트리 유지, 같은 액자에서 다시 불러와 픽셀 일치`);
 }
 
 async function scenario(browser, engine, width, height, storage) {

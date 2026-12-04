@@ -204,7 +204,8 @@ async function run() {
     await bucket.put(linked.detail_key, detailOf(oldPixels));
   }
   assert.deepEqual(await photoStorageStatus(db), {
-    active: 4, d1_details: 2, r2_details: 3, both: 2, d1_bytes: detailOf(oldPixels).length + detailOf(secondPixels).length, r2_writes: 1,
+    active: 4, d1_details: 2, r2_details: 3, both: 2, d1_bytes: detailOf(oldPixels).length + detailOf(secondPixels).length,
+    r2_writes: 1, expired_stages: 0,
   });
   const verified = await page("verify", 0, 25);
   assert.equal(verified.totals.matched, 3);
@@ -318,7 +319,9 @@ async function run() {
   await body(await withPause(race.owner("PUT", race.photoPath(lateId), newPixels, late.store), late, async (key) => {
     lateKey = key;
     await db.exec("update photo_objects set created_at = unixepoch() - 7200;");
+    assert.ok((await photoStorageStatus(db)).expired_stages > 0);
     while (!(await discardPhotoStages(db, 3)).done) { /* Drain small pages. */ }
+    assert.equal((await photoStorageStatus(db)).expired_stages, 0);
     assert.equal(await bucket.get(key), null);
     assert.equal(await db.prepare("select 1 from photo_objects where object_key = ?").bind(key).first(), null);
   }), 503);
@@ -328,13 +331,30 @@ async function run() {
   await bucket.put(unrelated, "fixture");
   const orphan = newPhotoObjectKey();
   await bucket.put(orphan, detailOf(newPixels));
+  const inventoryArgs = ["scripts/photo-storage.mjs", "count-orphans", "--persist-to", state,
+    "--checkpoint", join(checkpointDir, "orphans"), "--limit", "2"];
+  let counted = 0;
+  for (;;) {
+    const inventory = JSON.parse(execFileSync(process.execPath, inventoryArgs, { encoding: "utf8" }));
+    counted += inventory.pending;
+    if (inventory.done) break;
+  }
+  assert.ok(counted >= 2);
+  assert.ok(await bucket.get(lateKey));
+  assert.ok(await bucket.get(orphan));
+  const wrongCommand = spawnSync(process.execPath, inventoryArgs.with(1, "gc-objects"), { encoding: "utf8" });
+  assert.equal(wrongCommand.status, 1);
+  assert.match(wrongCommand.stderr, /다른 대상이나 명령/);
   await assert.rejects(sweepPhotoObjects(db, override("delete", async () => { throw new Error("synthetic delete failure"); }), undefined, 100));
   let cursor;
+  let removed = 0;
   for (;;) {
     const swept = await sweepPhotoObjects(db, bucket, cursor, 2);
+    removed += swept.totals.removed;
     if (swept.done) break;
     cursor = swept.next;
   }
+  assert.equal(removed, counted);
   assert.equal(await bucket.get(lateKey), null);
   assert.equal(await bucket.get(orphan), null);
   assert.ok(await bucket.get(unrelated));
@@ -342,7 +362,7 @@ async function run() {
   assert.ok(await bucket.get((await row(latest)).detail_key));
   assert.equal((await bucket.list({ prefix: PHOTO_OBJECT_PREFIX })).objects.length, 2);
   assert.equal((await sweepPhotoObjects(db, bucket, undefined, 25)).totals.removed, 0);
-  console.log("ok    복사 도중 내리기·내보내기 뒤 공개 차단, 취소된 쓰기의 지연 객체와 고아 객체 정리 재시도, 활성 객체 보존");
+  console.log("ok    복사 도중 내리기·내보내기 뒤 공개 차단, 만료 후보·고아 객체 읽기 전용 집계와 정리 재시도, 활성 객체 보존");
 }
 
 try {

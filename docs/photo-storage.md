@@ -2,6 +2,8 @@
 
 이 절차는 [#74](https://github.com/y2gcoder/tadaktadak/issues/74)의 운영 작업용이다. 버킷 생성과 비용, 운영 배포, 자격 증명·권한 변경, 운영 조회·복사·정리·복구는 각각 승인된 범위에서 실행한다.
 
+시즌 전 점검, 장애 분류와 D1 지점·R2 사본 대조는 [시즌 사진 저장소 점검과 복구](photo-recovery.md)를 따른다.
+
 ## 저장과 열람
 
 D1에는 방·작성자·순서를 담은 사진 행, 활성 상태를 나타내는 3,072바이트 썸네일, 상세 객체 참조와 SHA-256을 둔다. 새 v2 상세는 처음에는 D1에 저장한다. R2 활성화 뒤에는 4바이트 치수와 팔레트 인덱스 그대로 비공개 R2에 저장한다. v1 사진의 상세 요청에는 원래 64×48 픽셀을 준다. 기존 상세 BLOB은 복사 뒤에도 D1 사본을 먼저 읽으므로 D1 사본 정리 전까지 R2를 사용할 수 없는 경우에도 열 수 있다. 새 R2 사진은 D1 권한 검사 → R2 바이트·SHA-256 검사 → D1 권한 재확인을 거쳐 내려준다.
@@ -27,7 +29,7 @@ op run --env-file=.env.tpl -- mise exec -- node scripts/photo-storage.mjs use-r2
 op run --env-file=.env.tpl -- mise exec -- node scripts/photo-storage.mjs copy --remote --checkpoint <비공개-디렉터리>/copy.json --limit 12
 ```
 
-- `copy`, `verify`, `prune`, `restore`, `verify-d1`, `gc-objects`는 한 호출에 한 페이지를 처리한다. 같은 대상·명령의 체크포인트로 `done: true`까지 실행한다. 다른 작업·재검증에는 새 파일을 사용한다. `--limit` 기본값은 12, 최대 25다.
+- `copy`, `verify`, `prune`, `restore`, `verify-d1`, `count-orphans`, `gc-objects`는 한 호출에 한 페이지를 처리한다. 같은 대상·명령의 체크포인트로 `done: true`까지 실행한다. 다른 작업·재검증에는 새 파일을 사용한다. `--limit` 기본값은 12, 최대 25다.
 - 체크포인트는 실행 성공 뒤 권한 0600으로 교체한다. 페이지 중간에 끝나도 직전 성공 페이지부터 다시 진행하며 이미 이전한 객체의 일치 여부를 확인한다. 같은 체크포인트를 여러 작업자가 공유하면 진행 기록이 어긋날 수 있으므로 한 번에 한 작업자가 실행한다. 공개 기록에는 건수·바이트 합계와 판정만 넣는다.
 - 로컬 합성 검증은 `--remote` 자리에 `--persist-to <임시 상태 디렉터리>`를 준다. Wrangler 마이그레이션·앱과 같은 로컬 상태를 쓴다. [로컬 D1·R2 데이터](https://developers.cloudflare.com/workers/local-development/local-data/)
 

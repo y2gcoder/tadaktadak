@@ -26,15 +26,25 @@ export async function routePhotos(request: Request, { DB: db, PHOTO_DETAILS: buc
   if (isCrossOrigin(request) || fetchSite === "same-site" || fetchSite === "cross-site") {
     return apiError(403, "forbidden_origin");
   }
-  const session = await readSession(db, request);
-  if (!session) return apiError(404, "room_not_found");
+  try {
+    const session = await readSession(db, request);
+    if (!session) return apiError(404, "room_not_found");
 
-  if (request.method === "GET") return readPhoto(db, bucket, session.id, roomId, id, Boolean(detailPath));
-  if (request.method === "DELETE") return removePhoto(db, session.id, roomId, id);
+    if (request.method === "GET") return await readPhoto(db, bucket, session.id, roomId, id, Boolean(detailPath));
+    if (request.method === "DELETE") return await removePhoto(db, session.id, roomId, id);
 
-  const upload = await readPhotoUpload(request);
-  if (upload instanceof Response) return upload;
-  return savePhoto(db, bucket, session.id, roomId, id, upload);
+    const upload = await readPhotoUpload(request);
+    if (upload instanceof Response) return upload;
+    return await savePhoto(db, bucket, session.id, roomId, id, upload);
+  } catch {
+    console.error({ event: "photo_request_failed", method: request.method });
+    return apiError(500, "internal");
+  }
+}
+
+function r2Failure(operation: "read" | "write", reason: "binding_missing" | "object_unavailable" | "request_failed") {
+  console.error({ event: "photo_r2_failed", operation, reason });
+  return apiError(503, "photo_unavailable");
 }
 
 type PhotoUpload = { thumbnail: Uint8Array<ArrayBuffer>; detail: Uint8Array<ArrayBuffer> | null };
@@ -91,7 +101,7 @@ async function readPhoto(db: D1Database, bucket: R2Bucket | undefined, sessionId
   if (row.detail) return photoResponse(Uint8Array.from(row.detail), PHOTO_DETAIL_TYPE);
   if (!row.object_key || !row.sha256) return photoResponse(Uint8Array.from(row.pixels), PHOTO_TYPE);
 
-  if (!bucket) return apiError(503, "photo_unavailable");
+  if (!bucket) return r2Failure("read", "binding_missing");
   const bytes = await getPhotoObject(bucket, { object_key: row.object_key, sha256: row.sha256 }).catch(() => null);
   // Membership or the photo can change while R2 is reading.
   const current = await db.prepare(
@@ -99,7 +109,7 @@ async function readPhoto(db: D1Database, bucket: R2Bucket | undefined, sessionId
       where f.id = ? and f.pixels is not null and f.detail_key = ?`,
   ).bind(sessionId, roomId, id, row.object_key).first();
   if (!current) return apiError(404, "photo_not_found");
-  return bytes ? photoResponse(bytes, PHOTO_DETAIL_TYPE) : apiError(503, "photo_unavailable");
+  return bytes ? photoResponse(bytes, PHOTO_DETAIL_TYPE) : r2Failure("read", "object_unavailable");
 }
 
 function photoResponse(pixels: Uint8Array<ArrayBuffer>, type: string): Response {
@@ -160,12 +170,13 @@ async function savePhoto(db: D1Database, bucket: R2Bucket | undefined, sessionId
   const settled = settledWrite(row);
   if (settled) return settled;
   if (!row.r2_writes) return publishPhoto(db, data, null);
-  if (!bucket || !stage.meta.changes) return apiError(503, "photo_unavailable");
+  if (!bucket) return r2Failure("write", "binding_missing");
+  if (!stage.meta.changes) return apiError(503, "photo_unavailable");
 
   try {
     await putPhotoObject(bucket, { object_key: key, sha256: checksum }, detail);
   } catch {
-    return apiError(503, "photo_unavailable");
+    return r2Failure("write", "request_failed");
   }
   return publishPhoto(db, data, { key, generation: row.write_generation });
 }

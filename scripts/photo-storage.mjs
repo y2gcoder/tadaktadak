@@ -10,11 +10,13 @@ import { discardPhotoStages, PhotoStorageError, photoStorageStatus, setPhotoWrit
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TRANSFERS = ["copy", "verify", "prune", "restore", "verify-d1"];
+const OBJECT_SCANS = ["count-orphans", "gc-objects"];
 
 function loadCheckpoint(file, target, command) {
-  if (!existsSync(file)) return { target, command, next: command === "gc-objects" ? undefined : 0, done: false };
+  const objectScan = OBJECT_SCANS.includes(command);
+  if (!existsSync(file)) return { target, command, next: objectScan ? undefined : 0, done: false };
   const state = JSON.parse(readFileSync(file, "utf8"));
-  const cursorValid = command === "gc-objects"
+  const cursorValid = objectScan
     ? (state.done ? state.next === null : typeof state.next === "string" && state.next.length <= 10000)
     : Number.isSafeInteger(state.next) && state.next >= 0;
   if (state.target !== target || state.command !== command || typeof state.done !== "boolean" || !cursorValid) {
@@ -44,13 +46,14 @@ async function run() {
     },
   });
   const [command] = positionals;
-  const paged = TRANSFERS.includes(command) || command === "gc-objects";
+  const objectScan = OBJECT_SCANS.includes(command);
+  const paged = TRANSFERS.includes(command) || objectScan;
   const limit = Number(values.limit);
   if (positionals.length !== 1 || (!paged && !["status", "gc-stages", "use-d1", "use-r2"].includes(command)) ||
       Boolean(values.remote) === Boolean(values["persist-to"]) || Boolean(values.checkpoint) !== paged ||
       !Number.isSafeInteger(limit) || limit < 1 || limit > 25) {
     throw new PhotoStorageError(
-      "사용법은 node scripts/photo-storage.mjs <status|copy|verify|prune|restore|verify-d1|gc-stages|gc-objects|use-d1|use-r2> " +
+      "사용법은 node scripts/photo-storage.mjs <status|copy|verify|prune|restore|verify-d1|count-orphans|gc-stages|gc-objects|use-d1|use-r2> " +
       "(--persist-to <로컬 상태> 또는 --remote) [--checkpoint <페이지 기록>] [--limit 1~25]",
     );
   }
@@ -105,7 +108,7 @@ async function run() {
         return;
       }
       const result = command === "gc-stages" ? await discardPhotoStages(DB, limit)
-        : command === "gc-objects" ? await sweepPhotoObjects(DB, PHOTO_DETAILS, state.next, limit)
+        : objectScan ? await sweepPhotoObjects(DB, PHOTO_DETAILS, state.next, limit, { countOnly: command === "count-orphans" })
           : await transferPhotoPage(DB, PHOTO_DETAILS, command, state.next, limit);
       if (state) saveCheckpoint(values.checkpoint, { ...state, next: result.next, done: result.done });
       console.log(JSON.stringify({ ...result.totals, done: result.done }));
