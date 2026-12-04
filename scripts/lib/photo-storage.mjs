@@ -155,9 +155,10 @@ export function photoStorageStatus(db) {
     `select count(*) as active, count(d.pixels) as d1_details, count(f.detail_key) as r2_details,
             count(*) filter (where d.pixels is not null and f.detail_key is not null) as both,
             coalesce(sum(length(d.pixels)), 0) as d1_bytes,
-            (select r2_writes from photo_storage where singleton = 1) as r2_writes
+            (select r2_writes from photo_storage where singleton = 1) as r2_writes,
+            (select count(*) from photo_objects where created_at <= unixepoch() - ? and ${UNREFERENCED}) as expired_stages
        from photos f left join photo_details d on f.sequence = d.photo_sequence where f.pixels is not null`,
-  ).first();
+  ).bind(GC_MIN_AGE).first();
 }
 
 export async function discardPhotoStages(db, limit) {
@@ -169,15 +170,16 @@ export async function discardPhotoStages(db, limit) {
   return { totals: { expired: expired.meta.changes }, done: expired.meta.changes < limit };
 }
 
-export async function sweepPhotoObjects(db, bucket, cursor, limit) {
+export async function sweepPhotoObjects(db, bucket, cursor, limit, { countOnly = false } = {}) {
   const listed = await bucket.list({ prefix: PHOTO_OBJECT_PREFIX, cursor, limit });
-  const totals = { examined: listed.objects.length, removed: 0 };
+  let unreferenced = 0;
   for (const { key } of listed.objects) {
     if (!KEY.test(key)) continue;
     if (await db.prepare("select 1 from photo_objects where object_key = ?").bind(key).first()) continue;
     // Without an intent this UUID can never be published, even if a delayed PUT finishes later.
-    await bucket.delete(key);
-    totals.removed++;
+    if (!countOnly) await bucket.delete(key);
+    unreferenced++;
   }
+  const totals = { examined: listed.objects.length, [countOnly ? "pending" : "removed"]: unreferenced };
   return { totals, next: listed.truncated ? listed.cursor : null, done: !listed.truncated };
 }

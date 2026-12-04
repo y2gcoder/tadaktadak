@@ -114,6 +114,9 @@ node scripts/decoration-flow.mjs "$base" || fail "트리 장식 여정 점검 �
 node scripts/gift-flow.mjs "$base" "$mode" || fail "선물 여정 점검 실패"
 node scripts/room-management-flow.mjs "$base" "$mode" || fail "방장 관리 여정 점검 실패"
 node scripts/photo-storage-flow.mjs "$base" "$state" || fail "사진 저장소 이전 점검 실패"
+if [[ $mode == preview ]]; then
+  node scripts/photo-recovery-flow.mjs || fail "사진 저장소 복구 훈련 실패"
+fi
 node scripts/photo-flow.mjs "$base" "$state" || fail "사진 액자 여정 점검 실패"
 
 # 검사하는 동안 응답한 것이 끝까지 이 서버였는지 확인한다.
