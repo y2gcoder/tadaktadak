@@ -3,12 +3,14 @@ import { NAME_MAX_LENGTH, normalizeRoomCode, type MyRoomsResponse } from "../../
 import { Field } from "../../components/Field";
 import { PixelMenuIcon, type PixelMenuIconKind } from "../../components/PixelMenuIcon";
 import { api } from "../../lib/api";
+import { kakaoInApp } from "../../lib/in-app-browser";
 import { consumeInviteCode } from "../../lib/invite-link";
 import { describeFailure, type FailureMessage } from "../../lib/messages";
 import { navigate, roomPath } from "../../lib/router";
 import { enterFreshRoom } from "../reentry/fresh-entry";
 import { ReentryForm } from "../reentry/ReentryForm";
 import "./entry.css";
+import { KakaoNotice } from "./KakaoNotice";
 import { christmasCountdown, TitleScene } from "./TitleScene";
 
 // 입장 화면: 이 브라우저가 이미 참여한 방으로 이어 들어가기, 입장 코드로 새로 들어가기, 다른 브라우저에서 개인 코드로 다시 들어가기, 새 방 만들기.
@@ -237,6 +239,11 @@ function MyRooms({ rooms }: { rooms: MyRoomsResponse["rooms"] }) {
       </ul>
       <div className="entry-note">
         <p className="hint">다른 휴대폰이나 브라우저에서는 이 목록이 보이지 않아요. 그때는 개인 코드가 필요해요.</p>
+        {kakaoInApp() ? (
+          <p className="hint">
+            Safari나 Chrome에서 이어 쓰려면 지금 방에 들어가 방 메뉴의 ‘내 개인 코드’를 복사해 두세요.
+          </p>
+        ) : null}
         <JumpLink target="entry-reenter">개인 코드로 다시 들어가기</JumpLink>
       </div>
     </section>
@@ -252,6 +259,7 @@ function JoinForm() {
   const [codeHint, setCodeHint] = useState<string | null>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const [inApp] = useState(kakaoInApp);
 
   useLayoutEffect(() => {
     // 부모의 해시 구역 이동보다 먼저 주소를 정리한다. 같은 문서에서 새 초대 링크를 열 때도 적용한다.
@@ -290,6 +298,7 @@ function JoinForm() {
     <section id="entry-join" className="card" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>입장 코드로 들어가기</h2>
       <p className="hint">처음 들어가는 방이면 받은 입장 코드와 이름을 넣어 주세요.</p>
+      {inApp ? <KakaoNotice inApp={inApp} code={code} /> : null}
       <form aria-labelledby={`${id}-title`} method="post" onSubmit={submit}>
         <Field
           id={`${id}-code`}

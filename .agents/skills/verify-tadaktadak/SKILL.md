@@ -23,6 +23,7 @@ H=.agents/skills/verify-tadaktadak/scripts/clock.sh
 | 카드 두 브라우저 여정(입장 화면부터, 자동) | `node .agents/skills/verify-tadaktadak/scripts/card-browsers.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 입장 화면 처음 방문·재방문, 320×568·390×844(자동) | `node .agents/skills/verify-tadaktadak/scripts/entry-browsers.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(시각은 건드리지 않는다) |
 | 첫 입장 환영창, 복사·건너뛰기·재입장(Chromium·WebKit) | [첫 입장 환영창 검증](features/entry-reentry.md#첫-입장-환영창-검증)의 `welcome-engines.mjs` | 위 시각 고정 서버 |
+| 카카오톡 인앱 재입장: 첫 입장 전 이동·개인 코드로 기본 브라우저 잇기·충돌·분실·내보내기(Chromium·WebKit) | [카카오톡 인앱 재입장 검증](features/entry-reentry.md#카카오톡-인앱-재입장-검증)의 `kakao-reentry-engines.mjs` | 위 시각 고정 서버 |
 | 카드·선물 작성 화면(크기·입력 방식·키보드 근사·재전송·마감 레이아웃, 자동) | `node .agents/skills/verify-tadaktadak/scripts/compose-browsers.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 작성 창 작은 화면을 WebKit·Chromium에서(자동) | `PLAYWRIGHT_CORE=<playwright-core 디렉터리> node .agents/skills/verify-tadaktadak/scripts/compose-engines.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 선물 두 브라우저 여정(자동) | `node scripts/gift-browsers.mjs <base> <clock-file> <캡처-디렉터리>` | 위 시각 고정 서버 |

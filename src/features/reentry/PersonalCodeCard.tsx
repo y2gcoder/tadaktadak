@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { api, ApiFailure } from "../../lib/api";
+import { kakaoInApp } from "../../lib/in-app-browser";
 import { CopyCodeButton } from "../room/CopyCodeButton";
 
 type Load = { state: "loading" } | { state: "ready"; code: string } | { state: "unavailable" } | { state: "error" };
@@ -10,6 +11,7 @@ export function PersonalCodeCard({ roomId, welcomeDescriptionId }: { roomId: str
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [shown, setShown] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [inApp] = useState(kakaoInApp);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -38,6 +40,11 @@ export function PersonalCodeCard({ roomId, welcomeDescriptionId }: { roomId: str
           브라우저에서는 처음 화면의 "개인 코드로 다시 들어가기"에 이 코드만 넣으면 돼요. 방 입장 코드가 바뀌어도 쓸 수 있어요.
         </p>
       )}
+      {inApp ? (
+        <p className="hint">
+          Safari나 Chrome에서 이어 쓰려면 개인 코드를 복사한 뒤 카카오톡 메뉴로 이 방을 그 브라우저에서 열고, 나오는 칸에 붙여넣으세요.
+        </p>
+      ) : null}
       {load.state === "loading" ? <p role="status">개인 코드를 불러오는 중…</p> : null}
       {load.state === "unavailable" ? (
         <p>이 브라우저에서는 개인 코드를 볼 수 없어요. 처음 코드를 받은 브라우저에서 확인해 주세요.</p>
