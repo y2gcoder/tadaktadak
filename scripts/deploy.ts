@@ -8,8 +8,8 @@
 //                                   wrangler d1 list --json 결과에서 운영 설정의 D1 ID가 tadaktadak D1 하나와 정확히 같은지 확인한다.
 //   node scripts/deploy.ts photo-guard <config> <before|after> <D1 위치 옵션>  R2 없이 배포해도 안전한지 D1에서 확인한다.
 //   node scripts/deploy.ts deployed <wrangler-output-file>
-//                                   wrangler deploy의 출력 파일(WRANGLER_OUTPUT_FILE_PATH)에서 새 버전이 기대한 workers.dev 주소
-//                                   하나를 대상으로 기록했는지 확인한다.
+//                                   wrangler deploy의 출력 파일(WRANGLER_OUTPUT_FILE_PATH)에서 새 버전이 기대한 workers.dev 주소와
+//                                   합성 점검 Cron 일정만 대상으로 기록했는지 확인한다.
 //   node scripts/deploy.ts health   공개 도메인과 workers.dev의 앱 셸(GET /), D1(GET /api/health)을 확인한다(쓰기 없음).
 // 입력(환경 변수): GITHUB_REF, GITHUB_EVENT_NAME, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, CLOUDFLARE_PHOTO_R2_BUCKET, WORKERS_DEV_URL.
 // 계정·D1 ID는 비밀이 아니지만 공개 저장소의 Actions 기록에 남기지 않으려고 길이만 출력한다. API 토큰은 읽지 않는다.
@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PHOTO_STORAGE_STATE_SQL, photoR2Required } from "../shared/photo-storage.ts";
 
 // wrangler.jsonc에 둔 운영 대상. 바꾸면 이 값과 README의 배포 절을 함께 고친다.
 export const WORKER_NAME = "tadaktadak";
@@ -27,6 +28,8 @@ export const D1_DATABASE_NAME = "tadaktadak";
 export const PHOTO_R2_BINDING = "PHOTO_DETAILS";
 export const LOCAL_PHOTO_R2_BUCKET = "tadaktadak-photos-local";
 export const MAIN_REF = "refs/heads/main";
+// wrangler.jsonc의 triggers.crons(합성 점검, worker/synthetic-check.ts). 배포는 이 일정으로 기존 Cron 트리거를 바꾼다.
+export const SYNTHETIC_CHECK_CRONS = ["*/5 * * * *"];
 const PUBLIC_SITE_URL = "https://tadaktadak.app";
 
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
@@ -106,6 +109,7 @@ type WorkerConfig = {
   d1_databases?: D1Binding[];
   kv_namespaces?: unknown[];
   r2_buckets?: unknown[];
+  triggers?: { crons?: unknown };
   [key: string]: unknown;
 };
 
@@ -133,6 +137,10 @@ export function checkBuiltConfig(config: WorkerConfig, configDir: string): void 
       !("bucket_name" in r2[0]) || r2[0].bucket_name !== LOCAL_PHOTO_R2_BUCKET ||
       Object.keys(r2[0]).length !== 2) {
     fail("빌드한 R2에는 PHOTO_DETAILS 로컬 바인딩 하나만 있어야 합니다");
+  }
+  const crons = config.triggers?.crons;
+  if (!Array.isArray(crons) || crons.length !== SYNTHETIC_CHECK_CRONS.length || crons.some((cron, i) => cron !== SYNTHETIC_CHECK_CRONS[i])) {
+    fail(`Cron 트리거가 합성 점검 일정(${SYNTHETIC_CHECK_CRONS.join(", ")})과 다릅니다`);
   }
   const d1 = config.d1_databases ?? [];
   if (d1.length !== 1) fail(`D1 바인딩이 하나가 아닙니다: ${d1.length}개`);
@@ -181,9 +189,6 @@ const PHOTO_SCHEMA_SQL = `select
   exists(select 1 from sqlite_schema where type = 'table' and name = 'photo_storage') as storage_table,
   exists(select 1 from sqlite_schema where type = 'table' and name = 'photo_objects') as objects_table,
   exists(select 1 from sqlite_schema where type = 'index' and tbl_name = 'photos' and name = 'photos_detail_key') as detail_index`;
-const PHOTO_STATE_SQL = `select r2_writes, write_generation,
-  exists(select 1 from photos where detail_key is not null) as has_references
-  from photo_storage where singleton = 1`;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -202,12 +207,9 @@ export function checkPhotoStorage(query: (sql: string) => unknown, beforeMigrati
   const schema = [storage_table, objects_table, detail_index];
   if (beforeMigrations && schema.every((value) => value === 0)) return "legacy";
   if (!schema.every((value) => value === 1)) fail("사진 저장소 확장 스키마를 확인하지 못했습니다");
-  const { r2_writes, write_generation, has_references } = queryRow(query(PHOTO_STATE_SQL));
-  if ((r2_writes !== 0 && r2_writes !== 1) || (has_references !== 0 && has_references !== 1) ||
-      typeof write_generation !== "number" || !Number.isSafeInteger(write_generation) || write_generation < 0) {
-    fail("사진 저장 모드 또는 활성화 이력을 확인하지 못했습니다");
-  }
-  if (r2_writes || write_generation || has_references) {
+  const required = photoR2Required(queryRow(query(PHOTO_STORAGE_STATE_SQL)));
+  if (required === null) fail("사진 저장 모드 또는 활성화 이력을 확인하지 못했습니다");
+  if (required) {
     fail("R2 활성화 이력 또는 사진 참조가 있어 CLOUDFLARE_PHOTO_R2_BUCKET 없이 배포할 수 없습니다");
   }
   return "d1";
@@ -258,6 +260,7 @@ export function checkDeploymentsReadable(file: string): void {
 type OutputEntry = { type?: string; worker_name?: string | null; version_id?: string | null; targets?: string[] };
 
 // wrangler deploy는 대시보드에서 바뀐 설정 확인 등으로 업로드를 멈춰도 0으로 끝날 수 있어 출력 파일의 결과로 판정한다.
+// 대상은 workers.dev 주소와 Cron 일정("schedule: <식>")이다. 일정 등록이 실패하면 wrangler가 오류로 끝나고 대상에서도 빠진다.
 export function checkDeployed(outputFile: string, url: string): string {
   const entries = readFileSync(outputFile, "utf8")
     .split("\n")
@@ -268,8 +271,11 @@ export function checkDeployed(outputFile: string, url: string): string {
   const [entry] = entries;
   if (entry.worker_name !== WORKER_NAME) fail(`배포한 Worker가 ${WORKER_NAME}가 아닙니다: ${String(entry.worker_name)}`);
   if (!entry.version_id) fail("새 버전이 배포되지 않았습니다(version_id 없음)");
-  const targets = entry.targets ?? [];
-  if (targets.length !== 1 || targets[0] !== url) fail(`배포 주소가 WORKERS_DEV_URL과 다릅니다: ${JSON.stringify(targets)}`);
+  const targets = [...(entry.targets ?? [])].sort();
+  const expected = [url, ...SYNTHETIC_CHECK_CRONS.map((cron) => `schedule: ${cron}`)].sort();
+  if (targets.length !== expected.length || targets.some((target, i) => target !== expected[i])) {
+    fail(`배포 대상이 WORKERS_DEV_URL과 합성 점검 일정이 아닙니다: ${JSON.stringify(entry.targets ?? [])}`);
+  }
   return entry.version_id;
 }
 
@@ -316,7 +322,7 @@ async function main(argv: string[], env: Env): Promise<void> {
   const [command, arg] = argv;
   if (command === "config") {
     const { url } = prepare(env, built, production);
-    console.log(`ok    빌드 설정 확인: Worker ${WORKER_NAME}, D1 ${D1_BINDING}(${D1_DATABASE_NAME}), R2 바인딩 ${env.CLOUDFLARE_PHOTO_R2_BUCKET?.trim() ? "설정" : "생략"}, workers.dev 유지, KV·routes 없음`);
+    console.log(`ok    빌드 설정 확인: Worker ${WORKER_NAME}, D1 ${D1_BINDING}(${D1_DATABASE_NAME}), R2 바인딩 ${env.CLOUDFLARE_PHOTO_R2_BUCKET?.trim() ? "설정" : "생략"}, workers.dev 유지, Cron ${SYNTHETIC_CHECK_CRONS.join(", ")}, KV·routes 없음`);
     console.log(`ok    ${production} 작성: account_id ${env.CLOUDFLARE_ACCOUNT_ID?.trim().length}자, database_id ${env.CLOUDFLARE_D1_DATABASE_ID?.trim().length}자`);
     console.log(`ok    배포 주소 ${url}`);
     if (env.GITHUB_OUTPUT) writeFileSync(env.GITHUB_OUTPUT, `url=${url}\npublic_url=${PUBLIC_SITE_URL}\nconfig=${production}\n`, { flag: "a" });

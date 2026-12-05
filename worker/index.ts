@@ -9,6 +9,7 @@ import { routePhotos } from "./photos";
 import { getPersonalCode, reenterRoom } from "./reentry";
 import { routeRoomManagement } from "./room-management";
 import { createRoom, getRoom, joinRoom, listMyRooms } from "./rooms";
+import { scheduledCheck } from "./synthetic-check";
 
 const CARDS_PATH = /^\/api\/rooms\/([^/]+)\/cards$/;
 const CARD_PATH = /^\/api\/rooms\/([^/]+)\/cards\/([^/]+)$/;
@@ -61,6 +62,11 @@ export default {
 
     // 화면 경로는 정적 자산과 SPA 대체(index.html)가 처리하므로 Worker까지 오지 않는다.
     return new Response(null, { status: 404 });
+  },
+
+  // Cron 트리거(5분)의 D1·사진 R2 합성 점검. 실패만 로그로 남긴다(worker/synthetic-check.ts).
+  async scheduled(_controller, env) {
+    await scheduledCheck(env);
   },
 } satisfies ExportedHandler<Env>;
 
