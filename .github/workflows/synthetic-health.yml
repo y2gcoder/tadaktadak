@@ -1,7 +1,8 @@
 # 운영 합성 확인(읽기 전용, 1단계): 5분마다 공개 주소의 GET /api/health를 확인한다. 판정은 scripts/synthetic-health.sh.
 # 첫 점검이 실패하면 같은 실행 안에서 5분 뒤 다시 보고, 둘 다 실패일 때만 실행을 실패로 끝낸다(GitHub 실패 알림).
-# 저장소 secret ALERT_SLACK_WEBHOOK_URL(Slack Incoming Webhook)이 있으면 실패 때 한 줄을 보낸다. 없으면 건너뛴다.
-# 공개 저장소라 실행 로그도 공개된다. 시각·HTTP 상태·판정만 남기고 응답 본문·헤더·secret은 출력하지 않는다.
+# 저장소 secret ALERT_SLACK_WEBHOOK_URL(Slack Incoming Webhook)이 있으면 2회 연속 실패 때만 한 줄을 보낸다. 없으면 건너뛴다.
+# 공개 저장소라 실행 로그도 공개된다. 판정 스크립트 출력과 실행 요약에는 시각·HTTP 상태·판정만 남기고 응답 본문·헤더·secret은
+# 출력하지 않는다. 공개 운영 주소는 Runner가 보여 주는 job env에 나온다.
 # 일정은 기본 브랜치에서만 돈다. 공개 저장소에 60일 동안 활동이 없으면 GitHub가 일정을 끈다(docs/photo-recovery.md).
 name: synthetic-health
 
@@ -13,7 +14,7 @@ on:
 permissions:
   contents: read
 
-# 앞 실행이 재확인 대기 중이면 다음 일정은 기다린다(겹쳐 돌지 않는다).
+# 겹쳐 돌지 않는다. 실행 중 1개와 대기 1개까지만 유지되고, 그 사이 새 일정이 오면 기존 대기 실행은 취소된다.
 concurrency:
   group: synthetic-health
   cancel-in-progress: false
@@ -35,7 +36,8 @@ jobs:
         id: health
         run: bash scripts/synthetic-health.sh "$SYNTHETIC_HEALTH_URL"
       - name: Slack 알림
-        if: failure() && steps.health.outcome == 'failure'
+        # 사용법 오류(종료 코드 2)나 기록 실패가 아니라, 판정 스크립트가 2회 연속 실패를 기록했을 때만 보낸다.
+        if: failure() && steps.health.outputs.result == 'fail'
         env:
           ALERT_SLACK_WEBHOOK_URL: ${{ secrets.ALERT_SLACK_WEBHOOK_URL }}
         run: |
