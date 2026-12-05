@@ -28,10 +28,11 @@ Workers & Pages → `tadaktadak` → Observability에서 버전·시간대를 �
 | 상세 요청이 `503 photo_unavailable`, `photo_r2_failed`의 `operation=read` | `binding_missing`이면 배포의 `PHOTO_DETAILS` 바인딩, `object_unavailable`이면 R2 읽기·객체 유무·실제 SHA-256 |
 | 업로드가 `503 photo_unavailable`, `photo_r2_failed`의 `operation=write` | `binding_missing`이면 바인딩, `request_failed`이면 R2 쓰기 및 조건부 쓰기 결과 |
 | 업로드 503에 위 R2 로그가 없음 | 쓰기 모드 변경·후보 만료와 겹쳤는지 확인한 뒤 같은 ID로 재시도 |
+| `synthetic_check_failed`(Cron 합성 점검) | `check=d1`이면 D1 바인딩·D1 지표·사진 저장 상태 행, `check=r2`의 `binding_missing`이면 배포의 `PHOTO_DETAILS` 바인딩, `request_failed`이면 R2 상태·지표, `check=worker`면 Worker 오류 |
 
-애플리케이션이 기록하는 사진 오류 이벤트의 필드는 `event`와 `operation`·`reason` 또는 `event`와 `method`다. 기존 설정에서 호출 로그와 트레이스는 꺼져 있고 URL 쿼리 문자열은 제거된다. 2026-12-05 훈련에서 저장된 `photo_r2_failed` 이벤트를 열어 보니 앱 필드(`level`·`event`·`operation`·`reason`) 외에 Cloudflare가 붙인 `$workers`(Worker 이름·버전, 이벤트 종류, 요청 메서드·URL·경로)와 `$metadata`(요청·트레이스 식별자, 트리거, 시각, 수준, 오류, 계정 등)가 있었고, 요청 헤더·쿠키·IP 필드는 없었다(관측). 같은 이벤트의 URL·경로·트리거에서 방 ID와 사진 ID 자리는 `REDACTED`로 표시됐다(관측). Cloudflare 문서는 Tail 이벤트의 URL에서 ID 모양 문자열을 기본으로 가린다고 적지만 저장 로그에 대한 설명은 아니다. [Tail 처리기](https://developers.cloudflare.com/workers/runtime-apis/handlers/tail/) 이 가림은 ID 모양 판별에 기대므로 사진 API 경로에는 ID가 아닌 식별 가능한 문자열(이름·코드 등)을 넣지 않는다. 공유 기록에는 집계와 판정만 남긴다. 데이터가 적거나 사용이 없는 시간에는 합성 점검으로 읽기와 쓰기를 직접 확인한다.
+애플리케이션이 기록하는 사진 오류 이벤트의 필드는 `event`와 `operation`·`reason` 또는 `event`와 `method`다. 기존 설정에서 호출 로그와 트레이스는 꺼져 있고 URL 쿼리 문자열은 제거된다. 2026-12-05 훈련에서 저장된 `photo_r2_failed` 이벤트를 열어 보니 앱 필드(`level`·`event`·`operation`·`reason`) 외에 Cloudflare가 붙인 `$workers`(Worker 이름·버전, 이벤트 종류, 요청 메서드·URL·경로)와 `$metadata`(요청·트레이스 식별자, 트리거, 시각, 수준, 오류, 계정 등)가 있었고, 요청 헤더·쿠키·IP 필드는 없었다(관측). 같은 이벤트의 URL·경로·트리거에서 방 ID와 사진 ID 자리는 `REDACTED`로 표시됐다(관측). Cloudflare 문서는 Tail 이벤트의 URL에서 ID 모양 문자열을 기본으로 가린다고 적지만 저장 로그에 대한 설명은 아니다. [Tail 처리기](https://developers.cloudflare.com/workers/runtime-apis/handlers/tail/) 이 가림은 ID 모양 판별에 기대므로 사진 API 경로에는 ID가 아닌 식별 가능한 문자열(이름·코드 등)을 넣지 않는다. 공유 기록에는 집계와 판정만 남긴다. 사용이 없는 시간에는 아래 Cron 합성 점검이 D1과 R2의 응답을 확인한다. 사진 쓰기는 승인된 합성 방에서 직접 확인한다.
 
-시즌 중 알림은 같은 사진 실패 경로의 로그가 15분 동안 3건 이상이거나 합성 확인이 5분 간격으로 2회 연속 실패하면 담당자에게 알리는 것이다. 한 건도 바로 조회할 수 있고, 바인딩 누락·데이터 불일치가 합성 점검에서 확인되면 추가 발생을 기다리지 않고 확인한다. 요청이 적어 비율이 크게 출렁이는 점과 한 번의 재시도로 끝나는 오류를 고려했다. 배포 직후와 크리스마스 자정 전후에는 운영 당번이 합성 점검을 확인한다. 담당자 제안은 저장소 운영자(`@y2gcoder`), 부재 시 백업 담당자와 통지 수단은 시즌 전에 지정한다. 운영 모니터의 실제 발송과 합성 확인이 검증되기 전에는 당번이 직접 로그와 합성 경로를 점검한다.
+시즌 중 알림은 같은 사진 실패 경로의 로그가 15분 동안 3건 이상이거나 5분 간격 합성 점검의 실패 로그가 15분 안에 2건 이상이면(사이에 성공이 끼어도) 담당자에게 알리는 것이다. 한 건도 바로 조회할 수 있고, 바인딩 누락·데이터 불일치가 합성 점검에서 확인되면 추가 발생을 기다리지 않고 확인한다. 요청이 적어 비율이 크게 출렁이는 점과 한 번의 재시도로 끝나는 오류를 고려했다. 배포 직후와 크리스마스 자정 전후에는 운영자가 합성 점검 결과를 직접 확인한다. 담당자는 저장소 운영자(`@y2gcoder`)다. 별도 백업 담당자는 없다. 운영자 본인이 유일한 담당자이며 부재 중에는 대응이 늦어진다. 운영 모니터의 실제 발송이 검증되기 전에는 운영자가 직접 로그와 합성 경로를 점검한다.
 
 로그 알림은 Cloudflare Monitors(베타)의 Threshold 모니터로 둔다. 모니터는 SQL API 쿼리를 정해진 주기로 평가해 조건을 만족하면 알린다. [Monitors](https://developers.cloudflare.com/notifications/monitors/) 이 계정에서 Monitors와 Workers Logs 데이터셋을 쓸 수 있고, Query builder의 필터 목록에는 앱 필드가 나오지 않아 Custom SQL을 썼다(관측). 실패 경로마다 `event`·`operation` 값을 바꿔 모니터를 하나씩 만든다.
 
@@ -49,9 +50,45 @@ SQL 안에 `timestamp` 조건을 넣으면 422로 거절됐다(관측). 시간 �
 
 저장 로그 훈련은 배포된 훈련 Worker를 호출해야 한다. `wrangler dev --remote` 미리보기의 로그는 Workers Logs에 저장되지 않는다. 고정한 Wrangler 4.164.0이 미리보기 업로드에서 observability 설정을 빼기 때문이다(소스 확인). 훈련에서는 로컬 `wrangler dev`로 띄운 호출용 Worker가 원격 서비스 바인딩으로 훈련 Worker를 불렀다. 공개 경로·배포·설정 변경 없이 합성 방의 사진 상세를 세 번 실패시켜 `photo_r2_failed`(`read`, `object_unavailable`) 3건이 저장된 것을 대시보드에서 확인했다(관측). [서비스 바인딩](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/)
 
-2026-12-05에 운영 Worker용 모니터 4개를 같은 SQL 형태와 설정, 반복 알림 1시간, 같은 수신처로 만들었다. `photo_r2_failed`의 `read`·`write`(`tadaktadak-photo-r2-read-15m-3`, `tadaktadak-photo-r2-write-15m-3`)와 `photo_request_failed`(`tadaktadak-photo-request-failed-15m-3`), `d1_health_check_failed`(`tadaktadak-d1-health-failed-15m-3`)이고, 뒤의 두 개에는 `operation` 조건이 없다. 생성 화면 미리보기에서 최근 1시간 결과는 0이었고, 운영 로그로 실제 발송은 시험하지 않았다(관측). 사진 실패 로그(`photo_r2_failed`, `photo_request_failed`)는 아직 운영에 배포되지 않아 사진 모니터 3개는 배포 전까지 이벤트를 받지 못한다. 훈련 모니터는 삭제했다. 남은 일은 운영 배포, 합성 점검과 함께 운영 모니터의 실제 발송 확인, GitHub Actions 합성 확인(5분 간격 2회), 백업 담당자 지정, 훈련 Worker와 격리 D1·R2 정리다.
+2026-12-05에 운영 Worker용 모니터 4개를 같은 SQL 형태와 설정, 반복 알림 1시간, 같은 수신처로 만들었다. `photo_r2_failed`의 `read`·`write`(`tadaktadak-photo-r2-read-15m-3`, `tadaktadak-photo-r2-write-15m-3`)와 `photo_request_failed`(`tadaktadak-photo-request-failed-15m-3`), `d1_health_check_failed`(`tadaktadak-d1-health-failed-15m-3`)이고, 뒤의 두 개에는 `operation` 조건이 없다. 생성 화면 미리보기에서 최근 1시간 결과는 0이었고, 운영 로그로 실제 발송은 시험하지 않았다(관측). 같은 날 `main`의 `94dec64`(#85·#86 병합)를 운영에 배포해 사진 실패 로그도 운영에서 남는다. 훈련 모니터는 삭제했다.
 
-합성 확인 1단계는 읽기 전용이다. GitHub Actions [`synthetic-health`](../.github/workflows/synthetic-health.yml)가 5분마다(`2-59/5 * * * *`) 공개 주소의 `GET /api/health`를 확인한다. 응답이 끝까지 전송되고 HTTP 200이며 본문이 표준 JSON(`JSON.parse`) 객체 하나이고 `ok`가 `true`면 정상이다. 첫 점검이 실패하면 같은 실행 안에서 5분 뒤 다시 확인하고, HTTP 점검이 둘 다 실패일 때 실행을 실패로 끝낸다(curl·node가 없는 등의 준비 오류도 실행 실패다). GitHub는 일정을 마지막으로 바꾼 사람에게, 꺼진 일정을 다시 켰다면 다시 켠 사람에게 실패 알림을 보내며, 받는 방식은 그 사람의 알림 설정을 따른다. 저장소 secret `ALERT_SLACK_WEBHOOK_URL`에 Slack Incoming Webhook 주소를 등록하면 2회 연속 실패 때 Slack에도 한 줄을 보낸다(선택). Slack 단계는 판정 스크립트가 남긴 실행 출력으로 2회 연속 실패를 알아보므로, 그 출력 기록이 실패하면 Slack 알림은 생략되고 GitHub 실패 알림만 남는다. 실행 로그는 공개되므로 판정 스크립트 출력과 실행 요약에는 시각·HTTP 상태·판정만 남긴다. GitHub 일정은 혼잡할 때 늦거나 빠질 수 있다. 실행은 겹치지 않으며 실행 중 1개와 대기 1개까지만 유지되고, 그 사이 새 일정이 오면 기존 대기 실행은 취소된다. 공개 저장소에 60일 동안 활동이 없으면 일정이 꺼지므로 시즌 전 점검에서 워크플로가 켜져 있는지 확인한다. [schedule 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) · [실행 알림](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs) · [동시 실행](https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency) 같은 판정은 `bash scripts/synthetic-health.sh <base-url>`로 로컬에서 재현하고, `SYNTHETIC_RECHECK_SECONDS`로 재확인 대기를 줄일 수 있다. 남은 일은 Slack secret 등록(선택)과 2단계다. 2단계는 승인된 합성 방에서 사진 읽기·쓰기를 확인하며, 운영 쓰기라 별도 승인이 필요하다.
+### Cron 합성 점검
+
+요청이 없는 시간의 장애는 운영 Worker의 [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/)(`*/5 * * * *`, UTC)가 잡는다. 처리기 [`worker/synthetic-check.ts`](../worker/synthetic-check.ts)는 D1 쿼리 1회로 사진 저장 상태 행을 읽는다. 배포 가드와 같은 규칙([`shared/photo-storage.ts`](../shared/photo-storage.ts))으로 R2가 필요한 상태(R2 쓰기 모드, 활성화 이력, R2 참조 중 하나)일 때만 사진 R2에 고정 키 `synthetic-check/absent`의 HEAD를 1회 보낸다. 사진 객체(`photos/v2/`) 밖의 없는 키라 사용자 데이터를 읽지 않고, 쓰기 점검은 하지 않는다. 성공하면 로그를 남기지 않는다. 실패하면 사용자 요청 이벤트와 섞이지 않게 `synthetic_check_failed` 한 건을 `check`(`d1`·`r2`·`worker`)와 `reason`(`binding_missing`·`request_failed`)으로 남긴다. D1 오류·10초 시간 초과·예상 밖 상태는 `d1`, R2가 필요한데 바인딩이 없으면 `r2`의 `binding_missing`, HEAD 오류·시간 초과는 `r2`의 `request_failed`다. D1을 읽지 못하면 R2가 필요한지 알 수 없으므로 R2는 보지 않는다. 그래서 한 번 실행에 최대 1건이다. 점검 밖의 예외도 `worker` 한 건으로 남기고 처리기는 예외 없이 끝난다. 원본 예외 메시지·키 이름·ID는 남기지 않는다. 배포(`scripts/deploy.ts`)는 빌드 설정의 Cron이 이 일정 그대로인지, `wrangler deploy` 결과의 대상이 `workers.dev` 주소와 `schedule: */5 * * * *`인지 확인한다. Wrangler로 배포하면 대시보드에서 따로 만든 Cron은 설정 파일의 일정으로 바뀐다.
+
+이 점검은 Worker가 실행되는 한에서 D1 상태 조회와 R2 응답을 본다. Cloudflare 전체나 Cron 실행 자체가 멈추면 로그가 없어 알림도 없다. 공개 경로·정적 자산·커스텀 도메인, 실제 사진 객체의 바이트, R2 쓰기, `photo_request_failed` 경로도 보지 않는다. 고정 키 HEAD는 연결된 버킷에 닿는지만 보므로 다른 정상 버킷이 잘못 연결돼도 정상으로 보이며, 그 경우는 실제 사진 읽기(사용자 요청의 `photo_r2_failed` 모니터나 수동 점검)에서 잡힌다. 이 범위는 아래 GitHub 보조 확인과 사용자 요청 로그 모니터가 맡는다.
+
+모니터는 배포 뒤 아래 설정으로 만든다(생성은 운영자 몫). 다른 모니터와 같이 1분마다 평가, `Average over 15m`, 반복 알림 1시간, 같은 수신처를 쓰고 임계값은 `>= 0.12`다. 조건은 연속 실패가 아니라 15분 안의 실패 로그 2건이다. 15분 창에 5분 간격 실행이 최대 3번 들어가므로 실패 2건이면 2/15(약 0.13)로 울리고 1건(약 0.07)은 울리지 않는다. 실패 사이에 성공이 한 번 낀 경우(10분 간격 2건)도 같은 창에 들어 울린다. 장애가 시작된 뒤 첫 실행까지 최대 5분, 두 번째 실패까지 5분, 훈련에서 잰 로그 뒤 도착 시간(약 6분)을 더해 알림까지 약 11~16분으로 추정한다.
+
+```sql
+SELECT COUNT(*) AS value
+FROM logs.workersLogs
+WHERE scriptName = '<Worker 이름>'
+  AND attributes['event'] = 'synthetic_check_failed'
+```
+
+한도는 2026-12-05에 공식 문서로 확인했다. Workers Free는 계정당 Cron Trigger 5개, Cron 호출당 CPU 10ms(Paid는 기본 30초), 벽시계 시간 15분이다. CPU에는 D1·R2 응답 대기가 들어가지 않는다. [Workers 한도](https://developers.cloudflare.com/workers/platform/limits/) 5분 간격은 하루 288회다. D1 상태 쿼리는 로컬에서 한 번에 `rows_read` 2였고(기본 키와 `photos_detail_key` 부분 인덱스), 하루 수백 행으로 Free의 하루 500만 행에 비해 작다. Free는 2026-09-01부터 하루 행 한도를 넘으면 쿼리가 실패하며, 그때는 이 점검도 `d1` 실패로 알린다. [D1 가격](https://developers.cloudflare.com/d1/platform/pricing/) · [D1 무료 한도 적용](https://developers.cloudflare.com/changelog/post/2026-09-01-d1-free-tier-limit-enforcement/) R2 HEAD는 Class B 작업이며 Free에 월 1천만 건이 포함된다. R2가 필요한 상태에서 월 약 8,900건이다. [R2 가격](https://developers.cloudflare.com/r2/pricing/) 로그는 2026-12-01부터 Observability 요금을 따른다. Free는 하루 0.5GB까지 수집하고 넘으면 그날 수집을 멈추므로, 그동안의 실패 로그는 알림으로 이어지지 않는다. 이 점검은 실패 때만 하루 최대 288건을 남긴다. [Observability 가격](https://developers.cloudflare.com/observability/pricing/) 문서로 확정하지 못한 것은 배포 뒤 확인한다.
+
+- 배포 토큰(Worker 단위 `Editor`)으로 Cron 일정 등록이 되는지. 일정 수정 API 명세는 Workers 단위 `Editor` 토큰 권한을 허용하지만 실제 운영 토큰의 권한은 배포에서 확인한다. 일정 등록이 실패하면 새 버전이 올라간 뒤 `wrangler deploy`가 실패로 끝나므로 [README의 배포가 중간에 실패했을 때](../README.md#배포가-중간에-실패했을-때)를 따른다. [일정 수정 API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/schedules/methods/update/)
+- Cron 변경은 반영에 최대 15분이 걸리므로 그 뒤 첫 실행을 본다.
+- 계정의 Cron Trigger 수가 Free 한도 5개 안인지(다른 Worker 포함).
+- `invocation_logs: false`에서 Cron 호출의 `console.error`가 Workers Logs에 저장되는지와 그 `$workers.eventType` 값. 문서는 사용자 로그가 저장된다고만 적고 Cron과 호출 로그 꺼짐의 조합은 설명하지 않는다. Logpush의 Trace Events는 `scheduled`를 쓴다. [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) · [Trace Events](https://developers.cloudflare.com/logs/logpush/logpush-job/datasets/account/workers_trace_events/) 모니터 SQL은 이 값에 기대지 않는다.
+- Cron 호출이 Workers Free의 하루 요청 100,000건에 포함되는지(포함돼도 288건).
+- 대시보드의 Cron Events에 5분마다 `ok`가 쌓이는지, CPU 시간이 10ms 안인지. `ok`는 처리기 호출이 끝났다는 뜻일 뿐이다. 처리기는 실패해도 예외 없이 끝나므로 장애 판정은 `synthetic_check_failed` 로그로 본다.
+- 실패 로그 한 건이 저장되고 모니터 미리보기에서 값이 잡히는지. 운영에서 실패를 만드는 시험은 따로 승인받는다.
+
+로컬에서는 `mise run build` 뒤 `mise exec -- node scripts/synthetic-check-flow.mjs`가 빌드한 Worker의 scheduled 처리기를 독립 workerd D1·R2로 실행한다. 실행 중인 개발 서버에는 `curl "<base-url>/cdn-cgi/handler/scheduled?cron=*/5+*+*+*+*"`로 처리기를 부를 수 있다. [로컬 Cron 시험](https://developers.cloudflare.com/workers/configuration/cron-triggers/#test-cron-triggers-locally)
+
+### GitHub 보조 확인
+
+GitHub Actions [`synthetic-health`](../.github/workflows/synthetic-health.yml)는 Cloudflare 바깥에서 공개 주소를 보는 보조 확인이다. 5분마다(`2-59/5 * * * *`) 공개 주소의 `GET /api/health`를 확인하도록 두었지만, `main`에 병합된 2026-12-05T04:47Z 뒤 5시간 20분 동안 일정 실행이 0건이었고 수동 실행 1회만 성공했다(관측). GitHub 일정은 혼잡할 때 늦거나 빠질 수 있어(문서) 5분 간격 감시로 믿지 않는다. 판정은 응답이 끝까지 전송되고 HTTP 200이며 본문이 표준 JSON(`JSON.parse`) 객체 하나이고 `ok`가 `true`면 정상이다. 첫 점검이 실패하면 같은 실행 안에서 5분 뒤 다시 확인하고, HTTP 점검이 둘 다 실패일 때 실행을 실패로 끝낸다(curl·node가 없는 등의 준비 오류도 실행 실패다). GitHub는 일정을 마지막으로 바꾼 사람에게, 꺼진 일정을 다시 켰다면 다시 켠 사람에게 실패 알림을 보내며, 받는 방식은 그 사람의 알림 설정을 따른다. 저장소 secret `ALERT_SLACK_WEBHOOK_URL`은 등록했다. 값이 맞는지는 실제 2회 연속 실패 전까지 확인할 수 없다. Slack 단계는 판정 스크립트가 남긴 실행 출력으로 2회 연속 실패를 알아보므로, 그 출력 기록이 실패하면 Slack 알림은 생략되고 GitHub 실패 알림만 남는다. 실행 로그는 공개되므로 판정 스크립트 출력과 실행 요약에는 시각·HTTP 상태·판정만 남긴다. 실행은 겹치지 않으며 실행 중 1개와 대기 1개까지만 유지되고, 그 사이 새 일정이 오면 기존 대기 실행은 취소된다. 공개 저장소에 60일 동안 활동이 없으면 일정이 꺼지므로 시즌 전 점검에서 워크플로가 켜져 있는지 확인한다. [schedule 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) · [실행 알림](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs) · [동시 실행](https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency) 같은 판정은 `bash scripts/synthetic-health.sh <base-url>`로 로컬에서 재현하고, `SYNTHETIC_RECHECK_SECONDS`로 재확인 대기를 줄일 수 있다.
+
+### 남은 일
+
+- Cron 합성 점검의 운영 배포와 위 배포 뒤 확인 항목, `synthetic_check_failed` 모니터 생성.
+- 운영 모니터의 실제 발송 확인(운영에서 실패를 만드는 방법은 따로 승인).
+- 승인된 합성 방에서 사진 읽기·쓰기를 확인하는 합성 점검(운영 쓰기라 별도 승인).
+- 훈련 Worker와 격리 D1·R2 정리.
 
 ## 중단과 복구 순서
 
@@ -78,4 +115,4 @@ SQL 안에 `timestamp` 조건을 넣으면 422로 거절됐다(관측). 시간 �
 
 격리된 로컬 훈련에서 빌드한 Worker와 workerd D1·R2를 사용했다. D1 시점은 SQLite 백업을 별도 로컬 D1에 열어 재현했다. R2는 지점에 맞는 합성 바이트를 별도 파일에 저장하고 비어 있는 로컬 R2에 복원했다. 권한 거절, 지점 이후 쓰기 손실, 지점 이후 내보내기 재적용을 확인했다. 실행별 시간과 응답·바이트 판정은 스크립트에 출력된다. 고정 Wrangler의 로컬 SQL export를 빈 D1에 그대로 가져오는 시도는 `photos`를 읽는 시점에 참조 테이블 `photo_objects`가 없어 실패했다. 승인된 운영 사본의 추출·복원 경로는 별도 검증이 필요하다.
 
-로그 저장과 알림 수신은 계정의 격리 훈련 Worker에서 시험했다([장애 분류와 알림](#장애-분류와-알림)). 운영 데이터·버킷·권한 조회나 변경, 운영 백업, Cloudflare Time Travel, 배포, 운영 알림의 실제 발송, 운영 사본 삭제는 승인 후 검증할 항목이다.
+로그 저장과 알림 수신은 계정의 격리 훈련 Worker에서 시험했다([장애 분류와 알림](#장애-분류와-알림)). Cron 합성 점검은 로컬 workerd에서 R2 불필요·정상·D1 실패·R2 실패를 실행했다. 운영 데이터·버킷·권한 조회나 변경, 운영 백업, Cloudflare Time Travel, 운영 알림의 실제 발송, 운영 Cron 실행과 그 로그 저장, 운영 사본 삭제는 승인 후 검증할 항목이다.

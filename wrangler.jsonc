@@ -36,5 +36,8 @@
   // 운영 버킷 이름은 승인 뒤 배포 설정에만 넣는다. 이 이름은 로컬 개발·검증용이다.
   "r2_buckets": [
     { "binding": "PHOTO_DETAILS", "bucket_name": "tadaktadak-photos-local" }
-  ]
+  ],
+  // 5분마다 D1과 사진 R2를 직접 점검하고 실패만 로그로 남긴다(worker/synthetic-check.ts, docs/photo-recovery.md).
+  // 바꾸면 scripts/deploy.ts의 SYNTHETIC_CHECK_CRONS도 함께 고친다.
+  "triggers": { "crons": ["*/5 * * * *"] }
 }

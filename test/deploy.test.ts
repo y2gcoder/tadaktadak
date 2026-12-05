@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { checkD1Target, checkDeployed, checkDeploymentsReadable, checkOnce, checkPhotoStorage, DeployCheckError, prepare, waitHealthy, workersDevUrl } from "../scripts/deploy.ts";
+import { checkD1Target, checkDeployed, checkDeploymentsReadable, checkOnce, checkPhotoStorage, DeployCheckError, prepare, SYNTHETIC_CHECK_CRONS, waitHealthy, workersDevUrl } from "../scripts/deploy.ts";
 
 // 형식만 맞는 가짜 값. 실제 계정·D1·주소가 아니다.
 const FAKE = {
@@ -35,6 +35,7 @@ function fixture(edit: (config: Record<string, any>) => void = () => {}) {
     d1_databases: [{ binding: "DB", database_name: "tadaktadak", migrations_dir: "../../migrations" }],
     kv_namespaces: [],
     r2_buckets: [{ binding: "PHOTO_DETAILS", bucket_name: "tadaktadak-photos-local" }],
+    triggers: { crons: ["*/5 * * * *"] },
   };
   edit(config);
   const configPath = join(worker, "wrangler.json");
@@ -204,14 +205,47 @@ test("빌드하지 않았거나 다른 대상을 가리키는 설정은 거절�
   }
 });
 
-test("wrangler 출력에서 새 버전이 기대한 workers.dev 주소 하나에만 배포됐는지 본다", () => {
+test("빌드 설정의 Cron 트리거는 합성 점검 일정 그대로여야 운영 설정에 남긴다", () => {
+  for (const triggers of [undefined, {}, { crons: [] }, { crons: ["*/10 * * * *"] }, { crons: ["*/5 * * * *", "0 * * * *"] }]) {
+    const f = fixture((config) => {
+      config.triggers = triggers;
+    });
+    try {
+      rejects(() => prepare(FAKE, f.configPath, f.outputPath), /Cron 트리거가 합성 점검 일정/);
+    } finally {
+      f.cleanup();
+    }
+  }
+  for (const extra of [{ events: [] }, { routes: [] }, { queues: {} }]) {
+    const f = fixture((config) => {
+      config.triggers = { ...config.triggers, ...extra };
+    });
+    try {
+      rejects(() => prepare(FAKE, f.configPath, f.outputPath), /Cron 외 트리거 설정이 있습니다/);
+    } finally {
+      f.cleanup();
+    }
+  }
+  const f = fixture();
+  try {
+    prepare(FAKE, f.configPath, f.outputPath);
+    assert.deepEqual(JSON.parse(readFileSync(f.outputPath, "utf8")).triggers, { crons: SYNTHETIC_CHECK_CRONS });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("wrangler 출력에서 새 버전이 기대한 workers.dev 주소와 합성 점검 일정에만 배포됐는지 본다", () => {
   const dir = mkdtempSync(join(tmpdir(), "tadak-deploy-out-"));
   const file = join(dir, "out.ndjson");
   const write = (...entries: object[]) => writeFileSync(file, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
   const session = { type: "wrangler-session", version: 1 };
-  const deployed = { type: "deploy", version: 1, worker_name: "tadaktadak", version_id: "v-1", targets: [URL] };
+  // wrangler 4.164.0은 workers.dev 주소 다음에 Cron 일정을 "schedule: <식>"으로 대상에 넣는다.
+  const deployed = { type: "deploy", version: 1, worker_name: "tadaktadak", version_id: "v-1", targets: [URL, "schedule: */5 * * * *"] };
   try {
     write(session, deployed);
+    assert.equal(checkDeployed(file, URL), "v-1");
+    write(session, { ...deployed, targets: ["schedule: */5 * * * *", URL] });
     assert.equal(checkDeployed(file, URL), "v-1");
     write(session);
     assert.throws(() => checkDeployed(file, URL), /배포 결과가 0개/);
@@ -219,10 +253,17 @@ test("wrangler 출력에서 새 버전이 기대한 workers.dev 주소 하나에
     assert.throws(() => checkDeployed(file, URL), /version_id 없음/);
     write(session, { ...deployed, worker_name: "other" });
     assert.throws(() => checkDeployed(file, URL), /Worker가 tadaktadak가 아닙니다/);
-    write(session, { ...deployed, targets: ["https://tadaktadak.other.workers.dev"] });
-    assert.throws(() => checkDeployed(file, URL), /WORKERS_DEV_URL과 다릅니다/);
-    write(session, { ...deployed, targets: [URL, "example.com/*"] });
-    assert.throws(() => checkDeployed(file, URL), /WORKERS_DEV_URL과 다릅니다/);
+    for (const targets of [
+      ["https://tadaktadak.other.workers.dev", "schedule: */5 * * * *"],
+      [URL],
+      ["schedule: */5 * * * *"],
+      [URL, "schedule: */10 * * * *"],
+      [URL, "schedule: */5 * * * *", "example.com/*"],
+      [URL, URL],
+    ]) {
+      write(session, { ...deployed, targets });
+      assert.throws(() => checkDeployed(file, URL), /WORKERS_DEV_URL과 합성 점검 일정이 아닙니다/);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

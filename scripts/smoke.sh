@@ -6,7 +6,8 @@
 # 붙이고, 끝나면 지운다. 개발 DB(.wrangler/state)는 건드리지 않으며, 실행 전후 내용이 같은지도 확인한다.
 # 판정: / 와 SPA 경로(/rooms/smoke)가 index.html을 200으로 주고, /api/health가 ok=true(D1에서 select 1 성공)를,
 #       /api/없는-경로가 404를 돌려주고, scripts/room-flow.mjs(방 입장·개인 코드 재입장 여정)와 scripts/card-flow.mjs(카드 전송·열람 권한·마감·공개 경계)와 scripts/gift-flow.mjs(선물 남기기·공개 경계)가 모두 통과하며,
-#       Galmuri 폰트·OFL 고지 응답이 공식 패키지 원본과 일치하고 테스트 데이터가 임시 D1에만 남았으면 통과.
+#       Galmuri 폰트·OFL 고지 응답이 공식 패키지 원본과 일치하고, 서버의 Cron 처리기(합성 점검)가 실패 로그 없이 ok이며,
+#       테스트 데이터가 임시 D1에만 남았으면 통과.
 # 이 스크립트가 직접 띄운 서버만 검사한다. 포트(SMOKE_PORT, 기본 5199)를 이미 누가 쓰고 있으면 검사하지 않고 실패한다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -116,8 +117,15 @@ node scripts/room-management-flow.mjs "$base" "$mode" || fail "방장 관리 여
 node scripts/photo-storage-flow.mjs "$base" "$state" || fail "사진 저장소 이전 점검 실패"
 if [[ $mode == preview ]]; then
   node scripts/photo-recovery-flow.mjs || fail "사진 저장소 복구 훈련 실패"
+  node scripts/synthetic-check-flow.mjs || fail "Cron 합성 점검 실패"
 fi
 node scripts/photo-flow.mjs "$base" "$state" || fail "사진 액자 여정 점검 실패"
+
+# 이 서버의 Cron 처리기(합성 점검)를 한 번 실행한다. 여정을 마친 임시 D1·로컬 R2가 정상이면 처리기는 ok이고 실패 로그가 없어야 한다.
+scheduled=$(curl -sf --max-time 30 "$base/cdn-cgi/handler/scheduled?cron=*/5+*+*+*+*") || fail "Cron 처리기 호출 실패"
+[[ $scheduled == ok ]] || fail "Cron 처리기 결과가 ok가 아닙니다: $scheduled"
+! grep -qF synthetic_check_failed "$log" || fail "정상 상태에서 합성 점검 실패 로그가 남았습니다"
+echo "ok    Cron 처리기(합성 점검) → ok, 실패 로그 없음"
 
 # 검사하는 동안 응답한 것이 끝까지 이 서버였는지 확인한다.
 kill -0 "$server" 2>/dev/null || fail "검사 도중 서버가 끝났습니다"
