@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-// scripts/synthetic-health.sh(운영 합성 확인 판정)를 127.0.0.1 스텁 서버에 대해 실제 curl·jq로 실행한다.
-// 재확인 대기는 0초로 줄인다. 요청 전체 제한은 시간 초과 시험에서만 1초로 줄이고, 나머지는 기본값(15초)을 쓴다.
+// scripts/synthetic-health.sh(운영 합성 확인 판정)를 127.0.0.1 스텁 서버에 대해 실제 curl과 node 본문 판정으로 실행한다.
+// 재확인 대기는 0초로 줄인다. 요청 전체 제한은 상위 환경 값을 비워 기본값(15초)을 쓰고, 시간 초과 시험에서만 1초로 줄인다.
 
 type Handler = (req: IncomingMessage, res: ServerResponse, n: number) => void;
 
@@ -35,7 +35,7 @@ function runCheck(base: string, env: Record<string, string> = {}): Promise<{ cod
     execFile(
       "bash",
       ["scripts/synthetic-health.sh", base],
-      { env: { ...process.env, GITHUB_STEP_SUMMARY: "", GITHUB_OUTPUT: "", SYNTHETIC_RECHECK_SECONDS: "0", ...env } },
+      { env: { ...process.env, GITHUB_STEP_SUMMARY: "", GITHUB_OUTPUT: "", SYNTHETIC_RECHECK_SECONDS: "0", SYNTHETIC_MAX_TIME_SECONDS: "", ...env } },
       (error, stdout, stderr) => done({ code: error ? Number(error.code) : 0, out: stdout + stderr }),
     );
   });
