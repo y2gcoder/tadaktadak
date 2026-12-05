@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 // scripts/synthetic-health.sh(운영 합성 확인 판정)를 127.0.0.1 스텁 서버에 대해 실제 curl·jq로 실행한다.
-// 재확인 대기는 0초, 요청 전체 제한은 1초로 줄인다.
+// 재확인 대기는 0초로 줄인다. 요청 전체 제한은 시간 초과 시험에서만 1초로 줄이고, 나머지는 기본값(15초)을 쓴다.
 
 type Handler = (req: IncomingMessage, res: ServerResponse, n: number) => void;
 
@@ -18,12 +18,12 @@ const json = (status: number, body: string): Handler => (_req, res) => {
 };
 const OK = json(200, '{"ok":true,"worker":"ok","d1":{"ok":true}}');
 
-async function withServer<T>(handler: Handler, run: (base: string) => Promise<T>): Promise<T> {
+async function withServer<T>(handler: Handler, run: (base: string, requests: () => number) => Promise<T>): Promise<T> {
   let n = 0;
   const server = createServer((req, res) => handler(req, res, ++n));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   try {
-    return await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    return await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, () => n);
   } finally {
     server.closeAllConnections();
     await new Promise((done) => server.close(done));
@@ -35,7 +35,7 @@ function runCheck(base: string, env: Record<string, string> = {}): Promise<{ cod
     execFile(
       "bash",
       ["scripts/synthetic-health.sh", base],
-      { env: { ...process.env, GITHUB_STEP_SUMMARY: "", GITHUB_OUTPUT: "", SYNTHETIC_RECHECK_SECONDS: "0", SYNTHETIC_MAX_TIME_SECONDS: "1", ...env } },
+      { env: { ...process.env, GITHUB_STEP_SUMMARY: "", GITHUB_OUTPUT: "", SYNTHETIC_RECHECK_SECONDS: "0", ...env } },
       (error, stdout, stderr) => done({ code: error ? Number(error.code) : 0, out: stdout + stderr }),
     );
   });
@@ -94,6 +94,7 @@ test("200과 ok:true를 보낸 뒤 응답을 끝내지 않으면 시간 초과(c
     },
     1,
     twice("http=200 verdict=fail(curl=28)"),
+    { SYNTHETIC_MAX_TIME_SECONDS: "1" },
   ));
 
 test("JSON 값이 여러 개면 마지막 값이 ok:true여도 실패", () =>
@@ -104,6 +105,8 @@ for (const [name, body] of [
   ["객체가 아닌 배열", '[{"ok":true}]'],
   ["JSON이 아님", "ok"],
   ["빈 본문", ""],
+  ["표준 JSON이 아닌 NaN을 담음", '{"ok":true,"n":NaN}'],
+  ["표준 JSON이 아닌 +1을 담음", '{"ok":true,"n":+1}'],
 ] as const) {
   test(`본문이 ${name}이면 실패`, () => expectCheck(json(200, body), 1, twice("http=200 verdict=fail(ok!=true)")));
 }
@@ -116,6 +119,25 @@ test("요약·출력 파일을 쓸 수 없어도 정상 판정과 종료 코드 
     GITHUB_STEP_SUMMARY: "/nonexistent-dir/summary.md",
     GITHUB_OUTPUT: "/nonexistent-dir/output",
   }));
+
+test("두 번 연속 실패에서 출력 파일을 쓸 수 없어도 종료 코드 1은 그대로", () =>
+  expectCheck(json(503, '{"ok":false}'), 1, twice("http=503 verdict=fail"), { GITHUB_OUTPUT: "/nonexistent-dir/output" }));
+
+test("임시 파일을 만들지 못하면 요청 없이 준비 오류 2", async () => {
+  // PATH 맨 앞에 항상 실패하는 mktemp를 둔다(macOS mktemp는 TMPDIR이 없어도 기본 위치로 대신 만든다).
+  const bin = mkdtempSync(join(tmpdir(), "tadak-synthetic-bin-"));
+  try {
+    writeFileSync(join(bin, "mktemp"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    await withServer(OK, async (base, requests) => {
+      const result = await runCheck(base, { PATH: `${bin}:${process.env.PATH}` });
+      assert.equal(result.code, 2, result.out);
+      assert.match(result.out, /준비 오류/);
+      assert.equal(requests(), 0);
+    });
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
 
 test("요약 파일에 판정 줄을 남긴다", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tadak-synthetic-"));
