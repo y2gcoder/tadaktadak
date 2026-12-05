@@ -49,7 +49,7 @@ SQL 안에 `timestamp` 조건을 넣으면 422로 거절됐다(관측). 시간 �
 
 저장 로그 훈련은 배포된 훈련 Worker를 호출해야 한다. `wrangler dev --remote` 미리보기의 로그는 Workers Logs에 저장되지 않는다. 고정한 Wrangler 4.164.0이 미리보기 업로드에서 observability 설정을 빼기 때문이다(소스 확인). 훈련에서는 로컬 `wrangler dev`로 띄운 호출용 Worker가 원격 서비스 바인딩으로 훈련 Worker를 불렀다. 공개 경로·배포·설정 변경 없이 합성 방의 사진 상세를 세 번 실패시켜 `photo_r2_failed`(`read`, `object_unavailable`) 3건이 저장된 것을 대시보드에서 확인했다(관측). [서비스 바인딩](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/)
 
-2026-12-05에 운영 Worker용으로 `photo_r2_failed`의 `read`·`write` 모니터 2개(`tadaktadak-photo-r2-read-15m-3`, `tadaktadak-photo-r2-write-15m-3`)를 같은 SQL 형태와 설정, 반복 알림 1시간, 같은 수신처로 만들었다. 생성 화면 미리보기에서 최근 1시간 결과는 0이었고, 운영 로그로 실제 발송은 시험하지 않았다(관측). 훈련 모니터는 삭제했다. 남은 일은 `photo_request_failed`·`d1_health_check_failed` 모니터 추가 여부 결정, 운영 배포, 합성 점검과 함께 운영 모니터의 실제 발송 확인, GitHub Actions 합성 확인(5분 간격 2회), 백업 담당자 지정, 훈련 Worker와 격리 D1·R2 정리다.
+2026-12-05에 운영 Worker용 모니터 4개를 같은 SQL 형태와 설정, 반복 알림 1시간, 같은 수신처로 만들었다. `photo_r2_failed`의 `read`·`write`(`tadaktadak-photo-r2-read-15m-3`, `tadaktadak-photo-r2-write-15m-3`)와 `photo_request_failed`(`tadaktadak-photo-request-failed-15m-3`), `d1_health_check_failed`(`tadaktadak-d1-health-failed-15m-3`)이고, 뒤의 두 개에는 `operation` 조건이 없다. 생성 화면 미리보기에서 최근 1시간 결과는 0이었고, 운영 로그로 실제 발송은 시험하지 않았다(관측). 사진 실패 로그(`photo_r2_failed`, `photo_request_failed`)는 아직 운영에 배포되지 않아 사진 모니터 3개는 배포 전까지 이벤트를 받지 못한다. 훈련 모니터는 삭제했다. 남은 일은 운영 배포, 합성 점검과 함께 운영 모니터의 실제 발송 확인, GitHub Actions 합성 확인(5분 간격 2회), 백업 담당자 지정, 훈련 Worker와 격리 D1·R2 정리다.
 
 ## 중단과 복구 순서
 
