@@ -1,0 +1,53 @@
+# 운영 합성 확인(읽기 전용, 1단계): 5분마다 공개 주소의 GET /api/health를 확인한다. 판정은 scripts/synthetic-health.sh.
+# 첫 점검이 실패하면 같은 실행 안에서 5분 뒤 다시 보고, HTTP 점검이 둘 다 실패일 때 실행을 실패로 끝낸다(GitHub 실패 알림).
+# 준비 오류(curl·node 없음, 임시 파일 생성 실패)도 실행 실패지만 Slack은 보내지 않는다.
+# 저장소 secret ALERT_SLACK_WEBHOOK_URL(Slack Incoming Webhook)이 있으면 2회 연속 실패 때만 한 줄을 보낸다. 없으면 건너뛴다.
+# 공개 저장소라 실행 로그도 공개된다. 판정 스크립트 출력과 실행 요약에는 시각·HTTP 상태·판정만 남기고 응답 본문·헤더·secret은
+# 출력하지 않는다. 공개 운영 주소는 Runner가 보여 주는 job env에 나온다.
+# 일정은 기본 브랜치에서만 돈다. 공개 저장소에 60일 동안 활동이 없으면 GitHub가 일정을 끈다(docs/photo-recovery.md).
+name: synthetic-health
+
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'   # 정시 부근의 지연을 피해 2분부터 5분 간격
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 겹쳐 돌지 않는다. 실행 중 1개와 대기 1개까지만 유지되고, 그 사이 새 일정이 오면 기존 대기 실행은 취소된다.
+concurrency:
+  group: synthetic-health
+  cancel-in-progress: false
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # scripts/deploy.ts의 PUBLIC_SITE_URL과 같은 공개 주소
+      SYNTHETIC_HEALTH_URL: https://tadaktadak.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/synthetic-health.sh
+          sparse-checkout-cone-mode: false
+      # 판정 스크립트는 ubuntu-latest 이미지에 기본 포함된 curl·node를 쓰고(setup 액션 없음), Slack 단계는 같은 이미지의 jq를 쓴다.
+      # 버전은 실행 로그의 Runner Image 절이 가리키는 runner-images 문서를 본다. https://github.com/actions/runner-images
+      # 없으면 판정 스크립트가 준비 오류(2)로 끝나 실행은 실패하고 Slack은 보내지 않는다.
+      - name: /api/health 확인(실패하면 5분 뒤 재확인)
+        id: health
+        run: bash scripts/synthetic-health.sh "$SYNTHETIC_HEALTH_URL"
+      - name: Slack 알림
+        # 사용법 오류(종료 코드 2)나 기록 실패가 아니라, 판정 스크립트가 2회 연속 실패를 기록했을 때만 보낸다.
+        if: failure() && steps.health.outputs.result == 'fail'
+        env:
+          ALERT_SLACK_WEBHOOK_URL: ${{ secrets.ALERT_SLACK_WEBHOOK_URL }}
+        run: |
+          [[ -n $ALERT_SLACK_WEBHOOK_URL ]] || { echo "ALERT_SLACK_WEBHOOK_URL 없음: 건너뜀"; exit 0; }
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          payload=$(jq -nc --arg text "tadaktadak 합성 확인 실패: /api/health 5분 간격 2회 연속 실패 $run_url" '{text: $text}')
+          status=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 \
+            -H 'content-type: application/json' --data "$payload" "$ALERT_SLACK_WEBHOOK_URL" 2>/dev/null) || true
+          echo "Slack 전송 HTTP ${status:-000}"
