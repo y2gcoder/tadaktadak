@@ -33,6 +33,8 @@ Workers & Pages → `tadaktadak` → Observability에서 버전·시간대를 �
 
 시즌 중 알림 초안은 동일한 사진 실패 경로의 로그가 15분 안에 3건 발생하거나 합성 확인이 5분 간격으로 2회 연속 실패하면 담당자에게 알리는 것이다. 한 건도 바로 조회할 수 있고, 바인딩 누락·데이터 불일치가 합성 점검에서 확인되면 추가 발생을 기다리지 않고 확인한다. 요청이 적어 비율이 크게 출렁이는 점과 한 번의 재시도로 끝나는 오류를 고려했다. 배포 직후와 크리스마스 자정 전후에는 운영 당번이 합성 점검을 확인한다. 담당자 제안은 저장소 운영자(`@y2gcoder`), 부재 시 백업 담당자와 통지 수단은 시즌 전에 지정한다. 자동 알림은 승인 뒤 계정에서 Workers Logs 데이터셋과 실행 주기를 확인하고 Monitors로 설정해 합성 이벤트 수신까지 시험한다. 설정·수신 시험이 미완료인 동안은 당번이 직접 로그와 합성 경로를 점검한다. [Cloudflare Monitors 안내](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#alert-on-warning-queries-with-monitors)
 
+합성 확인 1단계는 읽기 전용이다. GitHub Actions [`synthetic-health`](../.github/workflows/synthetic-health.yml)가 5분마다(`2-59/5 * * * *`) 공개 주소의 `GET /api/health`를 확인한다. HTTP 200이고 본문 `ok`가 `true`면 정상이다. 첫 점검이 실패하면 같은 실행 안에서 5분 뒤 다시 확인하고, 둘 다 실패일 때만 실행을 실패로 끝낸다. 실패하면 GitHub가 일정을 마지막으로 바꾼 사람에게 실패 알림을 보낸다. 저장소 secret `ALERT_SLACK_WEBHOOK_URL`이 있으면 Slack에도 한 줄을 보낸다. 실행 로그는 공개되므로 시각·HTTP 상태·판정만 출력한다. GitHub 일정은 혼잡할 때 늦거나 빠질 수 있다. 공개 저장소에 60일 동안 활동이 없으면 일정이 꺼지므로 시즌 전 점검에서 워크플로가 켜져 있는지 확인한다. [schedule 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) · [실행 알림](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs) 같은 판정은 `bash scripts/synthetic-health.sh <base-url>`로 로컬에서 재현하고, `SYNTHETIC_RECHECK_SECONDS`로 재확인 대기를 줄일 수 있다. 남은 일은 저장소 secret 등록과 2단계다. 2단계는 승인된 합성 방에서 사진 읽기·쓰기를 확인하며, 운영 쓰기라 별도 승인이 필요하다.
+
 ## 중단과 복구 순서
 
 1. 배포·정리·복사·쓰기 모드 변경을 멈추고 장애 시작 시각, 배포 버전, 쓰기 모드, 복구 지점을 기록한다. D1 전체 복원이나 운영 바인딩 변경이 필요하면 승인된 점검 모드로 두 주소의 사용자 접근과 상태 변경을 막고 진행 중 쓰기가 종료됐는지 확인한다. 대상 계정·D1·R2·배포 버전을 대조한다.
