@@ -29,9 +29,27 @@ Workers & Pages → `tadaktadak` → Observability에서 버전·시간대를 �
 | 업로드가 `503 photo_unavailable`, `photo_r2_failed`의 `operation=write` | `binding_missing`이면 바인딩, `request_failed`이면 R2 쓰기 및 조건부 쓰기 결과 |
 | 업로드 503에 위 R2 로그가 없음 | 쓰기 모드 변경·후보 만료와 겹쳤는지 확인한 뒤 같은 ID로 재시도 |
 
-애플리케이션이 기록하는 사진 오류 이벤트의 필드는 `event`와 `operation`·`reason` 또는 `event`와 `method`다. Cloudflare는 이 필드와 별도로 요청 메타데이터를 붙일 수 있다. 기존 설정에서 호출 로그와 트레이스는 꺼져 있고 URL 쿼리 문자열은 제거된다. 사진 요청의 URL 경로(`/api/rooms/<roomId>/photos/<photoId>`, 상세는 뒤에 `/detail`)에는 방 ID와 사진 ID가 들어가므로 해당 경로가 메타데이터에 포함될 수 있다. 운영 승인 뒤 합성 요청으로 저장된 로그와 실제 수신한 알림에 어떤 필드가 포함되는지 확인한다. 공유 기록에는 집계와 판정만 남긴다. 데이터가 적거나 사용이 없는 시간에는 합성 점검으로 읽기와 쓰기를 직접 확인한다.
+애플리케이션이 기록하는 사진 오류 이벤트의 필드는 `event`와 `operation`·`reason` 또는 `event`와 `method`다. 기존 설정에서 호출 로그와 트레이스는 꺼져 있고 URL 쿼리 문자열은 제거된다. 2026-12-05 훈련에서 저장된 `photo_r2_failed` 이벤트를 열어 보니 앱 필드(`level`·`event`·`operation`·`reason`) 외에 Cloudflare가 붙인 `$workers`(Worker 이름·버전, 이벤트 종류, 요청 메서드·URL·경로)와 `$metadata`(요청·트레이스 식별자, 트리거, 시각, 수준, 오류, 계정 등)가 있었고, 요청 헤더·쿠키·IP 필드는 없었다(관측). 같은 이벤트의 URL·경로·트리거에서 방 ID와 사진 ID 자리는 `REDACTED`로 표시됐다(관측). Cloudflare 문서는 Tail 이벤트의 URL에서 ID 모양 문자열을 기본으로 가린다고 적지만 저장 로그에 대한 설명은 아니다. [Tail 처리기](https://developers.cloudflare.com/workers/runtime-apis/handlers/tail/) 이 가림은 ID 모양 판별에 기대므로 사진 API 경로에는 ID가 아닌 식별 가능한 문자열(이름·코드 등)을 넣지 않는다. 공유 기록에는 집계와 판정만 남긴다. 데이터가 적거나 사용이 없는 시간에는 합성 점검으로 읽기와 쓰기를 직접 확인한다.
 
-시즌 중 알림 초안은 동일한 사진 실패 경로의 로그가 15분 안에 3건 발생하거나 합성 확인이 5분 간격으로 2회 연속 실패하면 담당자에게 알리는 것이다. 한 건도 바로 조회할 수 있고, 바인딩 누락·데이터 불일치가 합성 점검에서 확인되면 추가 발생을 기다리지 않고 확인한다. 요청이 적어 비율이 크게 출렁이는 점과 한 번의 재시도로 끝나는 오류를 고려했다. 배포 직후와 크리스마스 자정 전후에는 운영 당번이 합성 점검을 확인한다. 담당자 제안은 저장소 운영자(`@y2gcoder`), 부재 시 백업 담당자와 통지 수단은 시즌 전에 지정한다. 자동 알림은 승인 뒤 계정에서 Workers Logs 데이터셋과 실행 주기를 확인하고 Monitors로 설정해 합성 이벤트 수신까지 시험한다. 설정·수신 시험이 미완료인 동안은 당번이 직접 로그와 합성 경로를 점검한다. [Cloudflare Monitors 안내](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#alert-on-warning-queries-with-monitors)
+시즌 중 알림은 같은 사진 실패 경로의 로그가 15분 동안 3건 이상이거나 합성 확인이 5분 간격으로 2회 연속 실패하면 담당자에게 알리는 것이다. 한 건도 바로 조회할 수 있고, 바인딩 누락·데이터 불일치가 합성 점검에서 확인되면 추가 발생을 기다리지 않고 확인한다. 요청이 적어 비율이 크게 출렁이는 점과 한 번의 재시도로 끝나는 오류를 고려했다. 배포 직후와 크리스마스 자정 전후에는 운영 당번이 합성 점검을 확인한다. 담당자 제안은 저장소 운영자(`@y2gcoder`), 부재 시 백업 담당자와 통지 수단은 시즌 전에 지정한다. 운영 모니터와 합성 확인이 설정되기 전에는 당번이 직접 로그와 합성 경로를 점검한다.
+
+로그 알림은 Cloudflare Monitors(베타)의 Threshold 모니터로 둔다. 모니터는 SQL API 쿼리를 정해진 주기로 평가해 조건을 만족하면 알린다. [Monitors](https://developers.cloudflare.com/notifications/monitors/) 이 계정에서 Monitors와 Workers Logs 데이터셋을 쓸 수 있고, Query builder의 필터 목록에는 앱 필드가 나오지 않아 Custom SQL을 썼다(관측). 실패 경로마다 `event`·`operation` 값을 바꿔 모니터를 하나씩 만든다.
+
+```sql
+SELECT COUNT(*) AS value
+FROM logs.workersLogs
+WHERE scriptName = '<Worker 이름>'
+  AND attributes['event'] = 'photo_r2_failed'
+  AND attributes['operation'] = 'read'
+```
+
+SQL 안에 `timestamp` 조건을 넣으면 422로 거절됐다(관측). 시간 범위는 모니터 설정이 정한다. 채택한 설정은 1분마다 평가, `Average over 15m`, `>= 0.19`다. 값은 1분당 건수의 15분 평균이므로 15분 합계 3건 이상과 같은 뜻이고, 2건(약 0.13)은 울리지 않는다. 처음 시험한 `Average over 1m`, `>= 3`은 같은 분 안의 3건이 저장된 뒤에도 25분 동안 알리지 않았다(관측). 모니터 화면의 쿼리 미리보기 설명으로는 모니터가 1분 구간이 끝나는 시각에 그 구간을 평가하는데, 로그 수집이 그보다 늦어 놓친 것으로 추정한다. 15분 창에서는 3건을 낸 지 약 3분 뒤 알림이 시작됐고(결과값 0.214) Slack 도착까지 약 6분 걸렸다(관측). 같은 알림의 메일 도착은 확인 대기다.
+
+수신처는 메일 1개와 전용 채널의 Slack Incoming Webhook 1개다. 웹훅 주소는 비밀값으로 다룬다. Test 발송은 Slack과 메일 모두 도착했다(관측). 본문에는 정책 이름, Trigger 종류, 결과값, 시작 시각, 정책 편집 링크, 알림 종류, 계정 식별자(또는 계정 이름)가 있고 방·사진 ID, 요청 URL, 로그 원문은 없었다(관측). 계정 식별자가 들어 있으므로 알림 본문을 공유 기록에 그대로 붙이지 않는다.
+
+저장 로그 훈련은 배포된 훈련 Worker를 호출해야 한다. `wrangler dev --remote` 미리보기의 로그는 Workers Logs에 저장되지 않는다. 고정한 Wrangler 4.164.0이 미리보기 업로드에서 observability 설정을 빼기 때문이다(소스 확인). 훈련에서는 로컬 `wrangler dev`로 띄운 호출용 Worker가 원격 서비스 바인딩으로 훈련 Worker를 불렀다. 공개 경로·배포·설정 변경 없이 합성 방의 사진 상세를 세 번 실패시켜 `photo_r2_failed`(`read`, `object_unavailable`) 3건이 저장된 것을 대시보드에서 확인했다(관측). [서비스 바인딩](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/)
+
+남은 일은 운영 Worker 모니터 생성(별도 승인), 운영 배포, GitHub Actions 합성 확인(5분 간격 2회), 백업 담당자 지정, 훈련 리소스와 훈련 모니터 정리다.
 
 ## 중단과 복구 순서
 
@@ -58,4 +76,4 @@ Workers & Pages → `tadaktadak` → Observability에서 버전·시간대를 �
 
 격리된 로컬 훈련에서 빌드한 Worker와 workerd D1·R2를 사용했다. D1 시점은 SQLite 백업을 별도 로컬 D1에 열어 재현했다. R2는 지점에 맞는 합성 바이트를 별도 파일에 저장하고 비어 있는 로컬 R2에 복원했다. 권한 거절, 지점 이후 쓰기 손실, 지점 이후 내보내기 재적용을 확인했다. 실행별 시간과 응답·바이트 판정은 스크립트에 출력된다. 고정 Wrangler의 로컬 SQL export를 빈 D1에 그대로 가져오는 시도는 `photos`를 읽는 시점에 참조 테이블 `photo_objects`가 없어 실패했다. 승인된 운영 사본의 추출·복원 경로는 별도 검증이 필요하다.
 
-운영 데이터·버킷·권한 조회나 변경, 운영 백업, Cloudflare Time Travel, 배포, 알림 설정과 수신 시험, 운영 사본 삭제는 승인 후 검증할 항목이다.
+로그 저장과 알림 수신은 계정의 격리 훈련 Worker에서 시험했다([장애 분류와 알림](#장애-분류와-알림)). 운영 데이터·버킷·권한 조회나 변경, 운영 백업, Cloudflare Time Travel, 배포, 운영 알림 설정, 운영 사본 삭제는 승인 후 검증할 항목이다.
