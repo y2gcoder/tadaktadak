@@ -138,6 +138,8 @@ export function checkBuiltConfig(config: WorkerConfig, configDir: string): void 
       Object.keys(r2[0]).length !== 2) {
     fail("빌드한 R2에는 PHOTO_DETAILS 로컬 바인딩 하나만 있어야 합니다");
   }
+  const triggerKeys = Object.keys(config.triggers ?? {});
+  if (triggerKeys.some((key) => key !== "crons")) fail(`Cron 외 트리거 설정이 있습니다: ${triggerKeys.filter((key) => key !== "crons").join(", ")}`);
   const crons = config.triggers?.crons;
   if (!Array.isArray(crons) || crons.length !== SYNTHETIC_CHECK_CRONS.length || crons.some((cron, i) => cron !== SYNTHETIC_CHECK_CRONS[i])) {
     fail(`Cron 트리거가 합성 점검 일정(${SYNTHETIC_CHECK_CRONS.join(", ")})과 다릅니다`);

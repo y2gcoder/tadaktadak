@@ -122,7 +122,7 @@ fi
 node scripts/photo-flow.mjs "$base" "$state" || fail "사진 액자 여정 점검 실패"
 
 # 이 서버의 Cron 처리기(합성 점검)를 한 번 실행한다. 여정을 마친 임시 D1·로컬 R2가 정상이면 처리기는 ok이고 실패 로그가 없어야 한다.
-scheduled=$(curl -s "$base/cdn-cgi/handler/scheduled?cron=*/5+*+*+*+*") || fail "Cron 처리기 호출 실패"
+scheduled=$(curl -sf --max-time 30 "$base/cdn-cgi/handler/scheduled?cron=*/5+*+*+*+*") || fail "Cron 처리기 호출 실패"
 [[ $scheduled == ok ]] || fail "Cron 처리기 결과가 ok가 아닙니다: $scheduled"
 ! grep -qF synthetic_check_failed "$log" || fail "정상 상태에서 합성 점검 실패 로그가 남았습니다"
 echo "ok    Cron 처리기(합성 점검) → ok, 실패 로그 없음"

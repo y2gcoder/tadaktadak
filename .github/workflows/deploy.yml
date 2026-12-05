@@ -121,16 +121,26 @@ jobs:
         env:
           WORKERS_DEV_URL: ${{ steps.target.outputs.url }}
         run: node scripts/deploy.ts health
+      # Worker 배포 단계가 실패·취소되면 버전을 확인하지 못한 것이다. Wrangler는 새 버전을 올린 뒤 Cron 일정을 등록하므로
+      # 일정 등록이나 출력 확인에서 실패해도 새 코드는 이미 활성일 수 있다(README "배포가 중간에 실패했을 때").
       - name: 실행 기록
         if: always()
         env:
           URL: ${{ steps.target.outputs.public_url }}
           VERSION: ${{ steps.deploy.outputs.version }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
         run: |
+          if [[ -n $VERSION ]]; then
+            version=$VERSION
+          elif [[ $DEPLOY_OUTCOME == failure || $DEPLOY_OUTCOME == cancelled ]]; then
+            version="버전 미확인, 부분 반영 가능(README의 배포가 중간에 실패했을 때를 확인)"
+          else
+            version="(배포하지 않음)"
+          fi
           {
             echo "### 운영 배포"
             echo "- 커밋: \`$GITHUB_SHA\`"
             echo "- 주소: ${URL:-(대상 확인 전 중단)}"
-            echo "- Worker 버전: ${VERSION:-(배포하지 않음)}"
+            echo "- Worker 버전: $version"
             echo "- 결과: ${{ job.status }}"
           } >> "$GITHUB_STEP_SUMMARY"

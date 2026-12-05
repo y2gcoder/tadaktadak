@@ -216,6 +216,16 @@ test("빌드 설정의 Cron 트리거는 합성 점검 일정 그대로여야 �
       f.cleanup();
     }
   }
+  for (const extra of [{ events: [] }, { routes: [] }, { queues: {} }]) {
+    const f = fixture((config) => {
+      config.triggers = { ...config.triggers, ...extra };
+    });
+    try {
+      rejects(() => prepare(FAKE, f.configPath, f.outputPath), /Cron 외 트리거 설정이 있습니다/);
+    } finally {
+      f.cleanup();
+    }
+  }
   const f = fixture();
   try {
     prepare(FAKE, f.configPath, f.outputPath);

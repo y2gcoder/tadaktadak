@@ -56,6 +56,16 @@ Actions → `deploy` → Run workflow(`main`). 사진 저장소 적용은 [운�
 
 마이그레이션과 배포는 같은 운영 설정 파일을 쓰므로 같은 계정·Worker·D1을 본다. 고정한 Wrangler 4.164.0은 `wrangler deploy`에서 지정한 바인딩의 리소스가 없으면 자동으로 만들고(`--experimental-provision` 기본값 true), D1 명령은 ID가 없으면 이름으로 찾는다. 그래서 2단계가 원격 호출 전에 D1 ID를 채우고 지정된 버킷 이름만 사용하며, 배포에는 `--no-x-provision --no-autoconfig`을 준다. 빌드 결과 위치(`dist/worker/wrangler.json`, `dist/client`)는 고정한 `@cloudflare/vite-plugin` 1.70.1의 빌드 출력과 `wrangler deploy --dry-run`으로 확인했다(확인일 2026-11-30).
 
+#### 배포가 중간에 실패했을 때
+
+Actions 요약의 Worker 버전이 `버전 미확인, 부분 반영 가능`이면 5단계(`wrangler deploy`와 출력 확인)가 실패하거나 취소된 것이다. 고정한 Wrangler 4.164.0은 새 Worker를 올린 뒤 Cron 일정을 등록하므로(소스 확인), 일정 등록이나 출력 확인에서 실패해도 새 코드는 이미 활성일 수 있다. 다시 실행하기 전에 다음을 확인한다.
+
+1. 활성 버전: 대시보드 Workers & Pages → `tadaktadak` → Deployments에서 활성 버전과 배포 시각이 이 실행의 커밋 이후인지 본다. 버전 ID는 공개 기록에 붙이지 않는다.
+2. 두 주소의 응답: `production` 환경 변수 `WORKERS_DEV_URL`의 값을 같은 이름의 셸 변수로 두고 `mise exec -- node scripts/deploy.ts health`를 실행한다(`workers.dev`와 공개 도메인의 앱 셸·`/api/health`).
+3. Cron 등록: 같은 Worker의 Settings → Trigger Events(Cron Triggers)에 `*/5 * * * *` 하나만 있는지, 실패 로그의 `Cron schedules` 항목에 권한 오류가 있는지 본다. 일정 수정 API 명세는 Workers 단위 `Editor` 토큰을 허용한다. [일정 수정 API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/schedules/methods/update/)
+
+원인을 고친 뒤 같은 `main` 커밋으로 워크플로를 다시 실행한다. 배포 단계 전에 멈춘 실행은 `(배포하지 않음)`으로 남는다.
+
 GitHub `production` 환경(배포 브랜치 `main`만)에 둔다.
 
 | 종류 | 이름 | 값 |
