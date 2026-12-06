@@ -62,7 +62,7 @@ Actions 요약의 Worker 버전이 `버전 미확인, 부분 반영 가능`이�
 
 1. 활성 버전: 대시보드 Workers & Pages → `tadaktadak` → Deployments에서 활성 버전과 배포 시각이 이 실행의 커밋 이후인지 본다. 버전 ID는 공개 기록에 붙이지 않는다.
 2. 두 주소의 응답: `production` 환경 변수 `WORKERS_DEV_URL`의 값을 같은 이름의 셸 변수로 두고 `mise exec -- node scripts/deploy.ts health`를 실행한다(`workers.dev`와 공개 도메인의 앱 셸·`/api/health`).
-3. Cron 등록: 같은 Worker의 Settings → Trigger Events(Cron Triggers)에 `*/5 * * * *` 하나만 있는지, 실패 로그의 `Cron schedules` 항목에 권한 오류가 있는지 본다. 일정 수정 API 명세는 Workers 단위 `Editor` 토큰을 허용한다. [일정 수정 API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/schedules/methods/update/)
+3. Cron 등록: 같은 Worker의 Settings → Trigger Events(Cron Triggers)에 `*/5 * * * *` 하나만 있는지, 실패 로그의 `Cron schedules` 항목에 권한 오류가 있는지 본다. 일정 수정 API 명세는 Workers 단위 `Editor` 토큰을 허용하고, 2026-12-05 `794522c` 배포에서 운영 배포 토큰으로 일정이 등록됐다(관측). [일정 수정 API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/schedules/methods/update/)
 
 원인을 고친 뒤 같은 `main` 커밋으로 워크플로를 다시 실행한다. 배포 단계 전에 멈춘 실행은 `(배포하지 않음)`으로 남는다.
 
