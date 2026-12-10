@@ -146,7 +146,7 @@ $H stop "$run"
 - `scripts/card-browsers.mjs` — 카드 자정 두 브라우저 여정. 사용법은 [features/cards-midnight.md](features/cards-midnight.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/gift-engines.mjs` — 320×568·390×844 Chromium·WebKit에서 선물함의 자정·포장·개봉과 접근성 트리를 확인한다. [선물과 자정](features/gifts-midnight.md)에 실행 방법과 판정이 있다.
 - `scripts/entry-browsers.mjs` — 입장 화면 처음 방문·재방문 여정과 두 화면 크기 캡처. 사용법은 [features/entry-reentry.md](features/entry-reentry.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
-- 저장소 스크립트는 그대로 쓴다: `scripts/clock-server.mjs`, `scripts/smoke.sh`, `scripts/*-flow.mjs`, `scripts/gift-browsers.mjs`, `scripts/decoration-browsers.mjs`. 판정 기준은 `AGENTS.md`의 "화면 검증" 절과 각 스크립트 머리 주석이 원본이다.
+- 저장소 스크립트는 그대로 쓴다: `scripts/clock-server.mjs`, `scripts/smoke.sh`, `scripts/*-flow.mjs`, `scripts/gift-browsers.mjs`, `scripts/decoration-browsers.mjs`. 화면 여정의 판정 기준은 `features/`의 해당 파일이, API·운영 점검의 판정 기준은 `AGENTS.md`의 "화면 검증" 절이 원본이다. 각 스크립트 머리 주석도 함께 본다.
 
 ## 유지
 

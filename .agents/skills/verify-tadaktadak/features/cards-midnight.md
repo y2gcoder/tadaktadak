@@ -24,6 +24,7 @@ Preconditions:
 
 - `run=$($H start)`, `$H doctor "$run"` 모두 ok, 그다음 `$H clock "$run" pre`(공개 1분 전).
 - `owner`(방장)·`friend`(친구)가 같은 방에 있다. [입장과 재입장](./entry-reentry.md)의 방 만들기·코드로 들어가기를 화면으로 한다.
+- 두 사람은 쿠키가 분리된 브라우저 둘로 연다(작업 공간 브라우저로 직접 몰 때는 `http://127.0.0.1:5299`와 `http://localhost:5299`).
 - 390×844 터치. `$H db "$run" > "$run/evidence/db-0-start.txt"`.
 
 - **자동 두 브라우저 여정(먼저 이것).** `$H start`·`$H doctor` 뒤에 `mise exec -- node .agents/skills/verify-tadaktadak/scripts/card-browsers.mjs http://127.0.0.1:5299 "$run/clock" "$run/evidence/card-browsers" 2>&1 | tee "$run/evidence/card-browsers.log"`, 끝나면 `$H db "$run" > "$run/evidence/db-after-cards.txt"`. 스크립트가 시각을 `pre`로 두고 아래 수동 단계 전부(입장 화면에서 방 만들기·코드로 들어가기부터 방장 양말 확인까지)를 390×844 터치 두 컨텍스트로 몬다. 모든 줄 `ok`, 마지막 줄 `카드 자정 두 브라우저 여정 모두 통과`, `cards 2`면 통과다. 캡처 `01-owner-entry.png` … `10-owner-inbox-empty.png`(`03-owner-card-write.png`는 보내기 직전 작성 화면). 끝난 뒤 시각은 `open`으로 남는다.
