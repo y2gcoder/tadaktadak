@@ -150,4 +150,4 @@ $H stop "$run"
 
 ## 유지
 
-기능이 바뀌면 `features/`의 해당 파일을 같은 PR에서 고친다. 새 사용자 기능은 파일을 하나 더하고 README 색인에 올린다. 지도를 점검할 때는 `/pstack:maintain-verification-skill`을 쓴다.
+기능이 바뀌면 `features/`의 해당 파일을 같은 PR에서 고친다. 새 사용자 기능은 파일을 하나 더하고 README 색인에 올린다. 지도를 점검할 때는 Codex의 `$mstack:moonpa-mode` 또는 Claude Code의 `/mstack:moonpa-mode`를 직접 호출하고 `maintain-verification-skill` 워크플로를 요청한다.
