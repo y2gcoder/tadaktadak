@@ -7,11 +7,9 @@ import {
   type SendCardResponse,
 } from "../shared/cards.ts";
 import { isRoomId } from "../shared/rooms.ts";
+import { CURRENT_TIME } from "./db-time.ts";
 import { apiError, json, readJsonBody } from "./http.ts";
 import { readSession } from "./session.ts";
-
-// created_at, 전송 마감, 열람 시작 판정에 같은 D1 시각과 밀리초가 포함된 UTC 형식을 쓴다. 브라우저 시각은 쓰지 않는다.
-const CURRENT_TIME = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 // 요청한 세션의 참여자(me)가 받은 카드. 수신자 확인은 이 조인 조건(c.recipient_id = me.participant_id)이 하므로
 // 발신자, 같은 방의 다른 참여자, 다른 방 세션에는 행이 생기지 않는다. 공개 시각 전에도 카드 행을 붙이지 않는다.

@@ -116,6 +116,7 @@ node scripts/gift-flow.mjs "$base" "$mode" || fail "선물 여정 점검 실패"
 node scripts/room-management-flow.mjs "$base" "$mode" || fail "방장 관리 여정 점검 실패"
 node scripts/photo-storage-flow.mjs "$base" "$state" || fail "사진 저장소 이전 점검 실패"
 if [[ $mode == preview ]]; then
+  node scripts/winter-2026-flow.mjs || fail "겨울 시즌 참여 집계 점검 실패"
   node scripts/photo-recovery-flow.mjs || fail "사진 저장소 복구 훈련 실패"
   node scripts/synthetic-check-flow.mjs || fail "Cron 합성 점검 실패"
 fi

@@ -3,7 +3,7 @@ import type { GiftsResponse } from "../../../shared/gifts";
 import type { Photo } from "../../../shared/photos";
 import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
-import { navigate, roomPath } from "../../lib/router";
+import { matchRoomPath, navigate, roomPath } from "../../lib/router";
 import { CardComposer } from "../cards/CardComposer";
 import { CardInbox } from "../cards/CardInbox";
 import { useTreeDecorations } from "../decorations/TreeDecorations";
@@ -23,6 +23,7 @@ import { RoomDoorLink, RoomMenu, RoomPanel, type RoomPanelKind } from "./RoomMen
 
 type Load = { state: "loading" } | { state: "ready"; room: RoomState } | { state: "denied" } | { state: "error" };
 const ROOM_POLL_MS = 3000;
+const ROOM_REQUEST_TIMEOUT_MS = 10_000;
 
 // 방 화면. 서버가 이 브라우저의 세션이 방 참여자인지 확인한 뒤에만 방 상태(RoomState)를 받는다.
 export function RoomScreen({ roomId }: { roomId: string }) {
@@ -32,16 +33,21 @@ export function RoomScreen({ roomId }: { roomId: string }) {
   useEffect(() => {
     let active = true;
     let inFlight: AbortController | null = null;
+    let foregroundPending = false;
 
     async function refresh() {
-      if (inFlight || document.visibilityState !== "visible") return;
+      if (!active || inFlight || document.visibilityState !== "visible") return;
+      const foregroundVisit = foregroundPending;
+      foregroundPending = false;
       const controller = new AbortController();
       inFlight = controller;
       const startedAt = revision.current;
-      const timeout = window.setTimeout(() => controller.abort(), 10_000);
+      const timeout = window.setTimeout(() => controller.abort(), ROOM_REQUEST_TIMEOUT_MS);
       try {
         const room = await api.getRoom(roomId, controller.signal);
-        if (active && startedAt === revision.current) setLoad({ state: "ready", room });
+        if (!active) return;
+        if (startedAt === revision.current) setLoad({ state: "ready", room });
+        if (foregroundVisit && !foregroundPending && room.winter2026ReturnOpen) recordVisibleRoomVisit(roomId);
       } catch (error) {
         if (!active || startedAt !== revision.current) return;
         if (error instanceof ApiFailure && error.status === 404) setLoad({ state: "denied" });
@@ -49,17 +55,29 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       } finally {
         window.clearTimeout(timeout);
         inFlight = null;
+        if (foregroundPending) void refresh();
       }
     }
 
-    void refresh();
+    function foreground() {
+      foregroundPending = document.visibilityState === "visible";
+      if (foregroundPending) void refresh();
+    }
+
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) foreground();
+    }
+
+    foreground();
     const timer = window.setInterval(refresh, ROOM_POLL_MS);
-    document.addEventListener("visibilitychange", refresh);
+    document.addEventListener("visibilitychange", foreground);
+    window.addEventListener("pageshow", restore);
     return () => {
       active = false;
       inFlight?.abort();
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
+      document.removeEventListener("visibilitychange", foreground);
+      window.removeEventListener("pageshow", restore);
     };
   }, [roomId]);
 
@@ -86,6 +104,7 @@ export function RoomScreen({ roomId }: { roomId: string }) {
             }
             revision.current += 1;
             setLoad({ state: "ready", room });
+            if (room.winter2026ReturnOpen) recordVisibleRoomVisit(roomId);
           }}
         />
         <HomeLink />
@@ -115,6 +134,15 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       }}
     />
   );
+}
+
+function recordVisibleRoomVisit(roomId: string) {
+  if (document.visibilityState !== "visible" || matchRoomPath(window.location.pathname) !== roomId) return;
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), ROOM_REQUEST_TIMEOUT_MS);
+  void api.recordWinter2026Return(roomId, controller.signal)
+    .catch(() => {})
+    .finally(() => window.clearTimeout(timeout));
 }
 
 function RoomView({ state, onRoomChange, onPhotosChange }: {
