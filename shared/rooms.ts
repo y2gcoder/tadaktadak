@@ -21,6 +21,7 @@ export type RoomState = {
   me: Participant;
   participants: Participant[];
   photos: Photo[];
+  winter2026ReturnOpen?: true;
 };
 
 export type JoinResponse = RoomState & { rejoined: boolean };

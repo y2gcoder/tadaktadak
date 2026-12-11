@@ -53,3 +53,9 @@ Preconditions:
 - 화면 키보드 판정은 헤드리스 Chrome의 근사(레이아웃 뷰포트째 줄임)다. 실제 iOS Safari·Android Chrome 가상 키보드는 보이는 영역(visualViewport)만 줄이므로 시뮬레이터나 실기기에서 따로 보고 근사와 구분해 적는다. 이 맥에는 Simulator 앱이 없고(런타임만), `safaridriver`는 관리자 인증이 필요한 `--enable` 전에는 시뮬레이터 세션을 열지 못한다.
 - 작성 창 캡처 직후의 청록색 버튼은 Chrome 기본 탭 강조(`-webkit-tap-highlight-color`)다. 색 판정에 쓰지 않는다.
 - 카드 본문은 시험 문장만 쓴다. 증거 캡처에 실제 개인 문장을 넣지 않는다.
+
+## 자정 뒤 겨울 방 재방문 집계
+
+빌드 후 새 시각 고정 서버에서 `PLAYWRIGHT_CORE=<설치 디렉터리> node .agents/skills/verify-tadaktadak/scripts/winter-2026-browser.mjs "$run"`을 실행한다. Playwright 1.65.1의 Chromium을 설치해 둔다. 실행 중에는 스크립트가 서버 시각과 두 탭의 전환을 제어한다.
+
+방장과 친구가 각각 트리 장식을 달고 방장이 자기 장식을 떼어도 공동 장식 방은 1개다. 공개 정각을 넘겨 열린 거실에서 방 상태를 두 번 자동 조회한 뒤 재방문은 0명이다. 다른 탭에 갔다가 방장 탭으로 돌아오면 1명, 같은 탭을 새로고침해도 1명, 친구가 자기 방을 다시 열면 2명이다. 각 판정은 임시 DB에서 시즌 집계 SQL을 실행한 결과다.

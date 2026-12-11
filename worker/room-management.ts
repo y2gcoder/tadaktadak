@@ -1,4 +1,5 @@
 import { isRoomCode, isRoomId } from "../shared/rooms";
+import { CURRENT_TIME } from "./db-time";
 import { apiError, isCrossOrigin, json, readJsonBody } from "./http";
 import { CODE_ISSUE_ATTEMPTS, isRoomCodeCollision, issueRoomCode, loadRoomState } from "./rooms";
 import { readSession } from "./session";
@@ -30,9 +31,9 @@ export async function routeRoomManagement(request: Request, { DB: db }: Env, pat
     changed = await rotateCode(db, roomId, session.id, body.code);
   } else {
     const result = await db.prepare(
-      `update participants set removed_at = ?
+      `update participants set removed_at = ${CURRENT_TIME}
         where id = ? and room_id = ? and role = 'member' and removed_at is null and ${OWNER_EXISTS}`,
-    ).bind(new Date().toISOString(), participantId, roomId, session.id, roomId).run();
+    ).bind(participantId, roomId, session.id, roomId).run();
     changed = result.meta.changes > 0;
   }
 

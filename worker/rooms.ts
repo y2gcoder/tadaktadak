@@ -11,11 +11,13 @@ import {
 import type { Photo } from "../shared/photos";
 import { issuePersonalCode } from "../shared/personal-code";
 import { isRoomCreateRequestId, ROOM_CREATE_REQUEST_ID } from "../shared/room-create-observability";
+import { CURRENT_TIME } from "./db-time";
 import { apiError, clientIp, json, readJsonBody } from "./http";
 import { isPersonalCodeCollision, personalCodeHash, sealPersonalCode } from "./personal-code";
 import { PHOTO_LIST_SQL } from "./photos";
 import { consume, CREATE_RULE, JOIN_RULE, type RateLimitRule } from "./rate-limit";
 import { prepareSession, readSession, type Session } from "./session";
+import { WINTER_2026_CAN_RETURN } from "./winter-2026";
 
 const CODE_SPACE = 100_000_000;
 // 2^32 아래에서 CODE_SPACE의 배수까지만 써서 나머지 연산의 치우침을 없앤다.
@@ -67,7 +69,7 @@ async function saveRoom(request: Request, env: Env, onSaved: () => void): Promis
     try {
       await env.DB.batch([
         ...(insertSession ? [insertSession()] : []),
-        env.DB.prepare("insert into rooms (id, code, created_at) values (?, ?, ?)").bind(roomId, code, now),
+        env.DB.prepare(`insert into rooms (id, code, created_at) values (?, ?, ${CURRENT_TIME})`).bind(roomId, code),
         ...(await insertParticipant(env.DB, { roomId, participantId, session, name, role: "owner", now })),
       ]);
       break;
@@ -180,14 +182,15 @@ export async function listMyRooms(request: Request, env: Env): Promise<Response>
 export async function loadRoomState(db: D1Database, session: Session, roomId: string, code?: string): Promise<RoomState | null> {
   const { results } = await db.prepare(
     `select r.code, r.created_at, ps.participant_id as me_id, p.id, p.name, p.role,
-            case when p.id = ps.participant_id then (${PHOTO_LIST_SQL}) end as photos
+            case when p.id = ps.participant_id then (${PHOTO_LIST_SQL}) end as photos,
+            case when p.id = ps.participant_id then ${WINTER_2026_CAN_RETURN} end as winter_return_open
        from participant_sessions ps
        join rooms r on r.id = ps.room_id
        join participants p on p.room_id = r.id and p.removed_at is null
       where ps.session_id = ? and ps.room_id = ? and (? is null or r.code = ?)
       order by p.joined_at, p.id`,
   ).bind(roomId, session.id, roomId, code ?? null, code ?? null)
-    .all<ParticipantRow & { code: string; created_at: string; me_id: string; photos: string | null }>();
+    .all<ParticipantRow & { code: string; created_at: string; me_id: string; photos: string | null; winter_return_open: number | null }>();
   const room = results[0];
   const me = results.find(({ id }) => id === room?.me_id);
   if (!room || !me) return null;
@@ -196,6 +199,7 @@ export async function loadRoomState(db: D1Database, session: Session, roomId: st
     me: toParticipant(me),
     participants: results.map(toParticipant),
     photos: JSON.parse(me.photos ?? "[]") as Photo[],
+    ...(me.winter_return_open === 1 && { winter2026ReturnOpen: true }),
   };
 }
 
@@ -211,14 +215,14 @@ async function insertParticipant(
     db
       .prepare(
         `insert into participants (id, room_id, name, role, joined_at, personal_code_hash)
-         select ?, r.id, ?, ?, ?, ? from rooms r
+         select ?, r.id, ?, ?, ${p.role === "owner" ? "r.created_at" : CURRENT_TIME}, ? from rooms r
           where r.id = ? and (? is null or (
             r.code = ?
             and not exists (select 1 from participant_sessions where room_id = r.id and session_id = ?)
             and (select count(*) from participants where room_id = r.id and removed_at is null) < ?
           ))`,
       )
-      .bind(p.participantId, p.name, p.role, p.now, await personalCodeHash(personalCode), p.roomId,
+      .bind(p.participantId, p.name, p.role, await personalCodeHash(personalCode), p.roomId,
         inviteCode ?? null, inviteCode ?? null, p.session.id, ROOM_PARTICIPANT_LIMIT),
     db
       .prepare(

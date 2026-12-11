@@ -10,11 +10,13 @@ import { getPersonalCode, reenterRoom } from "./reentry";
 import { routeRoomManagement } from "./room-management";
 import { createRoom, getRoom, joinRoom, listMyRooms } from "./rooms";
 import { scheduledCheck } from "./synthetic-check";
+import { recordWinter2026Return } from "./winter-2026";
 
 const CARDS_PATH = /^\/api\/rooms\/([^/]+)\/cards$/;
 const CARD_PATH = /^\/api\/rooms\/([^/]+)\/cards\/([^/]+)$/;
 const ROOM_PATH = /^\/api\/rooms\/([^/]+)$/;
 const PERSONAL_CODE_PATH = /^\/api\/rooms\/([^/]+)\/personal-code$/;
+const WINTER_RETURN_PATH = /^\/api\/rooms\/([^/]+)\/winter-2026-return$/;
 
 export default {
   async fetch(request, env) {
@@ -45,6 +47,8 @@ export default {
       if (roomId !== undefined && isRoomId(roomId) && method === "GET") return await getRoom(request, env, roomId);
       const codeRoomId = PERSONAL_CODE_PATH.exec(pathname)?.[1];
       if (codeRoomId !== undefined && isRoomId(codeRoomId) && method === "GET") return await getPersonalCode(request, env, codeRoomId);
+      const returnRoomId = WINTER_RETURN_PATH.exec(pathname)?.[1];
+      if (method === "POST" && returnRoomId && isRoomId(returnRoomId)) return await recordWinter2026Return(request, env, returnRoomId);
       const management = await routeRoomManagement(request, env, pathname);
       if (management) return management;
       const decorations = await routeDecorations(request, env, pathname);

@@ -78,6 +78,8 @@ export const api = {
   joinRoom: (code: string, name: string) => request<JoinResponse>("POST", "/api/rooms/join", { code, name }),
   getRoom: (roomId: string, signal?: AbortSignal) =>
     request<RoomState>("GET", `/api/rooms/${roomId}`, undefined, signal),
+  recordWinter2026Return: (roomId: string, signal: AbortSignal) =>
+    request<void>("POST", `/api/rooms/${roomId}/winter-2026-return`, {}, signal),
   rotateRoomCode: (roomId: string, code: string, signal: AbortSignal) =>
     request<RoomState>("POST", `/api/rooms/${roomId}/invite-code`, { code }, signal),
   removeParticipant: (roomId: string, participantId: string, signal: AbortSignal) =>

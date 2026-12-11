@@ -49,6 +49,8 @@
 
 - 장식·선물 수량 여정: `mise run check`에서 `scripts/room-management-flow.mjs`가 같은 참여자의 두 기기에서 장식 여섯 번째와 선물 두 번째 자리 경합, 같은 ID 재시도, 다른 참여자 자리와 내보내기를 확인한다. `scripts/gift-flow.mjs`는 기존 초과 데이터가 열람되며 장식 옮기기·떼기와 동일 재시도도 되는지 본다. 화면은 [선물함 브라우저 여정](.agents/skills/verify-tadaktadak/features/gifts-midnight.md)의 `gift-capacity`와 [트리 장식](.agents/skills/verify-tadaktadak/features/tree-decorations.md)의 장식 한도 판정을 통과해야 한다.
 
+- 겨울 시즌 참여 집계는 `mise run check`에서 `scripts/winter-2026-flow.mjs`로 확인한다. 기존 장식 복원 범위, 장식 추가·떼기·중복, 공개 정각부터 3일간의 기간·권한·기기 중복 경계를 모두 통과해야 한다. 브라우저는 [카드와 자정](.agents/skills/verify-tadaktadak/features/cards-midnight.md#자정-뒤-겨울-방-재방문-집계)의 `winter-2026-browser.mjs`로 확인한다.
+
 ## 기록
 
 - 되돌리기 어렵고, 맥락 없이 보면 의아하고, 실제 트레이드오프가 있었던 결정은 `docs/adr/NNNN-slug.md`에 짧게 남긴다.
