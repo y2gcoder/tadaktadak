@@ -12,7 +12,7 @@
 ## 변경 흐름
 
 - main은 보호돼 있다. 모든 변경은 브랜치와 PR로 넣고, 병합은 squash로 한다.
-- 브랜치와 작업 공간은 Orca 워크트리로 만든다. Claude Code 서브에이전트 격리 워크트리는 그 세션 안에서 PR로 내거나 지운다.
+- Claude Code 서브에이전트 격리 워크트리는 그 세션 안에서 PR로 내거나 지운다.
 - 커밋은 lefthook 훅(gitleaks)을 통과시켜서 한다.
 - 작업 보고(한 일, 검증, 남은 일)는 PR 본문에 쓴다.
 - 이슈를 만들 때 `gh issue create --assignee @me`로 담당자를 지정한다. 담당자를 빠뜨렸으면 같은 세션에서 `gh issue edit <N> --add-assignee @me`로 지정한다.
