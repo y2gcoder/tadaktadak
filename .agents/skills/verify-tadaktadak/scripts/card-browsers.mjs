@@ -258,8 +258,9 @@ async function main() {
   const lockedJson = JSON.parse(lockedApi.text);
   check("공개 전 친구 양말: '아직 잠겨 있어요', 대화창에 카드 수·보낸 사람·본문 없음",
     !BODIES.some((b) => lockedView.html.includes(b)) && !lockedView.text.includes("방장") && !/\d+\s*장/.test(lockedView.text));
-  check("공개 전 카드 목록 응답: 200, open=false, 카드 배열·본문·보낸 사람 이름 없음",
-    lockedApi.status === 200 && lockedJson.open === false && !("cards" in lockedJson) && !BODIES.some((b) => lockedApi.text.includes(b)) && !lockedApi.text.includes("방장"),
+  // 키를 open·opensAt 둘로 못 박아 카드 수(count 등) 같은 새 필드도 막는다.
+  check("공개 전 카드 목록 응답: 200, 키는 open=false·opensAt뿐(카드 배열·카드 수 없음), 본문·보낸 사람 이름 없음",
+    lockedApi.status === 200 && lockedJson.open === false && Object.keys(lockedJson).sort().join() === "open,opensAt" && !BODIES.some((b) => lockedApi.text.includes(b)) && !lockedApi.text.includes("방장"),
     { status: lockedApi.status, keys: Object.keys(lockedJson) });
   await friend.shot("05-friend-locked.png");
   await friend.tapButton("거실로");
