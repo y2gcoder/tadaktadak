@@ -124,6 +124,20 @@ class Page {
   tapButton(text, scope = "dialog[open]") {
     return this.tap(`[...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`, `버튼 ${text}`);
   }
+  // 첫 입장 환영창을 `거실 둘러보기`로 닫는다. 환영창은 렌더 뒤 effect에서 showModal로 열리므로 열린 뒤 누르고,
+  // 바로 앞 탭(방 만들기·들어가기)과 가까워 더블 탭으로 묶여 클릭이 생기지 않으면 닫힐 때까지 다시 누른다(최대 3번).
+  async dismissWelcome() {
+    await this.waitFor(`document.querySelector(".room-panel--welcome")?.open`);
+    for (let attempt = 1; ; attempt++) {
+      if (await this.eval(`!document.querySelector(".room-panel--welcome")`)) return true;
+      await this.tapButton("거실 둘러보기", ".room-panel--welcome");
+      try {
+        return await this.waitFor(`!document.querySelector(".room-panel--welcome")`, 1500);
+      } catch (error) {
+        if (attempt === 3) throw error;
+      }
+    }
+  }
   tapLabel(label) {
     return this.tap(`document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)})`, `버튼 ${label}`);
   }
@@ -186,8 +200,7 @@ async function main() {
   await owner.tapButton("방 만들기", "main");
   const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
   await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
-  await owner.tapButton("거실 둘러보기", ".room-panel--welcome");
-  await owner.waitFor(`!document.querySelector(".room-panel--welcome")`);
+  await owner.dismissWelcome();
   // 입장 코드는 거실 방 메뉴의 "초대하기" 대화창에서 읽는다(#33).
   await owner.tapButton("초대하기", ".room-menu");
   await owner.waitFor(`document.querySelector(".room-panel--invite")?.open`);
@@ -205,8 +218,7 @@ async function main() {
   await friend.tapButton("들어가기", "main");
   await friend.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
   await friend.waitFor(`!!document.querySelector('button[aria-label="친구의 양말 (나)"]') && !!document.querySelector('button[aria-label="방장의 양말"]')`);
-  await friend.tapButton("거실 둘러보기", ".room-panel--welcome");
-  await friend.waitFor(`!document.querySelector(".room-panel--welcome")`);
+  await friend.dismissWelcome();
   check("친구: 입장 코드로 같은 방, 내 양말과 방장 양말", true);
   const seenAt = Date.now();
   await owner.waitFor(`!!document.querySelector('button[aria-label="친구의 양말"]')`, 5000);

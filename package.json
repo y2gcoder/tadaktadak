@@ -16,7 +16,8 @@
     "typecheck": "wrangler types --check && tsc -b",
     "test": "node --test test/*.test.ts",
     "cf-typegen": "wrangler types",
-    "check": "pnpm typecheck && pnpm test && pnpm build"
+    "check": "pnpm typecheck && pnpm test && pnpm build",
+    "verify:browser": "bash scripts/verify-browser.sh"
   },
   "dependencies": {
     "@sentry/browser": "11.17.0",

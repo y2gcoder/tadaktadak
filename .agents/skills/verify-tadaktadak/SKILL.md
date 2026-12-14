@@ -20,6 +20,7 @@ H=.agents/skills/verify-tadaktadak/scripts/clock.sh
 | API 여정·권한·경계 전체(PR CI와 같음) | `mise run check` 또는 `mise run build && mise run smoke` | smoke가 직접 띄우고 끈다(127.0.0.1:5199, 임시 D1) |
 | 카드 마감·공개 경계만 단독 재현 | `mise exec -- node scripts/card-flow.mjs` | 서버 없음(빌드 안 한 Worker 핸들러 + 메모리 SQLite) |
 | 화면에서 자정 전후(카드·선물) | `$H start` → 브라우저 → `$H clock` → `$H stop` | 시각 고정 서버 `scripts/clock-server.mjs`(127.0.0.1:5299, 임시 SQLite) |
+| 카드 자정·입장 화면 두 여정을 한 번에(PR CI와 같음) | `mise run build && pnpm verify:browser` | 스크립트가 시각 고정 서버(5299, `VERIFY_BROWSER_PORT`)를 띄우고 끈다. 증거는 마지막에 출력한 실행 디렉터리 |
 | 카드 두 브라우저 여정(입장 화면부터, 자동) | `node .agents/skills/verify-tadaktadak/scripts/card-browsers.mjs <base> <clock-file> <증거-디렉터리>` | 위 시각 고정 서버 |
 | 입장 화면 처음 방문·재방문, 320×568·390×844(자동) | `node .agents/skills/verify-tadaktadak/scripts/entry-browsers.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(시각은 건드리지 않는다) |
 | 첫 입장 환영창, 복사·건너뛰기·재입장(Chromium·WebKit) | [첫 입장 환영창 검증](features/entry-reentry.md#첫-입장-환영창-검증)의 `welcome-engines.mjs` | 위 시각 고정 서버 |

@@ -1,4 +1,4 @@
-# 깨끗한 체크아웃에서 잠금 파일 그대로 설치하고 타입 검사·단위 테스트·빌드·로컬 Worker/D1 점검을 실행한다.
+# 깨끗한 체크아웃에서 잠금 파일 그대로 설치하고 타입 검사·단위 테스트·빌드·로컬 Worker/D1 점검·자정 화면 여정(헤드리스 Chrome)을 실행한다.
 # 도구 버전은 mise.toml, 의존성은 pnpm-lock.yaml이 정한다. 배포는 없다.
 name: ci
 
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
@@ -34,3 +34,16 @@ jobs:
         run: pnpm build
       - name: 로컬 Worker·D1 점검
         run: bash scripts/smoke.sh preview
+      # 카드 자정·입장 화면 두 브라우저 여정(scripts/verify-browser.sh). 러너에 설치된 Chrome을 쓴다.
+      - name: 자정 화면 여정
+        env:
+          TADAK_VERIFY_ROOT: ${{ runner.temp }}/tadak-verify
+        run: CHROME_PATH=$(command -v google-chrome) pnpm verify:browser
+      - name: 자정 화면 여정 증거 올리기
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-browser-evidence
+          path: ${{ runner.temp }}/tadak-verify/
+          if-no-files-found: warn
+          retention-days: 14

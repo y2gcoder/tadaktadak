@@ -121,6 +121,20 @@ class Page {
   tapButton(text, scope = "dialog[open]") {
     return this.tap(`[...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`, `버튼 ${text}`);
   }
+  // 첫 입장 환영창을 `거실 둘러보기`로 닫는다. 환영창은 렌더 뒤 effect에서 showModal로 열리므로 열린 뒤 누르고,
+  // 바로 앞 탭(방 만들기·들어가기)과 가까워 더블 탭으로 묶여 클릭이 생기지 않으면 닫힐 때까지 다시 누른다(최대 3번).
+  async dismissWelcome() {
+    await this.waitFor(`document.querySelector(".room-panel--welcome")?.open`);
+    for (let attempt = 1; ; attempt++) {
+      if (await this.eval(`!document.querySelector(".room-panel--welcome")`)) return true;
+      await this.tapButton("거실 둘러보기", ".room-panel--welcome");
+      try {
+        return await this.waitFor(`!document.querySelector(".room-panel--welcome")`, 1500);
+      } catch (error) {
+        if (attempt === 3) throw error;
+      }
+    }
+  }
   tapLabel(label) {
     return this.tap(`document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)})`, `버튼 ${label}`);
   }
@@ -241,8 +255,13 @@ async function main() {
     await page.send("Emulation.setDeviceMetricsOverride", { width: size.width, height: size.height, deviceScaleFactor: 2, mobile: true });
     await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    // 컨텍스트마다 다른 사람이다. 로컬 Worker는 CF-Connecting-IP로 클라이언트를 가르므로(운영에서는 Cloudflare가 채운다)
+    // 컨텍스트마다 문서용 주소(198.51.100.0/24)를 준다. 같은 주소로 두면 이 여정이 만드는 방이 IP당 1시간 10개 제한(CREATE_RULE)을 넘는다.
+    await page.send("Network.enable");
+    await page.send("Network.setExtraHTTPHeaders", { headers: { "CF-Connecting-IP": `198.51.100.${++clients}` } });
     return page;
   }
+  let clients = 0;
 
   for (const size of SIZES) {
     const t = size.tag;
@@ -271,8 +290,7 @@ async function main() {
     const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
     await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
     check(`${t} 방 만들기 → 방 화면, 내 양말`, true);
-    await owner.tapButton("거실 둘러보기", ".room-panel--welcome");
-    await owner.waitFor(`!document.querySelector(".room-panel--welcome")`);
+    await owner.dismissWelcome();
     // 개인 코드: 거실 제목 아래 방 메뉴 `내 개인 코드` → 대화창에서 처음엔 가려 있다가 `보기` → `개인 코드 복사`(출력하지 않는다).
     await owner.tapButton("내 개인 코드", ".room-menu");
     await owner.waitFor(`!!document.querySelector(".room-panel--personal")?.open && !!document.querySelector(".room-panel--personal .personal-code-value")`);
@@ -416,8 +434,7 @@ async function main() {
       await plain.fill("새 방 만들기", "방에서 쓸 이름", "일반");
       await plain.tapButton("방 만들기", "main");
       await plain.waitFor(`/^\\/rooms\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('button[aria-label="일반의 양말 (나)"]')`);
-      await plain.tapButton("거실 둘러보기", ".room-panel--welcome");
-      await plain.waitFor(`!document.querySelector(".room-panel--welcome")`);
+      await plain.dismissWelcome();
       if (mode.latency) {
         await plain.send("Network.enable");
         await plain.send("Network.emulateNetworkConditions", { offline: false, latency: mode.latency, downloadThroughput: -1, uploadThroughput: -1 });
