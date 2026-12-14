@@ -1,4 +1,4 @@
-# 의존성 버전 업데이트. 7일 숙성 규칙에 맞춰 cooldown을 7일로 둔다(docs/repo-baseline.md는 홈 저장소에 있다).
+# 의존성 버전 업데이트. 이 저장소 AGENTS.md의 7일 규칙에 맞춰 cooldown을 7일로 둔다.
 version: 2
 updates:
   - package-ecosystem: github-actions
