@@ -5,8 +5,9 @@
 #   entry-browsers.mjs  입장 화면 처음 방문·재방문(320×568·390×844). 판정: features/entry-reentry.md
 # 환경변수: CHROME_PATH(Chrome·Chromium 실행 파일, 없으면 각 스크립트가 PATH에서 찾는다),
 #           VERIFY_BROWSER_PORT(시각 고정 서버 포트, 기본 5299), TADAK_VERIFY_ROOT(실행 디렉터리의 부모, clock.sh 참고).
-# 증거: 실행 디렉터리의 evidence/(card-browsers/, entry/ 캡처와 각 스크립트 로그)와 server.log. 마지막에 경로를 출력한다.
-# 판정: 두 스크립트가 모두 종료 코드 0이면 0, 하나라도 실패하면 1.
+# 증거: TADAK_VERIFY_ROOT 아래 verify-browser.*/run-*/(실행 디렉터리)의 evidence/(card-browsers/, entry/ 캡처와 각 스크립트 로그)와 server.log. 마지막에 경로를 출력한다.
+# 판정: 두 스크립트가 모두 종료 코드 0이고 서버를 끈 것까지 확인되면 0, 하나라도 실패하면 1(중단 신호는 130·143·129).
+# 종료 트랩은 서버를 띄우기 전에 건다. 정상 종료·실패·SIGINT·SIGTERM·SIGHUP에서 모두 clock.sh stop을 부른다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,15 +16,58 @@ scripts=.agents/skills/verify-tadaktadak/scripts
 port=${VERIFY_BROWSER_PORT:-5299}
 base="http://127.0.0.1:$port"
 
+# 이 실행만의 부모 디렉터리를 먼저 만든다. start가 실행 디렉터리 경로를 돌려주기 전에 중단돼도 트랩이 그 안에서 서버를 찾아 끈다.
+tmp=${TMPDIR:-/tmp}
+parent=${TADAK_VERIFY_ROOT:-${tmp%/}/tadak-verify}
+mkdir -p "$parent"
+export TADAK_VERIFY_ROOT
+TADAK_VERIFY_ROOT=$(mktemp -d "${parent%/}/verify-browser.XXXXXX")
+run=
+child=
+
+# 서버를 끄지 못하면(stop 실패) 여정 결과와 관계없이 실패로 끝낸다.
+cleanup() {
+  local code=$?
+  trap - EXIT INT TERM HUP
+  if [[ -n $child ]] && kill -0 "$child" 2>/dev/null; then
+    kill -TERM "$child" 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+  fi
+  [[ -n $run ]] || run=$(find "$TADAK_VERIFY_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'run-*' | head -1)
+  if [[ -n $run && -f $run/port ]]; then
+    if ! bash "$clock" stop "$run"; then
+      echo "FAIL  시각 고정 서버를 끄지 못했습니다: $run" >&2
+      code=1
+    fi
+  fi
+  [[ -z $run ]] || echo "증거: $run"
+  if (( code == 0 )); then echo "verify:browser 통과"; fi
+  exit "$code"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
 run=$(bash "$clock" start "$port")
-trap 'bash "$clock" stop "$run" || true; echo "증거: $run"' EXIT
 bash "$clock" doctor "$run"
 
+# 여정은 뒤에서 띄우고 wait로 기다린다. 앞에서 띄우면 bash가 신호 트랩을 그 여정이 끝날 때까지 미룬다.
+# wait는 신호에 바로 깨어나고, 트랩(cleanup)이 진행 중인 여정에 같은 신호를 보내 Chrome을 끄게 한 뒤 서버를 끈다.
+journey() {
+  local name=$1
+  shift
+  echo "== $name.mjs"
+  node "$scripts/$name.mjs" "$@" > >(tee "$run/evidence/$name.log") 2>&1 &
+  child=$!
+  local code=0
+  wait "$child" || code=$?
+  child=
+  return "$code"
+}
 status=0
-echo "== card-browsers.mjs"
-node "$scripts/card-browsers.mjs" "$base" "$run/clock" "$run/evidence/card-browsers" 2>&1 | tee "$run/evidence/card-browsers.log" || status=1
-echo "== entry-browsers.mjs"
-node "$scripts/entry-browsers.mjs" "$base" "$run/evidence/entry" 2>&1 | tee "$run/evidence/entry-browsers.log" || status=1
+journey card-browsers "$base" "$run/clock" "$run/evidence/card-browsers" || status=1
+journey entry-browsers "$base" "$run/evidence/entry" || status=1
 
-if (( status == 0 )); then echo "verify:browser 통과"; else echo "FAIL  verify:browser: 위 FAIL 줄과 증거를 보세요" >&2; fi
+(( status == 0 )) || echo "FAIL  verify:browser: 위 FAIL 줄과 증거를 보세요" >&2
 exit "$status"

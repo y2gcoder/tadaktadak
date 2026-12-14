@@ -58,18 +58,22 @@ case $cmd in
     nohup "$node" scripts/clock-server.mjs "$port" "$run/clock" >"$run/server.log" 2>&1 &
     echo $! >"$run/server.pid"
     pid=$(cat "$run/server.pid")
-    for _ in $(seq 1 50); do
+    # 준비 확인 전체에 15초, 요청마다 2초(--max-time) 제한을 둔다. 연결만 받고 응답하지 않는 서버에서도 아래 정리 경로에 닿는다.
+    deadline=$((SECONDS + 15))
+    while (( SECONDS < deadline )); do
       kill -0 "$pid" 2>/dev/null || { cat "$run/server.log" >&2; die "서버가 시작하지 못하고 끝났습니다"; }
-      if grep -qF "http://127.0.0.1:$port/" "$run/server.log" && curl -fsS "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then
+      if grep -qF "http://127.0.0.1:$port/" "$run/server.log" && curl -fsS --max-time 2 "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then
         echo "$run"
         exit 0
       fi
       sleep 0.2
     done
-    # 준비되지 않은 서버는 이 helper가 띄운 것이므로 끄고 실패한다.
+    # 준비되지 않은 서버는 이 helper가 띄운 것이므로 끄고(5초 안에 안 끝나면 SIGKILL), 끝난 것을 확인한 뒤 실패한다.
     kill -TERM "$pid" 2>/dev/null || true
+    for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
     rm -f "$run/server.pid" "$run/clock" "$run/port"
-    die "10초 안에 준비되지 않아 띄운 서버(PID $pid)를 껐습니다. 로그: $run/server.log"
+    die "15초 안에 준비되지 않아 띄운 서버(PID $pid)를 껐습니다. 로그: $run/server.log"
     ;;
 
   doctor)
@@ -80,9 +84,9 @@ case $cmd in
     check "서버 PID $pid 가 살아 있고 이 실행 디렉터리의 clock-server.mjs" 'owns "$pid"'
     check "127.0.0.1:$port 를 듣는 프로세스가 이 helper가 띄운 PID" '[[ $(listener "$port") == "$pid" ]]'
     check "/api/health ok(Worker 응답, 임시 SQLite 쿼리)" \
-      'curl -fsS "http://127.0.0.1:$port/api/health" | "$node" -e "const h=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")); process.exit(h.ok===true&&h.d1?.ok===true?0:1)"'
+      'curl -fsS --max-time 2 "http://127.0.0.1:$port/api/health" | "$node" -e "const h=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")); process.exit(h.ok===true&&h.d1?.ok===true?0:1)"'
     check "제공하는 앱 셸이 현재 dist/client/index.html과 같음(최신 빌드)" \
-      'curl -fsS "http://127.0.0.1:$port/" | cmp -s dist/client/index.html -'
+      'curl -fsS --max-time 2 "http://127.0.0.1:$port/" | cmp -s dist/client/index.html -'
     check "임시 SQLite가 시스템 임시 디렉터리의 tadak-clock.* 안에 있음(.wrangler/state 아님)" '[[ -n $(db_file "$pid") ]]'
     value=$(cat "$run/clock")
     echo "info  서버 시각: ${value:-실제 시각}"

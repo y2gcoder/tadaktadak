@@ -162,6 +162,21 @@ const check = (label, ok, detail) => {
 
 const profile = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "tadak-card-browsers-"));
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
+// 중단 신호(래퍼의 트랩, CI 취소, Ctrl+C)에서도 띄운 Chrome을 끄고 임시 프로필을 지운 뒤 끝낸다.
+async function stopChrome() {
+  if (chrome.exitCode === null && chrome.signalCode === null) {
+    chrome.kill("SIGTERM");
+    await Promise.race([new Promise((r) => chrome.once("exit", r)), sleep(5000)]);
+    if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill("SIGKILL");
+  }
+  rmSync(profile, { recursive: true, force: true });
+}
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+  process.on(signal, () => {
+    console.error(`${signal}: 이 스크립트가 띄운 Chrome을 종료합니다`);
+    stopChrome().finally(() => process.exit(code));
+  });
+}
 
 async function main() {
   setClock(PRE);
@@ -275,7 +290,9 @@ async function main() {
   await owner.tapButton("카드 보내기");
   const closed = await owner.waitFor(`[...document.querySelectorAll("dialog[open] [role=alert]")].map((e) => e.textContent.trim()).find((t) => t.includes("마감")) ?? null`);
   const keptLate = await owner.eval(`document.querySelector("dialog[open] textarea")?.value`);
-  check("정각 뒤 '카드 보내기' 거절: 마감 문구, 쓴 글 그대로", closed === "카드 보내기는 12월 25일 0시(한국 시간)에 마감됐어요." && keptLate === BODIES[2], closed);
+  const sendDisabled = await owner.eval(`[...document.querySelectorAll("dialog[open] button")].find((b) => b.textContent.trim() === "카드 보내기")?.getAttribute("aria-disabled") ?? null`);
+  check("정각 뒤 '카드 보내기' 거절: 마감 문구, 쓴 글 그대로, '카드 보내기' aria-disabled=true",
+    closed === "카드 보내기는 12월 25일 0시(한국 시간)에 마감됐어요." && keptLate === BODIES[2] && sendDisabled === "true", { closed, sendDisabled });
   await owner.shot("06-owner-send-closed.png");
   await owner.eval(`document.querySelector("dialog[open]")?.close()`);
 
@@ -323,9 +340,7 @@ try {
   failed = true;
   console.error("FAIL ", String(error));
 } finally {
-  chrome.kill();
-  await sleep(300);
-  rmSync(profile, { recursive: true, force: true });
+  await stopChrome();
 }
 if (failed || checks.some((c) => !c.ok)) process.exit(1);
 console.log("카드 자정 두 브라우저 여정 모두 통과");
