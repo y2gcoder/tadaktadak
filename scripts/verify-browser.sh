@@ -29,8 +29,15 @@ child=
 cleanup() {
   local code=$?
   trap - EXIT INT TERM HUP
+  # 진행 중인 여정이 있으면 SIGTERM으로 Chrome 그룹을 정리하게 하고 기다린다. 20초 안에 안 끝나면 강제로 끝내고 실패로 친다.
   if [[ -n $child ]] && kill -0 "$child" 2>/dev/null; then
     kill -TERM "$child" 2>/dev/null || true
+    for _ in $(seq 1 200); do kill -0 "$child" 2>/dev/null || break; sleep 0.1; done
+    if kill -0 "$child" 2>/dev/null; then
+      echo "FAIL  여정 프로세스(PID $child)가 SIGTERM 뒤 20초 안에 끝나지 않아 SIGKILL을 보냅니다" >&2
+      kill -KILL "$child" 2>/dev/null || true
+      code=1
+    fi
     wait "$child" 2>/dev/null || true
   fi
   [[ -n $run ]] || run=$(find "$TADAK_VERIFY_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'run-*' | head -1)
@@ -53,16 +60,17 @@ run=$(bash "$clock" start "$port")
 bash "$clock" doctor "$run"
 
 # 여정은 뒤에서 띄우고 wait로 기다린다. 앞에서 띄우면 bash가 신호 트랩을 그 여정이 끝날 때까지 미룬다.
-# wait는 신호에 바로 깨어나고, 트랩(cleanup)이 진행 중인 여정에 같은 신호를 보내 Chrome을 끄게 한 뒤 서버를 끈다.
+# wait는 신호에 바로 깨어나고, 트랩(cleanup)이 진행 중인 여정에 SIGTERM을 보내 Chrome 그룹을 정리하게 한 뒤 서버를 끈다.
+# 출력은 증거 디렉터리의 로그 파일에 바로 쓰고(tee 없음) 끝난 뒤 보여 준다. 로그 파일을 열거나 다시 읽지 못하면 그 여정은 실패다.
 journey() {
-  local name=$1
+  local name=$1 log="$run/evidence/$1.log" code=0
   shift
   echo "== $name.mjs"
-  node "$scripts/$name.mjs" "$@" > >(tee "$run/evidence/$name.log") 2>&1 &
+  node "$scripts/$name.mjs" "$@" >"$log" 2>&1 &
   child=$!
-  local code=0
   wait "$child" || code=$?
   child=
+  cat "$log" || { echo "FAIL  $name 로그를 읽지 못했습니다: $log" >&2; code=1; }
   return "$code"
 }
 status=0
