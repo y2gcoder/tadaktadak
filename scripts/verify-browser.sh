@@ -62,20 +62,25 @@ bash "$clock" doctor "$run"
 # 여정은 뒤에서 띄우고 wait로 기다린다. 앞에서 띄우면 bash가 신호 트랩을 그 여정이 끝날 때까지 미룬다.
 # wait는 신호에 바로 깨어나고, 트랩(cleanup)이 진행 중인 여정에 SIGTERM을 보내 Chrome 그룹을 정리하게 한 뒤 서버를 끈다.
 # 출력은 증거 디렉터리의 로그 파일에 바로 쓰고(tee 없음) 끝난 뒤 보여 준다. 로그 파일을 열거나 다시 읽지 못하면 그 여정은 실패다.
+# Node의 console.log는 파일 쓰기 오류를 삼킬 수 있어 종료 코드 0만 믿지 않는다. 로그의 마지막 줄이 그 여정의 완료 표식이어야 통과다.
 journey() {
-  local name=$1 log="$run/evidence/$1.log" code=0
-  shift
+  local name=$1 done_line=$2 log="$run/evidence/$1.log" code=0
+  shift 2
   echo "== $name.mjs"
   node "$scripts/$name.mjs" "$@" >"$log" 2>&1 &
   child=$!
   wait "$child" || code=$?
   child=
   cat "$log" || { echo "FAIL  $name 로그를 읽지 못했습니다: $log" >&2; code=1; }
+  if (( code == 0 )) && [[ $(tail -n 1 "$log" 2>/dev/null) != "$done_line" ]]; then
+    echo "FAIL  $name 로그의 마지막 줄이 완료 표식('$done_line')이 아닙니다(로그 쓰기 실패 또는 잘림): $log" >&2
+    code=1
+  fi
   return "$code"
 }
 status=0
-journey card-browsers "$base" "$run/clock" "$run/evidence/card-browsers" || status=1
-journey entry-browsers "$base" "$run/evidence/entry" || status=1
+journey card-browsers "카드 자정 두 브라우저 여정 모두 통과" "$base" "$run/clock" "$run/evidence/card-browsers" || status=1
+journey entry-browsers "입장 화면 처음 방문·재방문 여정 모두 통과" "$base" "$run/evidence/entry" || status=1
 
 (( status == 0 )) || echo "FAIL  verify:browser: 위 FAIL 줄과 증거를 보세요" >&2
 exit "$status"

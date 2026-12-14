@@ -115,7 +115,8 @@ case $cmd in
     echo "$port" >"$run/port"
     # 서버를 새 세션·프로세스 그룹으로 띄운다(detached = setsid). 띄운 직후 PID를 임시 파일에 쓰고 rename으로 바꿔
     # server.pid가 반쯤 쓰인 상태로 보이지 않게 한다. pid 기록 전에 중단돼도 stop은 명령줄로 서버를 찾는다.
-    "$node" -e '
+    # 띄운 뒤 pid를 기록하지 못하면(쓰기·이름 변경·읽기 실패) 명령줄로 그 서버를 찾아 그룹째 끄고 실패한다.
+    if ! "$node" -e '
       const { spawn } = require("node:child_process");
       const { openSync, renameSync, writeFileSync } = require("node:fs");
       const [node, port, run] = process.argv.slice(1);
@@ -124,8 +125,12 @@ case $cmd in
       writeFileSync(`${run}/server.pid.next`, String(server.pid));
       renameSync(`${run}/server.pid.next`, `${run}/server.pid`);
       server.unref();
-    ' "$node" "$port" "$run"
-    pid=$(cat "$run/server.pid")
+    ' "$node" "$port" "$run" || ! pid=$(cat "$run/server.pid"); then
+      stop_server || true
+      rm -rf "$run/server.pid.next"
+      rm -f "$run/server.pid" "$run/clock" "$run/port"
+      die "서버 PID를 기록하지 못해 띄운 서버를 그룹째 껐습니다. 로그: $run/server.log"
+    fi
     # 준비 확인 전체에 15초, 요청마다 2초(--max-time) 제한을 둔다. 연결만 받고 응답하지 않는 서버에서도 아래 정리 경로에 닿는다.
     deadline=$((SECONDS + 15))
     while (( SECONDS < deadline )); do
