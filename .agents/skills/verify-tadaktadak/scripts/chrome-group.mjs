@@ -69,8 +69,9 @@ export function launchChrome(chromePath, name) {
   }
 
   async function debuggerUrl() {
+    // CI 러너의 첫 Chrome 기동(빈 캐시)은 10초를 넘길 때가 있어 30초까지 기다린다.
     const portFile = join(profile, "DevToolsActivePort");
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 300; i++) {
       if (spawnError) throw new Error(`Chrome을 시작하지 못했습니다(${spawnError.code ?? spawnError.message}). CHROME_PATH를 확인하세요.`);
       if (chrome.exitCode !== null || chrome.signalCode !== null) throw new Error("Chrome이 시작 직후 종료됐습니다.");
       if (existsSync(portFile)) {
@@ -83,7 +84,7 @@ export function launchChrome(chromePath, name) {
       }
       await sleep(100);
     }
-    throw new Error("Chrome 디버깅 포트에 붙지 못했습니다.");
+    throw new Error("30초 안에 Chrome 디버깅 포트에 붙지 못했습니다.");
   }
 
   for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
