@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 // 카드 가상 자정 두 브라우저 여정: node .agents/skills/verify-tadaktadak/scripts/card-browsers.mjs <base-url> <clock-file> <증거-디렉터리>
 // 대상은 clock.sh start로 띄운 scripts/clock-server.mjs다. 이 스크립트가 clock-file을 공개 1분 전 → 30초 전 → 정각으로 바꾼다(임시 파일에 쓰고 rename).
-// Chrome(CHROME_PATH, 없으면 PATH의 google-chrome·chromium 등)을 헤드리스로 띄우고 CDP로 쿠키 저장소가 분리된 컨텍스트 둘을 390×844 터치로 조종한다.
+// Chrome(CHROME_PATH, 없으면 PATH의 google-chrome·chromium 등)을 chrome-group.mjs로 헤드리스·자기 프로세스 그룹으로 띄우고 CDP로 쿠키 저장소가 분리된 컨텍스트 둘을 390×844 터치로 조종한다.
 // 여정(모두 화면 조작): 입장 화면에서 방장이 방 만들기 → 친구가 입장 코드로 들어가기 → 방장이 친구 양말로 카드 2장 보내기
 //   → 친구 양말 잠김(화면·응답에 카드 수·보낸 사람·본문 없음) → 방장이 세 번째 카드를 쓰고 보내기 직전에 서버 시각 정각
 //   → 세 번째 카드 보내기 거절(마감 문구, 쓴 글 그대로) → 친구가 받은 카드 2장을 보낸 순서대로 열기 → 방장 양말은 받은 카드 없음.
 // 판정: 모든 항목이 ok면 종료 코드 0. 입장 코드·카드 본문·쿠키는 출력하지 않는다. 캡처는 증거 디렉터리에 거실·대화창만 남긴다.
-import { spawn } from "node:child_process";
-import { accessSync, constants, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { accessSync, constants, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
+import { launchChrome, runWithChrome } from "./chrome-group.mjs";
 
 const [base, clockFile, evidence] = process.argv.slice(2);
 if (!base || !clockFile || !evidence) {
@@ -39,7 +38,6 @@ function findOnPath(names) {
 const PRE = "2026-12-24T14:59:00.000Z";
 const SECOND_CARD = "2026-12-24T14:59:30.000Z";
 const OPEN = "2026-12-24T15:00:00.000Z";
-const PORT = Number(process.env.CDP_PORT ?? 9339);
 const BODIES = ["자정 전 첫 번째 시험 카드 7a1e", "자정 전 두 번째 시험 카드 3c9f", "자정에 늦은 시험 카드 5d20"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function setClock(value) {
@@ -124,6 +122,20 @@ class Page {
   tapButton(text, scope = "dialog[open]") {
     return this.tap(`[...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`, `버튼 ${text}`);
   }
+  // 첫 입장 환영창을 `거실 둘러보기`로 닫는다. 환영창은 렌더 뒤 effect에서 showModal로 열리므로 열린 뒤 누르고,
+  // 바로 앞 탭(방 만들기·들어가기)과 가까워 더블 탭으로 묶여 클릭이 생기지 않으면 닫힐 때까지 다시 누른다(최대 3번).
+  async dismissWelcome() {
+    await this.waitFor(`document.querySelector(".room-panel--welcome")?.open`);
+    for (let attempt = 1; ; attempt++) {
+      if (await this.eval(`!document.querySelector(".room-panel--welcome")`)) return true;
+      await this.tapButton("거실 둘러보기", ".room-panel--welcome");
+      try {
+        return await this.waitFor(`!document.querySelector(".room-panel--welcome")`, 1500);
+      } catch (error) {
+        if (attempt === 3) throw error;
+      }
+    }
+  }
   tapLabel(label) {
     return this.tap(`document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)})`, `버튼 ${label}`);
   }
@@ -146,21 +158,11 @@ const check = (label, ok, detail) => {
   console.log(`${ok ? "ok  " : "FAIL"}  ${label}${detail !== undefined ? ` — ${JSON.stringify(detail)}` : ""}`);
 };
 
-const profile = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "tadak-card-browsers-"));
-const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
+const browser = launchChrome(CHROME, "card-browsers");
 
 async function main() {
   setClock(PRE);
-  let ws;
-  for (let i = 0; i < 50 && !ws; i++) {
-    try {
-      ws = (await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json()).webSocketDebuggerUrl;
-    } catch {
-      await sleep(200);
-    }
-  }
-  if (!ws) throw new Error(`Chrome CDP(127.0.0.1:${PORT})에 붙지 못했습니다`);
-  const cdp = await Cdp.connect(ws);
+  const cdp = await Cdp.connect(await browser.debuggerUrl());
   console.log(`브라우저: ${(await cdp.send("Browser.getVersion")).product}, 390×844 터치 두 컨텍스트`);
 
   async function open(label) {
@@ -186,8 +188,7 @@ async function main() {
   await owner.tapButton("방 만들기", "main");
   const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
   await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
-  await owner.tapButton("거실 둘러보기", ".room-panel--welcome");
-  await owner.waitFor(`!document.querySelector(".room-panel--welcome")`);
+  await owner.dismissWelcome();
   // 입장 코드는 거실 방 메뉴의 "초대하기" 대화창에서 읽는다(#33).
   await owner.tapButton("초대하기", ".room-menu");
   await owner.waitFor(`document.querySelector(".room-panel--invite")?.open`);
@@ -205,8 +206,7 @@ async function main() {
   await friend.tapButton("들어가기", "main");
   await friend.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
   await friend.waitFor(`!!document.querySelector('button[aria-label="친구의 양말 (나)"]') && !!document.querySelector('button[aria-label="방장의 양말"]')`);
-  await friend.tapButton("거실 둘러보기", ".room-panel--welcome");
-  await friend.waitFor(`!document.querySelector(".room-panel--welcome")`);
+  await friend.dismissWelcome();
   check("친구: 입장 코드로 같은 방, 내 양말과 방장 양말", true);
   const seenAt = Date.now();
   await owner.waitFor(`!!document.querySelector('button[aria-label="친구의 양말"]')`, 5000);
@@ -246,8 +246,9 @@ async function main() {
   const lockedJson = JSON.parse(lockedApi.text);
   check("공개 전 친구 양말: '아직 잠겨 있어요', 대화창에 카드 수·보낸 사람·본문 없음",
     !BODIES.some((b) => lockedView.html.includes(b)) && !lockedView.text.includes("방장") && !/\d+\s*장/.test(lockedView.text));
-  check("공개 전 카드 목록 응답: 200, open=false, 카드 배열·본문·보낸 사람 이름 없음",
-    lockedApi.status === 200 && lockedJson.open === false && !("cards" in lockedJson) && !BODIES.some((b) => lockedApi.text.includes(b)) && !lockedApi.text.includes("방장"),
+  // 키를 open·opensAt 둘로 못 박아 카드 수(count 등) 같은 새 필드도 막는다.
+  check("공개 전 카드 목록 응답: 200, 키는 open=false·opensAt뿐(카드 배열·카드 수 없음), 본문·보낸 사람 이름 없음",
+    lockedApi.status === 200 && lockedJson.open === false && Object.keys(lockedJson).sort().join() === "open,opensAt" && !BODIES.some((b) => lockedApi.text.includes(b)) && !lockedApi.text.includes("방장"),
     { status: lockedApi.status, keys: Object.keys(lockedJson) });
   await friend.shot("05-friend-locked.png");
   await friend.tapButton("거실로");
@@ -262,7 +263,9 @@ async function main() {
   await owner.tapButton("카드 보내기");
   const closed = await owner.waitFor(`[...document.querySelectorAll("dialog[open] [role=alert]")].map((e) => e.textContent.trim()).find((t) => t.includes("마감")) ?? null`);
   const keptLate = await owner.eval(`document.querySelector("dialog[open] textarea")?.value`);
-  check("정각 뒤 '카드 보내기' 거절: 마감 문구, 쓴 글 그대로", closed === "카드 보내기는 12월 25일 0시(한국 시간)에 마감됐어요." && keptLate === BODIES[2], closed);
+  const sendDisabled = await owner.eval(`[...document.querySelectorAll("dialog[open] button")].find((b) => b.textContent.trim() === "카드 보내기")?.getAttribute("aria-disabled") ?? null`);
+  check("정각 뒤 '카드 보내기' 거절: 마감 문구, 쓴 글 그대로, '카드 보내기' aria-disabled=true",
+    closed === "카드 보내기는 12월 25일 0시(한국 시간)에 마감됐어요." && keptLate === BODIES[2] && sendDisabled === "true", { closed, sendDisabled });
   await owner.shot("06-owner-send-closed.png");
   await owner.eval(`document.querySelector("dialog[open]")?.close()`);
 
@@ -303,16 +306,6 @@ async function main() {
   await owner.shot("10-owner-inbox-empty.png");
 }
 
-let failed = false;
-try {
-  await main();
-} catch (error) {
-  failed = true;
-  console.error("FAIL ", String(error));
-} finally {
-  chrome.kill();
-  await sleep(300);
-  rmSync(profile, { recursive: true, force: true });
-}
-if (failed || checks.some((c) => !c.ok)) process.exit(1);
+const ok = await runWithChrome(browser, main);
+if (!ok || checks.some((c) => !c.ok)) process.exit(1);
 console.log("카드 자정 두 브라우저 여정 모두 통과");

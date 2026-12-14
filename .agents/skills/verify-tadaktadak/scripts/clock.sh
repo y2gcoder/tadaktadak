@@ -11,7 +11,10 @@
 # 실행 디렉터리: ${TADAK_VERIFY_ROOT:-${TMPDIR:-/tmp}/tadak-verify}/run-<시각>-<pid>/
 #   clock        서버 시각 파일(비어 있으면 실제 시각)      server.pid, port   이 helper가 띄운 서버
 #   server.log   요청 줄(메서드·경로·상태)만 남는 서버 로그   evidence/          캡처·스냅샷·판정 기록
-# stop은 이 helper가 띄운 PID만 끄고 clock·server.pid·port만 지운다. server.log와 evidence/는 남긴다.
+# 서버는 새 세션·프로세스 그룹(그룹 번호 = 서버 PID)으로 띄우고, 끌 때는 그 그룹 전체에 신호를 보낸다(workerd 등 하위 프로세스 포함).
+# stop은 server.pid가 없어도 명령줄(`<node> scripts/clock-server.mjs <port> <run>/clock`)로 이 실행 디렉터리의 서버를 찾는다.
+# SIGTERM 뒤 5초 안에 그룹이 끝나지 않거나(그 뒤 SIGKILL), 임시 SQLite가 남거나, 포트를 듣는 프로세스가 남으면 실패한다.
+# 성공하면 clock·server.pid·port만 지운다. server.log와 evidence/는 남긴다.
 # 서버의 임시 SQLite(시스템 임시 디렉터리의 tadak-clock.*)는 clock-server.mjs가 종료하면서 지운다.
 set -euo pipefail
 
@@ -36,6 +39,62 @@ owns() {
   command=$(ps -o command= -p "$1" 2>/dev/null) || return 1
   [[ $command == *" scripts/clock-server.mjs $port $run/clock" ]]
 }
+# 이 실행 디렉터리의 서버 PID들. pid 파일이 아니라 명령줄로 찾으므로 pid 기록 전에 중단됐어도 찾는다.
+server_pids() {
+  local p c
+  while read -r p c; do
+    [[ $c == *" scripts/clock-server.mjs $port $run/clock" ]] && echo "$p"
+  done < <(ps -A -o pid= -o command=)
+  return 0
+}
+groups_alive() {
+  local g
+  for g in "$@"; do kill -0 -- "-$g" 2>/dev/null && return 0; done
+  return 1
+}
+wait_groups_gone() {   # wait_groups_gone <0.1초 단위 횟수> <그룹...>
+  local n=$1
+  shift
+  for _ in $(seq 1 "$n"); do groups_alive "$@" || return 0; sleep 0.1; done
+  ! groups_alive "$@"
+}
+# 서버 그룹을 끄고, 그룹·임시 SQLite·포트 리스너가 모두 사라졌는지 확인한다. 하나라도 남으면 실패(1).
+stop_server() {
+  local p g failed=0 groups=() files=()
+  for p in $(server_pids); do
+    g=$(ps -o pgid= -p "$p" 2>/dev/null | tr -d ' ')
+    if [[ $g != "$p" ]]; then
+      echo "FAIL  서버 PID $p 가 자기 프로세스 그룹의 대표가 아닙니다(그룹 ${g:-?}). 그룹 신호를 보내지 않습니다" >&2
+      failed=1
+      continue
+    fi
+    groups+=("$g")
+    file=$(db_file "$p")
+    [[ -z $file ]] || files+=("$file")
+  done
+  if (( ${#groups[@]} > 0 )); then
+    for g in "${groups[@]}"; do kill -TERM -- "-$g" 2>/dev/null || true; done
+    if ! wait_groups_gone 50 "${groups[@]}"; then
+      echo "FAIL  서버 그룹(${groups[*]})이 SIGTERM 뒤 5초 안에 끝나지 않아 SIGKILL을 보냅니다" >&2
+      failed=1
+      for g in "${groups[@]}"; do kill -KILL -- "-$g" 2>/dev/null || true; done
+      wait_groups_gone 50 "${groups[@]}" || echo "FAIL  서버 그룹(${groups[*]})이 SIGKILL 뒤에도 남았습니다" >&2
+    fi
+  fi
+  if (( ${#files[@]} > 0 )); then
+    for file in "${files[@]}"; do
+      [[ -e $file ]] || continue
+      echo "FAIL  임시 SQLite가 남았습니다: $file (지웁니다)" >&2
+      rm -rf "$(dirname "$file")"
+      failed=1
+    done
+  fi
+  if [[ -n $(listener "$port") ]]; then
+    echo "FAIL  127.0.0.1:$port 를 듣는 프로세스(PID $(listener "$port"))가 남았습니다" >&2
+    failed=1
+  fi
+  return "$failed"
+}
 # 시각 파일은 같은 디렉터리의 임시 파일에 쓰고 rename으로 바꾼다. 서버가 쓰는 도중의 빈 파일(=실제 시각)을 읽지 않게 한다.
 write_clock() { printf '%s' "$1" >"$run/clock.next" && mv -f "$run/clock.next" "$run/clock"; }
 db_file() { lsof -p "$1" -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/tadak-clock\.[^/]*/d1\.sqlite$' | head -1; }
@@ -54,22 +113,38 @@ case $cmd in
     run=$(cd "$run" && pwd)
     write_clock ""
     echo "$port" >"$run/port"
-    # node를 직접 띄워 $!가 서버 프로세스 자신이 되게 한다(stop이 이 PID만 끈다).
-    nohup "$node" scripts/clock-server.mjs "$port" "$run/clock" >"$run/server.log" 2>&1 &
-    echo $! >"$run/server.pid"
-    pid=$(cat "$run/server.pid")
-    for _ in $(seq 1 50); do
+    # 서버를 새 세션·프로세스 그룹으로 띄운다(detached = setsid). 띄운 직후 PID를 임시 파일에 쓰고 rename으로 바꿔
+    # server.pid가 반쯤 쓰인 상태로 보이지 않게 한다. pid 기록 전에 중단돼도 stop은 명령줄로 서버를 찾는다.
+    # 띄운 뒤 pid를 기록하지 못하면(쓰기·이름 변경·읽기 실패) 명령줄로 그 서버를 찾아 그룹째 끄고 실패한다.
+    if ! "$node" -e '
+      const { spawn } = require("node:child_process");
+      const { openSync, renameSync, writeFileSync } = require("node:fs");
+      const [node, port, run] = process.argv.slice(1);
+      const log = openSync(`${run}/server.log`, "w");
+      const server = spawn(node, ["scripts/clock-server.mjs", port, `${run}/clock`], { detached: true, stdio: ["ignore", log, log] });
+      writeFileSync(`${run}/server.pid.next`, String(server.pid));
+      renameSync(`${run}/server.pid.next`, `${run}/server.pid`);
+      server.unref();
+    ' "$node" "$port" "$run" || ! pid=$(cat "$run/server.pid"); then
+      stop_server || true
+      rm -rf "$run/server.pid.next"
+      rm -f "$run/server.pid" "$run/clock" "$run/port"
+      die "서버 PID를 기록하지 못해 띄운 서버를 그룹째 껐습니다. 로그: $run/server.log"
+    fi
+    # 준비 확인 전체에 15초, 요청마다 2초(--max-time) 제한을 둔다. 연결만 받고 응답하지 않는 서버에서도 아래 정리 경로에 닿는다.
+    deadline=$((SECONDS + 15))
+    while (( SECONDS < deadline )); do
       kill -0 "$pid" 2>/dev/null || { cat "$run/server.log" >&2; die "서버가 시작하지 못하고 끝났습니다"; }
-      if grep -qF "http://127.0.0.1:$port/" "$run/server.log" && curl -fsS "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then
+      if grep -qF "http://127.0.0.1:$port/" "$run/server.log" && curl -fsS --max-time 2 "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then
         echo "$run"
         exit 0
       fi
       sleep 0.2
     done
-    # 준비되지 않은 서버는 이 helper가 띄운 것이므로 끄고 실패한다.
-    kill -TERM "$pid" 2>/dev/null || true
+    # 준비되지 않은 서버는 이 helper가 띄운 것이므로 그룹째 끄고, 끝난 것을 확인한 뒤 실패한다.
+    stop_server || die "준비되지 않은 서버를 끄지 못했습니다. 실행 디렉터리: $run"
     rm -f "$run/server.pid" "$run/clock" "$run/port"
-    die "10초 안에 준비되지 않아 띄운 서버(PID $pid)를 껐습니다. 로그: $run/server.log"
+    die "15초 안에 준비되지 않아 띄운 서버(PID $pid)를 껐습니다. 로그: $run/server.log"
     ;;
 
   doctor)
@@ -80,9 +155,9 @@ case $cmd in
     check "서버 PID $pid 가 살아 있고 이 실행 디렉터리의 clock-server.mjs" 'owns "$pid"'
     check "127.0.0.1:$port 를 듣는 프로세스가 이 helper가 띄운 PID" '[[ $(listener "$port") == "$pid" ]]'
     check "/api/health ok(Worker 응답, 임시 SQLite 쿼리)" \
-      'curl -fsS "http://127.0.0.1:$port/api/health" | "$node" -e "const h=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")); process.exit(h.ok===true&&h.d1?.ok===true?0:1)"'
+      'curl -fsS --max-time 2 "http://127.0.0.1:$port/api/health" | "$node" -e "const h=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")); process.exit(h.ok===true&&h.d1?.ok===true?0:1)"'
     check "제공하는 앱 셸이 현재 dist/client/index.html과 같음(최신 빌드)" \
-      'curl -fsS "http://127.0.0.1:$port/" | cmp -s dist/client/index.html -'
+      'curl -fsS --max-time 2 "http://127.0.0.1:$port/" | cmp -s dist/client/index.html -'
     check "임시 SQLite가 시스템 임시 디렉터리의 tadak-clock.* 안에 있음(.wrangler/state 아님)" '[[ -n $(db_file "$pid") ]]'
     value=$(cat "$run/clock")
     echo "info  서버 시각: ${value:-실제 시각}"
@@ -124,15 +199,10 @@ case $cmd in
 
   stop)
     need_run "${2:-}"
-    if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
-      owns "$pid" || die "PID $pid 는 이 실행 디렉터리의 서버가 아닙니다(명령줄 불일치). 끄지 않습니다"
-      file=$(db_file "$pid")
-      kill -TERM "$pid"
-      for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-      kill -0 "$pid" 2>/dev/null && die "PID $pid 가 SIGTERM 뒤 5초 안에 끝나지 않았습니다"
-      [[ -z $file || ! -e $file ]] || die "임시 SQLite가 남았습니다: $file"
+    if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null && ! owns "$pid"; then
+      echo "warn  server.pid의 PID $pid 는 이 실행 디렉터리의 서버가 아닙니다(명령줄 불일치). 그 PID에는 신호를 보내지 않습니다" >&2
     fi
-    [[ -z $(listener "$port") ]] || echo "warn  127.0.0.1:$port 를 다른 프로세스가 듣고 있습니다(이 helper가 띄운 것이 아니므로 끄지 않음)"
+    stop_server || die "서버를 끄지 못했습니다. clock·server.pid·port를 남겨 둡니다(다시 stop 가능): $run"
     rm -f "$run/clock" "$run/clock.next" "$run/server.pid" "$run/port"
     echo "정리 완료. 남긴 증거: $run/evidence, $run/server.log"
     ;;

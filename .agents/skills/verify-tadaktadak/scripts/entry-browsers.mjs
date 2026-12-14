@@ -7,10 +7,9 @@
 //   → 안내의 "개인 코드로 다시 들어가기" 바로가기 → 이어서 들어가기 목록으로 같은 방 다시 열기(참여자 수 그대로)
 //   → 쿠키가 분리된 다른 브라우저는 목록이 없고, 방 메뉴 `내 개인 코드` 대화창에서 보기·복사한 코드만으로 같은 방·같은 참여자로 들어간다.
 // 판정: 모든 항목이 ok면 종료 코드 0. 입장 코드·개인 코드·쿠키는 출력하지 않는다. 캡처는 입장 화면(코드가 없는 화면)만 남긴다.
-import { spawn } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { accessSync, constants, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { launchChrome, runWithChrome } from "./chrome-group.mjs";
 
 const [base, evidence] = process.argv.slice(2);
 if (!base || !evidence) {
@@ -121,6 +120,20 @@ class Page {
   tapButton(text, scope = "dialog[open]") {
     return this.tap(`[...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`, `버튼 ${text}`);
   }
+  // 첫 입장 환영창을 `거실 둘러보기`로 닫는다. 환영창은 렌더 뒤 effect에서 showModal로 열리므로 열린 뒤 누르고,
+  // 바로 앞 탭(방 만들기·들어가기)과 가까워 더블 탭으로 묶여 클릭이 생기지 않으면 닫힐 때까지 다시 누른다(최대 3번).
+  async dismissWelcome() {
+    await this.waitFor(`document.querySelector(".room-panel--welcome")?.open`);
+    for (let attempt = 1; ; attempt++) {
+      if (await this.eval(`!document.querySelector(".room-panel--welcome")`)) return true;
+      await this.tapButton("거실 둘러보기", ".room-panel--welcome");
+      try {
+        return await this.waitFor(`!document.querySelector(".room-panel--welcome")`, 1500);
+      } catch (error) {
+        if (attempt === 3) throw error;
+      }
+    }
+  }
   tapLabel(label) {
     return this.tap(`document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)})`, `버튼 ${label}`);
   }
@@ -143,56 +156,8 @@ const check = (label, ok, detail) => {
   console.log(`${ok ? "ok  " : "FAIL"}  ${label}${detail !== undefined ? ` — ${JSON.stringify(detail)}` : ""}`);
 };
 
-// 이 스크립트가 띄운 Chrome만 다룬다. 디버깅 포트는 Chrome이 빈 포트를 고르게 하고(--remote-debugging-port=0) 프로필의
-// DevToolsActivePort에서 읽으므로, 이미 떠 있는 다른 Chrome에 잘못 붙지 않는다. 자기 프로세스 그룹(detached)으로 띄워
-// 종료할 때 그 그룹에만 신호를 보내고, 실제로 끝난 것을 확인한 뒤 임시 프로필을 지운다.
-const profile = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "tadak-entry-browsers-"));
-let spawnError = null;
-const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore", detached: true });
-chrome.once("error", (error) => {
-  spawnError = error;
-});
-const chromeExited = new Promise((resolve) => {
-  chrome.once("exit", resolve);
-  chrome.once("error", resolve);
-});
-const hasExited = () => spawnError !== null || chrome.exitCode !== null || chrome.signalCode !== null;
-const signalGroup = (signal) => {
-  if (!chrome.pid) return;
-  try {
-    process.kill(-chrome.pid, signal);
-  } catch {
-    // 그룹이 이미 없다
-  }
-};
-let shuttingDown = null;
-function shutdown() {
-  shuttingDown ??= (async () => {
-    if (!hasExited()) {
-      signalGroup("SIGTERM");
-      await Promise.race([chromeExited, sleep(5000)]);
-    }
-    // 대표 프로세스가 끝나도 남은 자식이 있으면 같은 그룹에서 마저 끝낸다.
-    signalGroup("SIGKILL");
-    for (let i = 0; i < 5; i++) {
-      try {
-        rmSync(profile, { recursive: true, force: true });
-      } catch {
-        // Chrome이 마지막 파일을 쓰는 중이면 잠시 뒤 다시
-      }
-      if (!existsSync(profile)) break;
-      await sleep(200);
-    }
-    if (existsSync(profile)) console.error("임시 프로필을 지우지 못했습니다.");
-  })();
-  return shuttingDown;
-}
-for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
-  process.on(signal, () => {
-    console.error(`${signal}: 이 스크립트가 띄운 Chrome을 종료합니다`);
-    shutdown().finally(() => process.exit(code));
-  });
-}
+// Chrome 수명(자기 프로세스 그룹, 그룹 전체 종료 확인 뒤 프로필 삭제, 중단 신호 처리)은 chrome-group.mjs가 맡는다.
+const browser = launchChrome(CHROME, "entry-browsers");
 
 const SECTION = (title) => `[...document.querySelectorAll("main section")].find((s) => s.querySelector("h2")?.textContent.trim() === ${JSON.stringify(title)})`;
 const NAV_NAMES = `[...document.querySelectorAll('nav[aria-label="입장 방법 바로가기"] a')].map((a) => a.textContent.trim())`;
@@ -207,27 +172,8 @@ const LAYOUT = `(() => {
 })()`;
 
 
-async function debuggerUrl() {
-  const portFile = join(profile, "DevToolsActivePort");
-  for (let i = 0; i < 100; i++) {
-    if (spawnError) throw new Error(`Chrome을 시작하지 못했습니다(${spawnError.code ?? spawnError.message}). CHROME_PATH를 확인하세요.`);
-    if (hasExited()) throw new Error("Chrome이 시작 직후 종료됐습니다.");
-    if (existsSync(portFile)) {
-      const [port] = readFileSync(portFile, "utf8").split("\n");
-      try {
-        return (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl;
-      } catch {
-        // 아직 듣기 전
-      }
-    }
-    await sleep(100);
-  }
-  throw new Error("Chrome 디버깅 포트에 붙지 못했습니다.");
-}
-
 async function main() {
-  const ws = await debuggerUrl();
-  const cdp = await Cdp.connect(ws);
+  const cdp = await Cdp.connect(await browser.debuggerUrl());
   console.log(`브라우저: ${(await cdp.send("Browser.getVersion")).product}, 터치 화면 ${SIZES.map((s) => s.tag).join("·")}`);
 
   async function open(label, size) {
@@ -241,8 +187,13 @@ async function main() {
     await page.send("Emulation.setDeviceMetricsOverride", { width: size.width, height: size.height, deviceScaleFactor: 2, mobile: true });
     await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    // 컨텍스트마다 다른 사람이다. 로컬 Worker는 CF-Connecting-IP로 클라이언트를 가르므로(운영에서는 Cloudflare가 채운다)
+    // 컨텍스트마다 문서용 주소(198.51.100.0/24)를 준다. 같은 주소로 두면 이 여정이 만드는 방이 IP당 1시간 10개 제한(CREATE_RULE)을 넘는다.
+    await page.send("Network.enable");
+    await page.send("Network.setExtraHTTPHeaders", { headers: { "CF-Connecting-IP": `198.51.100.${++clients}` } });
     return page;
   }
+  let clients = 0;
 
   for (const size of SIZES) {
     const t = size.tag;
@@ -271,8 +222,7 @@ async function main() {
     const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
     await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
     check(`${t} 방 만들기 → 방 화면, 내 양말`, true);
-    await owner.tapButton("거실 둘러보기", ".room-panel--welcome");
-    await owner.waitFor(`!document.querySelector(".room-panel--welcome")`);
+    await owner.dismissWelcome();
     // 개인 코드: 거실 제목 아래 방 메뉴 `내 개인 코드` → 대화창에서 처음엔 가려 있다가 `보기` → `개인 코드 복사`(출력하지 않는다).
     await owner.tapButton("내 개인 코드", ".room-menu");
     await owner.waitFor(`!!document.querySelector(".room-panel--personal")?.open && !!document.querySelector(".room-panel--personal .personal-code-value")`);
@@ -416,8 +366,7 @@ async function main() {
       await plain.fill("새 방 만들기", "방에서 쓸 이름", "일반");
       await plain.tapButton("방 만들기", "main");
       await plain.waitFor(`/^\\/rooms\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('button[aria-label="일반의 양말 (나)"]')`);
-      await plain.tapButton("거실 둘러보기", ".room-panel--welcome");
-      await plain.waitFor(`!document.querySelector(".room-panel--welcome")`);
+      await plain.dismissWelcome();
       if (mode.latency) {
         await plain.send("Network.enable");
         await plain.send("Network.emulateNetworkConditions", { offline: false, latency: mode.latency, downloadThroughput: -1, uploadThroughput: -1 });
@@ -459,14 +408,6 @@ async function main() {
   }
 }
 
-let failed = false;
-try {
-  await main();
-} catch (error) {
-  failed = true;
-  console.error("FAIL ", String(error));
-} finally {
-  await shutdown();
-}
-if (failed || checks.some((c) => !c.ok)) process.exit(1);
+const ok = await runWithChrome(browser, main);
+if (!ok || checks.some((c) => !c.ok)) process.exit(1);
 console.log("입장 화면 처음 방문·재방문 여정 모두 통과");
