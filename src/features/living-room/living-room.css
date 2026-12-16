@@ -94,13 +94,140 @@
   font-size: 0.875rem;
 }
 
-.winter-room__scene {
+/* 게임 화면(#111): 지도(VIEW 96×112 픽셀)만큼 보이는 창. 세로가 낮은 화면에서는 패드까지 한 화면에 들도록 줄인다. */
+.winter-room__viewport {
   position: relative;
-  margin-inline: 4px;
-  background: #234541;
+  justify-self: center;
+  inline-size: min(calc(100% - 8px), max(12rem, calc((100svh - 22rem) * 96 / 112)));
+  aspect-ratio: 96 / 112;
+  overflow: hidden;
+  background: #201923;
   box-shadow:
     0 -4px #c29c7b, 0 4px #8e665f, -4px 0 #a6806f, 4px 0 #a6806f,
     0 0 0 2px #a6806f, 0 8px 0 3px #211920;
+}
+
+/* 지도 전체. 화면 안에서 칸 단위로 옮겨지고, 그림 속 물건은 누를 수 없다(살펴보기 버튼으로만 연다). */
+.winter-room__map {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  user-select: none;
+  transition: transform 150ms steps(8, end);
+}
+
+.winter-room__scene {
+  position: absolute;
+  inset: 0 0 auto;
+  background: #234541;
+}
+
+.winter-room__floor-layer {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+}
+
+.winter-room__floor {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.winter-room__hero {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transition: transform 150ms steps(8, end);
+}
+
+.winter-room__hero > svg {
+  display: block;
+}
+
+.winter-room__viewport[data-instant] :is(.winter-room__map, .winter-room__hero) {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.winter-room__map, .winter-room__hero) {
+    transition: none;
+  }
+}
+
+.winter-room__controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-inline: 0.25rem;
+  margin-block-start: 0.5rem;
+}
+
+.winter-room__pad {
+  display: grid;
+  grid-template: repeat(3, 2.875rem) / repeat(3, 2.875rem);
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.winter-room .winter-room__pad-button {
+  display: grid;
+  place-items: center;
+  border: 2px solid #8e665f;
+  background: var(--room-ink);
+  box-shadow: 0 3px #1b141e;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
+.winter-room .winter-room__pad-button:active {
+  background: #3e2f38;
+  box-shadow: none;
+  transform: translateY(3px);
+}
+
+.winter-room__pad-button--up { grid-area: 1 / 2; }
+.winter-room__pad-button--left { grid-area: 2 / 1; }
+.winter-room__pad-button--right { grid-area: 2 / 3; }
+.winter-room__pad-button--down { grid-area: 3 / 2; }
+
+.winter-room__pad-arrow {
+  inline-size: 14px;
+  block-size: 14px;
+  background: var(--room-gold);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.winter-room__pad-button--right .winter-room__pad-arrow { rotate: 90deg; }
+.winter-room__pad-button--down .winter-room__pad-arrow { rotate: 180deg; }
+.winter-room__pad-button--left .winter-room__pad-arrow { rotate: 270deg; }
+
+.winter-room .winter-room__examine {
+  display: grid;
+  justify-items: center;
+  gap: 0.125rem;
+  min-inline-size: 5rem;
+  min-block-size: 5rem;
+  padding: 0.5rem;
+  border: 3px solid var(--room-paper);
+  background: #8c4851;
+  box-shadow: inset 0 0 0 2px #734856, 0 4px #1b141e;
+}
+
+.winter-room .winter-room__examine:active {
+  box-shadow: inset 0 0 0 2px #734856;
+  transform: translateY(4px);
+}
+
+.winter-room__examine-key {
+  font-size: 1.75rem;
+  line-height: 1;
+  color: var(--room-gold);
+}
+
+.winter-room__examine-caption {
+  font-size: 0.75rem;
 }
 
 .winter-room__scene > img {
@@ -186,6 +313,7 @@
 }
 
 .winter-room__object {
+  box-sizing: border-box;
   position: absolute;
   display: grid;
   place-items: end center;
@@ -219,12 +347,6 @@
   --scene-scale: calc(144 / 186);
   --scene-shift: calc(42 / 186 * 100%);
   container-type: inline-size;
-}
-
-@media (max-height: 36rem) {
-  .winter-room__scene[data-staggered-stockings] {
-    margin-block-start: -0.5rem;
-  }
 }
 
 [data-staggered-stockings] :is(.tree-decorations, .gift-boxes) {
@@ -262,15 +384,9 @@
   line-height: 1.4;
 }
 
-.winter-room__object:is(:hover, :focus-visible) .winter-room__object-label,
-.winter-room__stocking:is(:hover, :focus-visible) .winter-room__stocking-name {
+.winter-room__more-stockings .winter-room__stocking:is(:hover, :focus-visible) .winter-room__stocking-name {
   background: var(--room-gold);
   color: var(--room-ink);
-}
-
-.winter-room__object:focus-visible,
-.winter-room__stocking:focus-visible {
-  z-index: 1;
 }
 
 .winter-room__mantel {
@@ -289,7 +405,11 @@
   padding-block-start: 0.5rem;
 }
 
+/* 선반의 양말은 누를 수 없는 그림이지만 크기는 예전 버튼(44px 이상)과 같게 둔다. */
 .winter-room__stocking {
+  box-sizing: border-box;
+  min-inline-size: 44px;
+  min-block-size: 44px;
   position: relative;
   display: grid;
   justify-items: center;
@@ -359,7 +479,7 @@
   border-block-end: 1px solid var(--room-gold);
 }
 
-.winter-room__stocking[data-own="true"]:is(:hover, :focus-visible) .winter-room__stocking-name {
+.winter-room__more-stockings .winter-room__stocking[data-own="true"]:is(:hover, :focus-visible) .winter-room__stocking-name {
   color: var(--room-ink);
 }
 
@@ -375,7 +495,6 @@
   align-items: start;
   row-gap: 2px;
   overflow: clip;
-  pointer-events: none;
 }
 
 [data-staggered-stockings="5"] .winter-room__mantel {
@@ -386,15 +505,10 @@
   grid-row: 1;
   grid-template-columns: minmax(0, 1fr);
   inline-size: 18cqw;
-  pointer-events: auto;
 }
 
 [data-staggered-stockings] .winter-room__stocking:nth-child(even) {
   grid-row: 2;
-}
-
-[data-staggered-stockings] .winter-room__stocking:focus-visible {
-  outline-offset: -1px;
 }
 
 /* 이름이 여러 줄이어도 줄의 윗부분은 선반에 맞춰 잘린다. */

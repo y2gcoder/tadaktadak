@@ -161,6 +161,7 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
   const tree = useTreeDecorations({ roomId: room.id, meId: me.id, participants });
   const gifts = useGifts(room.id);
   const [giftView, setGiftView] = useState<"compose" | "shelf" | null>(null);
+  const [photoOpen, setPhotoOpen] = useState(false);
   const [panel, setPanel] = useState<RoomPanelKind | null>(null);
   const [welcome, setWelcome] = useState<"open" | "dismissed" | null>(null);
   const welcomeDescription = useId();
@@ -215,10 +216,21 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
         titleRef={roomTitle}
         titleAside={<RoomDoorLink />}
         menu={<RoomMenu participantCount={participants.length} onOpen={openPanel} />}
-        hint={welcome === "dismissed" ? "트리를 눌러 장식을 달아보세요." : undefined}
+        hint={welcome === "dismissed" ? "트리 앞에 서서 A를 눌러 장식을 달아보세요." : undefined}
         participants={participants}
         currentParticipantId={me.id}
-        photoFrame={<PhotoFrame roomId={room.id} photos={state.photos ?? []} me={me} participants={participants} onChange={onPhotosChange} />}
+        photoFrame={
+          <PhotoFrame
+            roomId={room.id}
+            photos={state.photos ?? []}
+            me={me}
+            participants={participants}
+            open={photoOpen}
+            onChange={onPhotosChange}
+            onClose={() => setPhotoOpen(false)}
+          />
+        }
+        onOpenPhoto={() => setPhotoOpen(true)}
         onWriteCard={setRecipientId}
         treeDecorations={tree.layer}
         onDecorateTree={tree.open}
