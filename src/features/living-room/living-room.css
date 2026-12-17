@@ -123,6 +123,14 @@
   block-size: 100%;
 }
 
+/* 키가 있는 바닥 물건의 층. 지도와 같은 크기이고 앞뒤는 z-index로 캐릭터와 맞춘다. */
+.winter-room__layer {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
 /* 지도 그림 위에 얹는 사진·장식·선물 상자 자리. 위치와 크기는 LivingRoom이 지도 픽셀 비율로 정한다. */
 .winter-room__slot {
   position: absolute;

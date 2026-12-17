@@ -1,5 +1,8 @@
 import { memo } from "react";
+import { TINTS, type HeroTint } from "./hero-art";
 import type { Direction } from "./room-map";
+
+export { STOCKING_TINTS, type HeroTint } from "./hero-art";
 
 // 내 캐릭터(8×12 픽셀, 지도에는 두 배로 그려 한 칸 너비에 한 칸 반 높이). 털모자와 목도리는 내 양말 색이다. 걷는 동안에만 걷기 장면을 쓰고, 한 칸마다 발을 바꾼다.
 // 글자 하나가 한 픽셀이다. T·t: 양말 색(밝은·어두운), W: 모자 띠, H: 머리카락, S: 피부, O: 눈, C: 외투, L: 다리, B: 신발.
@@ -57,18 +60,6 @@ const FRAMES: Record<Direction, readonly [readonly string[], readonly string[]]>
   left: [LEFT, LEFT_WALK],
   right: [mirror(LEFT), mirror(LEFT_WALK)],
 };
-
-// 양말의 밝은·어두운 색. 선반 순서(참여자 순서)대로 쓰고, 내 캐릭터의 모자와 목도리는 내 양말 색이다.
-export const TINTS = {
-  rose: ["#ce666c", "#9d4657"],
-  teal: ["#6a9c99", "#417883"],
-  gold: ["#dfa364", "#a56e52"],
-  plum: ["#aa88ab", "#755d8d"],
-  green: ["#5e9c5a", "#3f6e3d"],
-  sky: ["#7894a6", "#536e86"],
-} as const;
-export type HeroTint = keyof typeof TINTS;
-export const STOCKING_TINTS = Object.keys(TINTS) as HeroTint[];
 
 const FIXED: Record<string, string> = {
   W: "#fff0d5",

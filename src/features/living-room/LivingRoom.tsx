@@ -2,7 +2,8 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { ROOM_PARTICIPANT_LIMIT } from "../../../shared/rooms";
 import { Hero, STOCKING_TINTS } from "./game/Hero";
 import {
-  camera, createRoomMap, facingTarget, MAP_SIZE, SPAWN, step, TILE, VIEW, type Direction, type Rect, type RoomObject as MapObject, type Target,
+  camera, createRoomMap, facingTarget, FIXTURES, fixtureDepth, heroDepth, MAP_SIZE, SPAWN, step, TILE, VIEW,
+  type Direction, type Rect, type RoomObject as MapObject, type Target,
 } from "./game/room-map";
 import { RoomTiles, SLOTS, type MapStocking } from "./game/RoomTiles";
 import { useRoomMotion } from "./useRoomMotion";
@@ -84,9 +85,10 @@ const isTextEntry = (element: Element | null) =>
 // 초점이 버튼·링크에 있으면 Space·Enter는 그 버튼을 누른다(살펴보기 버튼이면 그 버튼이 한 번만 연다).
 const isActivatable = (element: Element | null) => element?.closest("button, a[href], summary, [role='button'], [role='link']") != null;
 
-// 지도 픽셀 사각형을 지도 층 안의 비율 자리로.
-function slotStyle({ x, y, width, height }: Rect): CSSProperties {
+// 지도 픽셀 사각형을 지도 층 안의 비율 자리로. depth를 주면 그 줄의 물건과 같은 앞뒤에 놓인다.
+function slotStyle({ x, y, width, height }: Rect, depth?: number): CSSProperties {
   return {
+    zIndex: depth,
     left: `${(x / MAP_SIZE.width) * 100}%`,
     top: `${(y / MAP_SIZE.height) * 100}%`,
     width: `${(width / MAP_SIZE.width) * 100}%`,
@@ -285,8 +287,8 @@ export function LivingRoom({
           >
             <RoomTiles stockings={stockings} motion={motion.paused ? "paused" : "running"} />
             <div className="winter-room__slot winter-room__slot--photo" style={slotStyle(SLOTS.photo)}>{photoFrame}</div>
-            <div className="winter-room__slot" style={slotStyle(SLOTS.decorations)}>{treeDecorations}</div>
-            <div className="winter-room__slot" style={slotStyle(SLOTS.gifts)}>{giftBoxes}</div>
+            <div className="winter-room__slot" style={slotStyle(SLOTS.decorations, fixtureDepth(FIXTURES.tree))}>{treeDecorations}</div>
+            <div className="winter-room__slot" style={slotStyle(SLOTS.gifts, fixtureDepth(FIXTURES.gifts))}>{giftBoxes}</div>
             <div
               className="winter-room__hero"
               data-tile={`${hero.x},${hero.y}`}
@@ -295,6 +297,7 @@ export function LivingRoom({
                 inlineSize: `${(TILE / MAP_SIZE.width) * 100}%`,
                 blockSize: `${((TILE * 1.5) / MAP_SIZE.height) * 100}%`,
                 transform: `translate(${hero.x * 100}%, ${((hero.y * TILE - TILE / 2) / (TILE * 1.5)) * 100}%)`,
+                zIndex: heroDepth(hero),
               }}
             >
               <Hero facing={hero.facing} walking={walking} stride={walker.stride} tint={STOCKING_TINTS[Math.max(0, myIndex)]!} />

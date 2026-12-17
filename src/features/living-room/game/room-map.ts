@@ -132,6 +132,10 @@ export function facingTarget(hero: Hero, map: RoomMap): Target | null {
   return map.spots.find((spot) => spot.x === hero.x && spot.y === hero.y && spot.facing === hero.facing)?.target ?? null;
 }
 
+// 겹치는 순서(z): 키가 있는 바닥 물건은 차지한 맨 아래 줄로, 캐릭터는 서 있는 줄로 정한다. 같은 줄이면 캐릭터가 앞이다.
+export const fixtureDepth = (rect: Rect) => 2 * (rect.y + rect.height - 1);
+export const heroDepth = (hero: Hero) => 2 * hero.y + 1;
+
 export const MAP_SIZE = { width: COLUMNS * TILE, height: ROWS * TILE } as const;
 
 // 화면(VIEW)의 왼쪽 위가 지도에서 놓이는 자리(픽셀). 캐릭터를 가운데 두되 지도 가장자리에서 멈춘다.

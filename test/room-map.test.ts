@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  camera, COLUMNS, createRoomMap, facingTarget, FIXTURES, isWalkable, MAP_SIZE, ROWS, SPAWN, step, STOCKING_COLUMNS, TILE, VIEW, WALL_ROWS,
+  camera, COLUMNS, createRoomMap, facingTarget, FIXTURES, fixtureDepth, heroDepth, isWalkable, MAP_SIZE, ROWS, SPAWN, step, STOCKING_COLUMNS, TILE, VIEW, WALL_ROWS,
   type Direction, type Hero, type Rect, type RoomMap, type Target,
 } from "../src/features/living-room/game/room-map.ts";
 
@@ -234,5 +234,15 @@ test("살펴보는 자리에 서면 그 물건이 화면 안에 있다", () => {
     const inside = box.x * TILE >= view.x && (box.x + box.width) * TILE <= view.x + VIEW.width
       && box.y * TILE >= view.y && (box.y + box.height) * TILE <= view.y + VIEW.height;
     assert.ok(inside, `${JSON.stringify(spot)} ${JSON.stringify(view)}`);
+  }
+});
+
+test("캐릭터는 바닥 물건보다 아래 줄에 서면 앞에, 위 줄에 서면 뒤에, 옆에 서면 앞에 그려진다", () => {
+  for (const name of ["tree", "gifts", "plant", "armchair", "sofa", "sideTable", "logs"] as const) {
+    const rect = FIXTURES[name];
+    const bottom = rect.y + rect.height - 1;
+    assert.ok(heroDepth({ x: rect.x, y: bottom + 1, facing: "up" }) > fixtureDepth(rect), `${name} 아래`);
+    assert.ok(heroDepth({ x: rect.x, y: rect.y - 1, facing: "down" }) < fixtureDepth(rect), `${name} 위`);
+    assert.ok(heroDepth({ x: rect.x - 1, y: bottom, facing: "right" }) > fixtureDepth(rect), `${name} 옆`);
   }
 });
