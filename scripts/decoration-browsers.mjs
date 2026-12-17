@@ -92,6 +92,7 @@ const KEYS = {
   ArrowUp: { code: "ArrowUp", vk: 38 },
   ArrowRight: { code: "ArrowRight", vk: 39 },
   ArrowDown: { code: "ArrowDown", vk: 40 },
+  Escape: { code: "Escape", vk: 27 },
 };
 
 class Page {
@@ -778,8 +779,35 @@ async function main() {
     results.timings.lateOldMove,
   );
 
-  await A.eval(`document.querySelector(".tree-editor").close()`);
-  await sleep(300);
+  // 10. 창을 닫아도 화면에서 옮긴 자리는 저장한다: 끌어 놓자마자, 방향키로 옮기자마자 Esc로 닫고 새로 고친다
+  const closeRightAway = async (move) => {
+    const at = await A.eval("Date.now()");
+    const escAfterMs = await move();
+    await A.waitFor(`!document.querySelector(".tree-editor").open`, 2000);
+    await sleep(1500);
+    const patches = await A.eval(`window.__log.filter((l) => l.method === "PATCH" && l.start >= ${at}).map((l) => l.status)`);
+    await A.goto(roomUrl);
+    await A.waitFor(`!!document.querySelector(".tree-decorations")?.dataset.syncedAt`);
+    const saved = (await serverList(A)).find((d) => d.id === aIds[0]);
+    return { escAfterMs, patches, at: [saved.x, saved.y] };
+  };
+  const dragClose = await closeRightAway(async () => {
+    const start = await A.rect(`.tree-editor__item--own[data-decoration-id="${aIds[0]}"]`);
+    await A.drag({ x: start.x, y: start.y }, await canvasPoint(A, 96, 74));
+    const released = Date.now();
+    await A.press("Escape");
+    return Date.now() - released;
+  });
+  check("끌어 놓자마자 Esc로 닫아도 (96,74)가 한 번 저장되고 새로 고친 뒤에도 그 자리", dragClose.escAfterMs < 100 && dragClose.patches.join() === "200" && dragClose.at.join() === "96,74", dragClose);
+  await openEditorByTouch(A);
+  const nudgeClose = await closeRightAway(async () => {
+    await A.eval(`document.querySelector('.tree-editor__item--own[data-decoration-id="${aIds[0]}"]').focus()`);
+    await A.press("ArrowLeft");
+    const nudged = Date.now();
+    await A.press("Escape");
+    return Date.now() - nudged;
+  });
+  check("방향키로 옮기자마자(0.5초 저장 대기 중) Esc로 닫아도 (95,74)가 한 번 저장되고 새로 고친 뒤에도 그 자리", nudgeClose.escAfterMs < 100 && nudgeClose.patches.join() === "200" && nudgeClose.at.join() === "95,74", nudgeClose);
   await A.shot("07-a-room.png");
 }
 
