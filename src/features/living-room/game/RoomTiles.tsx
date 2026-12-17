@@ -1,7 +1,7 @@
 import { memo, useId, type CSSProperties } from "react";
 import { toPaths, type Pixel } from "./pixels";
 import {
-  BACKDROP, FAST_FLAKES, FLAKE_PERIOD, FLAME_LEFT, FLAME_RIGHT, GLASS, PROPS, SLOW_FLAKES, SPARKS, stockingPixels, WINDOW_X, type MapStocking,
+  BACKDROP, FAST_FLAKES, FLAKE_PERIOD, FLAME_LEFT, FLAME_RIGHT, PROPS, SLOW_FLAKES, SNOW_PANES, SPARKS, stockingPixels, WINDOW_X, type MapStocking,
 } from "./room-art";
 import { MAP_SIZE } from "./room-map";
 
@@ -22,7 +22,7 @@ const Backdrop = memo(function Backdrop() {
     <>
       <Pixels pixels={BACKDROP} />
       <clipPath id={clipId}>
-        {GLASS.map(({ x, y, width, height }) => <rect key={x} x={x} y={y} width={width} height={height} />)}
+        {SNOW_PANES.map(({ x, y, width, height }) => <rect key={`${x},${y}`} x={x} y={y} width={width} height={height} />)}
       </clipPath>
       <g clipPath={`url(#${clipId})`} fill="#bccace">
         <g className="room-ambience__snow room-ambience__snow--slow">{flakes(SLOW_FLAKES)}</g>

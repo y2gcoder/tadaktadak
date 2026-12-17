@@ -103,12 +103,18 @@ function doormat(): Pixel[] {
   return pixels;
 }
 
-// 창문: 커튼, 깊은 창틀, 밤하늘과 눈 덮인 숲, 창턱(윗면·앞면). 유리 영역(GLASS)은 내리는 눈의 클립에도 쓴다.
+// 창문: 커튼, 깊은 창틀, 밤하늘과 눈 덮인 숲, 창턱(윗면·앞면). 유리 영역(GLASS)에서 창살을 뺀 칸이 내리는 눈의 클립이다.
 export const WINDOW_X = FIXTURES.window.x * TILE;
 export const GLASS: readonly Rect[] = [
   { x: WINDOW_X + 6, y: 9, width: 9, height: 21 },
   { x: WINDOW_X + 17, y: 9, width: 9, height: 21 },
 ];
+// 가로 창살이 지나는 줄. 내리는 눈은 이 줄 뒤로 지나가므로 눈의 클립(SNOW_PANES)은 유리에서 이 줄을 뺀 네 칸이다.
+const MULLION_Y = 18;
+export const SNOW_PANES: readonly Rect[] = GLASS.flatMap((glass) => [
+  { ...glass, height: MULLION_Y - glass.y },
+  { ...glass, y: MULLION_Y + 1, height: glass.y + glass.height - MULLION_Y - 1 },
+]);
 function windowPixels(): Pixel[] {
   const x = WINDOW_X;
   const pixels: Pixel[] = [
@@ -139,7 +145,7 @@ function windowPixels(): Pixel[] {
     [GLASS[0]!.x, 9, 9, 1, NIGHT.deep], [GLASS[0]!.x, 9, 1, 21, NIGHT.deep],
     [GLASS[1]!.x, 9, 9, 1, NIGHT.deep], [GLASS[1]!.x, 9, 1, 21, NIGHT.deep],
     // 창살
-    [x + 15, 8, 2, 23, WOOD.mid], [x + 15, 8, 1, 23, WOOD.light], [x + 5, 18, 22, 1, WOOD.mid],
+    [x + 15, 8, 2, 23, WOOD.mid], [x + 15, 8, 1, 23, WOOD.light], [x + 5, MULLION_Y, 22, 1, WOOD.mid],
     // 창턱: 윗면(밝음)·앞면·벽 그림자
     [x + 2, 30, 28, 1, WOOD.hi], [x + 2, 31, 28, 1, WOOD.light], [x + 2, 32, 28, 2, WOOD.mid], [x + 2, 33, 28, 1, WOOD.dark],
     [x + 3, 34, 28, 1, WALL.base],
