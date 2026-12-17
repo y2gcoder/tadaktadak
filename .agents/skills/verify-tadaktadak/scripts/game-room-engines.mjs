@@ -296,6 +296,29 @@ async function touchJourney(engineName, browser, viewport, room, tag) {
       }, init);
       check(`${tag} 터치: 취소된 누르기 다음 포인터 없는 click(화면 읽기 프로그램의 두 번 탭)은 정확히 한 칸 걸음`, assistive === 1, assistive);
 
+      // 붙잡기를 잃은 누르기: 패드 밖에서 떼면 click이 오지 않으므로 다음 포인터 없는 click은 한 칸을 걷는다.
+      // 패드 위에서 떼면 click이 따라오고, 그 click은 이미 걸은 누르기의 것이라 더 걷지 않는다.
+      await walkTo(touch, map, { x: 1, y: 3, facing: "right" });
+      const lost = await pad.evaluate(async (b, init) => {
+        const x = () => Number(document.querySelector(".winter-room__hero").dataset.tile.split(",")[0]);
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const press = async (releaseOn) => {
+          const start = x();
+          b.dispatchEvent(new PointerEvent("pointerdown", init));
+          b.dispatchEvent(new PointerEvent("lostpointercapture", { ...init, buttons: 0 }));
+          releaseOn.dispatchEvent(new PointerEvent("pointerup", { ...init, buttons: 0 }));
+          if (releaseOn === b) b.dispatchEvent(new PointerEvent("click", { ...init, buttons: 0 }));
+          await wait(400);
+          const pressed = x() - start;
+          b.click();
+          await wait(400);
+          return { pressed, assistive: x() - start - pressed };
+        };
+        return { offPad: await press(document.body), onPad: await press(b) };
+      }, init);
+      check(`${tag} 터치: 붙잡기를 잃고 패드 밖에서 뗀 누르기 다음 포인터 없는 click은 한 칸 걷고, 패드 위에서 떼면 그 click으로 더 걷지 않음`,
+        lost.offPad.pressed === 1 && lost.offPad.assistive === 1 && lost.onPad.pressed === 1 && lost.onPad.assistive === 1, lost);
+
       // 휴대폰에서 길게 눌러도 글자가 골라지지 않고(-webkit-user-select) 패드는 스크롤·확대를 가로채지 않음(touch-action).
       // -webkit-touch-callout은 iOS에서만 읽는 속성이라 이 엔진들의 계산된 스타일에는 없다. 내보낸 CSS에 선언됐는지만 본다.
       const styles = await page.evaluate(async () => {
@@ -645,6 +668,45 @@ async function keyboardJourney(engineName, browser, viewport, room, tag) {
         check(`${tag} 키보드 길게 ${name}: Enter·Space를 누르고 있다 떼면 A가 연 창만 열리고 그 안의 버튼은 눌리지 않으며, 한 번 더 누르면 평소대로 눌림`,
           Object.values(runs).every((r) => r.only && r.inside === "" && r.stayed && r.posted === 0 && r.second), runs);
       }
+    }
+    // 누르고 있는 중 창이 초점을 잃었다 돌아와도(blur) A가 연 키의 자동 반복은 여전히 창 안의 버튼을 누르지 않는다.
+    {
+      await walkTo(keyboardDriver(page), map, spotOf(map, "tree"));
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.keyboard.down("Enter");
+      const opened = await page.getByRole("dialog", { name: "트리", exact: true }).waitFor({ timeout: 3000 }).then(() => true, () => false);
+      await page.evaluate(() => { dispatchEvent(new FocusEvent("blur")); dispatchEvent(new FocusEvent("focus")); });
+      for (let i = 0; i < 5; i++) {
+        await page.keyboard.down("Enter");
+        await page.waitForTimeout(35);
+      }
+      await page.keyboard.up("Enter");
+      await page.waitForTimeout(250);
+      const editor = await page.locator("dialog.tree-editor[open]").count();
+      const still = await page.getByRole("dialog", { name: "트리", exact: true }).isVisible();
+      for (let i = 0; i < 3 && await page.locator("dialog[open]").count(); i++) await page.keyboard.press("Escape");
+      await noDialog(page);
+      check(`${tag} 키보드 길게: Enter를 누르고 있는 중 창이 초점을 잃었다 돌아와도 자동 반복이 트리 대화창의 장식 달기를 누르지 않음`,
+        opened && still && editor === 0, { opened, still, editor });
+    }
+    // 초점이 없을 때(페이지가 받음) Space·Enter로 연 대화창이나 화면을 닫으면 초점은 A 버튼으로 돌아오고, 다음 Tab은 A 다음으로 간다.
+    {
+      const returns = {};
+      for (const [target, dialog] of [["window", '.winter-room__dialog[open]'], ["photo", "dialog.room-panel--photos[open]"]]) {
+        await walkTo(keyboardDriver(page), map, spotOf(map, target));
+        await page.evaluate(() => document.activeElement?.blur());
+        await page.keyboard.press(" ");
+        await page.locator(dialog).waitFor();
+        await page.keyboard.press("Escape");
+        await noDialog(page);
+        await page.waitForTimeout(100);
+        const focus = await focused(page);
+        await page.keyboard.press("Tab");
+        const next = await page.evaluate(() => document.activeElement?.closest(".winter-room__controls, .winter-room__footer") !== null);
+        returns[target] = { focus, next };
+      }
+      check(`${tag} 키보드: 초점 없이 Space로 연 창문 대화창·사진 액자를 Esc로 닫으면 초점이 A 버튼으로 돌아오고 다음 Tab은 그 뒤로 감`,
+        Object.values(returns).every((r) => /^BUTTON:A ?살펴보기/.test(r.focus) && r.next), returns);
     }
     {
       await walkTo(keyboardDriver(page), map, spotOf(map, "exit"));
