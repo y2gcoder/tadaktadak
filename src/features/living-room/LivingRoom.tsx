@@ -89,6 +89,7 @@ const isTextEntry = (element: Element | null) =>
   element instanceof HTMLElement && (element.isContentEditable || element.closest("input, textarea, select") !== null);
 // 초점이 버튼·링크에 있으면 Space·Enter는 그 버튼을 누른다(살펴보기 버튼이면 그 버튼이 한 번만 연다).
 const isActivatable = (element: Element | null) => element?.closest("button, a[href], summary, [role='button'], [role='link']") != null;
+const isAKey = (event: KeyboardEvent) => event.key === " " || event.key === "Enter";
 
 // 지도 픽셀 사각형을 지도 층 안의 비율 자리로. depth를 주면 그 줄의 물건과 같은 앞뒤에 놓인다.
 function slotStyle({ x, y, width, height }: Rect, depth?: number): CSSProperties {
@@ -148,6 +149,9 @@ export function LivingRoom({
   const walkTimer = useRef(0);
   const held = useRef<{ direction: Direction; timer: number } | null>(null);
   const pointerPressed = useRef(false);
+  // 지금 누르고 있는 A 키(Space·Enter)와, 그 키로 A가 창이나 화면을 열었으면 그 키. 연 키를 떼기 전까지는 그 키의 자동 반복과
+  // 떼는 순간의 누르기가 새로 열린 창 안의 버튼(장식 달기·닫기 등)을 누르지 않게 막는다. 다시 누르면 평소대로 눌린다.
+  const aKey = useRef<{ down: string | null; opened: string | null }>({ down: null, opened: null });
   const { hero } = walker;
   const view = camera(hero);
   const target = facingTarget(hero, map);
@@ -205,6 +209,25 @@ export function LivingRoom({
   // 키보드는 페이지 어디서나 받는다(먼저 누를 필요 없음). 방향키·WASD는 걷기, Space·Enter는 A(살펴보기)다.
   // 대화창이 열려 있거나 글 칸에 초점이 있으면 가로채지 않고, Esc(B)는 열린 대화창이 스스로 닫는다.
   useEffect(() => {
+    function guardDown(event: KeyboardEvent) {
+      if (!isAKey(event)) return;
+      const keys = aKey.current;
+      if (!event.repeat) {
+        keys.down = event.key;
+        if (keys.opened === event.key) keys.opened = null;
+      } else if (keys.opened === event.key) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+    function guardUp(event: KeyboardEvent) {
+      const keys = aKey.current;
+      if (keys.down === event.key) keys.down = null;
+      if (keys.opened !== event.key) return;
+      keys.opened = null;
+      event.preventDefault();
+      event.stopPropagation();
+    }
     function keyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
       if (dialogOpen() || isTextEntry(document.activeElement)) return;
@@ -230,11 +253,18 @@ export function LivingRoom({
       const direction = directionOf(event);
       if (direction) release(direction);
     }
-    const stop = () => release();
+    const stop = () => {
+      release();
+      aKey.current = { down: null, opened: null };
+    };
+    addEventListener("keydown", guardDown, true);
+    addEventListener("keyup", guardUp, true);
     addEventListener("keydown", keyDown);
     addEventListener("keyup", keyUp);
     addEventListener("blur", stop);
     return () => {
+      removeEventListener("keydown", guardDown, true);
+      removeEventListener("keyup", guardUp, true);
       removeEventListener("keydown", keyDown);
       removeEventListener("keyup", keyUp);
       removeEventListener("blur", stop);
@@ -266,6 +296,7 @@ export function LivingRoom({
   // 캐릭터가 마주 본 물건의 대화창이나 화면을 연다.
   function interact(target: Target) {
     release();
+    aKey.current.opened = aKey.current.down;
     if (target.kind === "stocking") {
       const participant = mantelParticipants[target.slot];
       if (participant) openStocking(participant);
