@@ -402,7 +402,12 @@ export function LivingRoom({
                   press(direction);
                 }}
                 onPointerUp={() => release(direction)}
-                onPointerCancel={() => release(direction)}
+                onPointerCancel={() => {
+                  // 취소된 누르기에는 click이 따라오지 않는다. 다음에 포인터 없이 온 누르기를 같은 누르기로 보지 않게 지운다.
+                  // lostpointercapture는 평소 click 직전에도 오므로 거기서는 지우지 않는다.
+                  pointerPressed.current = false;
+                  release(direction);
+                }}
                 onLostPointerCapture={() => release(direction)}
                 onContextMenu={(event) => event.preventDefault()}
                 onClick={() => {
