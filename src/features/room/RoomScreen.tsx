@@ -19,7 +19,7 @@ import { ReentryForm } from "../reentry/ReentryForm";
 import { CopyCodeButton } from "./CopyCodeButton";
 import { InviteLinkActions } from "./InviteLinkActions";
 import { RoomManagementDialog, type ManagementAction } from "./RoomManagementDialog";
-import { RoomDoorLink, RoomMenu, RoomPanel, type RoomPanelKind } from "./RoomMenu";
+import { leaveRoom, RoomDoorLink, RoomMenu, RoomPanel, type RoomPanelKind } from "./RoomMenu";
 
 type Load = { state: "loading" } | { state: "ready"; room: RoomState } | { state: "denied" } | { state: "error" };
 const ROOM_POLL_MS = 3000;
@@ -215,6 +215,7 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
         name="겨울 거실"
         titleRef={roomTitle}
         titleAside={<RoomDoorLink />}
+        onLeave={leaveRoom}
         menu={<RoomMenu participantCount={participants.length} onOpen={openPanel} />}
         hint={welcome === "dismissed" ? "트리 앞에 서서 A를 눌러 장식을 달아보세요." : undefined}
         participants={participants}

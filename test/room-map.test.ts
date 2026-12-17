@@ -112,7 +112,7 @@ test("맵이 화면보다 크다", () => {
 });
 
 const OBJECTS = [
-  "window", "photo", "tree", "fireplace", "gifts", "plant", "armchair", "sofa", "sideTable", "logs",
+  "window", "photo", "tree", "fireplace", "gifts", "plant", "armchair", "sofa", "sideTable", "logs", "exit",
 ] as const satisfies readonly Extract<Target, { kind: "object" }>["object"][];
 
 test("1~6명 모두, 출발점에서 걸어가 모든 물건·가구와 걸린 양말마다 마주 볼 수 있다", () => {
@@ -207,7 +207,19 @@ test("물건 앞이 아니거나 다른 쪽을 보면 살펴볼 것이 없다", 
   const tree = reach(map, object("tree"));
   assert.equal(facingTarget(step(tree, "down", map), map), null);
   assert.equal(facingTarget({ x: 3, y: 3, facing: "up" }, map), null, "창문과 액자 사이 벽");
-  assert.equal(facingTarget({ ...SPAWN, facing: "down" }, map), null, "현관 매트에서 앞쪽 벽");
+});
+
+test("나가는 곳은 현관 매트 두 칸에서 앞쪽 벽을 볼 때뿐이다", () => {
+  for (const count of [0, ...STOCKING_COUNTS]) {
+    const map = createRoomMap(count);
+    const exits = map.spots.filter((s) => JSON.stringify(s.target) === JSON.stringify(object("exit")));
+    assert.deepEqual(exits.map(({ x, y, facing }) => [x, y, facing]), [[8, 12, "down"], [9, 12, "down"]], `${count}명`);
+    assert.equal(facingTarget(map.spawn, map), null, `${count}명 출발점에서 위를 보면 없다`);
+    assert.deepEqual(facingTarget(step(map.spawn, "down", map), map), object("exit"), `${count}명 출발점에서 돌아서면 나가는 곳`);
+  }
+  const map = createRoomMap(2);
+  assert.equal(facingTarget({ x: 7, y: 12, facing: "down" }, map), null, "매트 옆 앞쪽 벽");
+  assert.equal(facingTarget({ x: 10, y: 12, facing: "down" }, map), null, "매트 옆 앞쪽 벽");
 });
 
 test("카메라는 캐릭터를 따라가고 지도 가장자리에서 멈춘다", () => {
@@ -227,7 +239,7 @@ function onScreenPart(rect: Rect): Rect {
 
 test("살펴보는 자리에 서면 그 물건이 화면 안에 있다", () => {
   const map = createRoomMap(6);
-  const fixtureOf = { window: "window", photo: "photo", fireplace: "firebox", tree: "tree", gifts: "gifts", plant: "plant", armchair: "armchair", sofa: "sofa", sideTable: "sideTable", logs: "logs" } as const;
+  const fixtureOf = { window: "window", photo: "photo", fireplace: "firebox", tree: "tree", gifts: "gifts", plant: "plant", armchair: "armchair", sofa: "sofa", sideTable: "sideTable", logs: "logs", exit: "threshold" } as const;
   for (const spot of map.spots) {
     const view = camera(spot);
     const box = spot.target.kind === "stocking" ? { x: spot.x, y: 0, width: 1, height: 3 } : onScreenPart(FIXTURES[fixtureOf[spot.target.object]]);

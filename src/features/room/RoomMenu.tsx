@@ -46,6 +46,9 @@ export function RoomMenu({
   );
 }
 
+// 방을 나가 처음 화면(입장)으로 간다. 제목 줄의 방문 링크와 거실 지도의 나가는 곳이 함께 쓴다.
+export const leaveRoom = () => navigate("/");
+
 // 거실 제목 줄 오른쪽의 방문. 처음 화면(입장)으로 돌아가는 링크다.
 export function RoomDoorLink() {
   return (
@@ -54,7 +57,7 @@ export function RoomDoorLink() {
       href="/"
       onClick={(event) => {
         event.preventDefault();
-        navigate("/");
+        leaveRoom();
       }}
     >
       <PixelMenuIcon kind="door" />

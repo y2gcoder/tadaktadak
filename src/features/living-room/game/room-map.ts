@@ -1,6 +1,6 @@
 // 거실 게임 화면(#111)의 지도. 화면(React)과 떨어진 순수 모델이다.
 // 위에서 비스듬히 내려다본 방을 16픽셀 칸으로 나눈다. 맨 위 세 줄은 안쪽 벽이고(창문·액자·벽난로가 걸린다),
-// 맨 아래 줄은 앞쪽 벽이고, 그 바로 안쪽 매트(mat)가 출발점이다. 가구 자리(FIXTURES)에서 막힌 칸과 살펴보는 자리를 모두 끌어낸다.
+// 맨 아래 줄은 앞쪽 벽이고, 그 바로 안쪽 매트(mat)가 출발점이며 매트에서 앞쪽 벽을 보면 나가는 곳이다. 가구 자리(FIXTURES)에서 막힌 칸과 살펴보는 자리를 모두 끌어낸다.
 
 export const TILE = 16;
 export const COLUMNS = 18;
@@ -13,7 +13,7 @@ export type Direction = "up" | "down" | "left" | "right";
 // 살펴볼 수 있는 물건. 가구는 대화창에 한두 문장만 보여 준다.
 export type RoomObject =
   | "window" | "photo" | "tree" | "fireplace" | "gifts"
-  | "plant" | "armchair" | "sofa" | "sideTable" | "logs";
+  | "plant" | "armchair" | "sofa" | "sideTable" | "logs" | "exit";
 export type Target = { kind: "object"; object: RoomObject } | { kind: "stocking"; slot: number };
 export type Hero = { x: number; y: number; facing: Direction };
 // 칸 단위 사각형.
@@ -24,9 +24,10 @@ export type Spot = { x: number; y: number; facing: Direction; target: Target };
 
 export type Fixture =
   | "window" | "photo" | "fireplace" | "firebox" | "tree" | "gifts"
-  | "plant" | "armchair" | "sofa" | "sideTable" | "logs" | "rug" | "mat";
+  | "plant" | "armchair" | "sofa" | "sideTable" | "logs" | "rug" | "mat" | "threshold";
 
 // 벽에 걸린 것(창문·액자·벽난로)은 벽 줄 안에 있고, 나머지는 바닥에 놓인다. 깔개(rug)와 현관 매트(mat)는 밟을 수 있다.
+// 문턱(threshold)은 매트 뒤 앞쪽 벽 칸이고, 매트에서 그쪽을 보면 밖으로 나간다.
 // 선물(gifts)은 트리와 한 줄을 띄운 리본 깔개이고, 남긴 상자가 그 위에 쌓인다.
 export const FIXTURES: Readonly<Record<Fixture, Rect>> = {
   window: { x: 1, y: 0, width: 2, height: 3 },
@@ -42,6 +43,7 @@ export const FIXTURES: Readonly<Record<Fixture, Rect>> = {
   logs: { x: 16, y: 11, width: 2, height: 1 },
   rug: { x: 5, y: 6, width: 8, height: 3 },
   mat: { x: 8, y: 12, width: 2, height: 1 },
+  threshold: { x: 8, y: 13, width: 2, height: 1 },
 };
 
 const FLOOR_OBSTACLES: readonly Fixture[] = ["tree", "gifts", "plant", "armchair", "sofa", "sideTable", "logs"];
@@ -82,6 +84,7 @@ const APPROACHES: ReadonlyArray<readonly [RoomObject, Fixture, readonly Side[]]>
   ["sofa", "sofa", ["above", "below", "left", "right"]],
   ["sideTable", "sideTable", ["above", "below", "right"]],
   ["logs", "logs", ["left", "below"]],
+  ["exit", "threshold", ["above"]],
 ];
 
 const columnsOf = (rect: Rect) => Array.from({ length: rect.width }, (_, dx) => rect.x + dx);

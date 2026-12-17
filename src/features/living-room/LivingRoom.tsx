@@ -20,6 +20,7 @@ const objects = {
   sofa: { title: "소파", description: "벽난로 쪽을 바라보는 소파다. 쿠션에 아직 온기가 남아 있다." },
   sideTable: { title: "스탠드", description: "작은 탁자 위 스탠드가 노란 불빛을 둥글게 비춘다." },
   logs: { title: "장작 바구니", description: "마른 장작이 가득 담겨 있다. 오늘 밤 불이 꺼질 걱정은 없겠다." },
+  exit: { title: "밖으로", description: "문턱 너머로 찬 바람과 눈 냄새가 스며든다. 이제 밖으로 나갈까?" },
 } as const satisfies Record<Exclude<MapObject, "photo">, { title: string; description: string }>;
 
 type RoomObject = keyof typeof objects;
@@ -44,6 +45,8 @@ export type LivingRoomProps = {
   // 액자 그림과, 캐릭터가 액자 앞에서 살펴보기를 누를 때 여는 동작.
   photoFrame?: ReactNode;
   onOpenPhoto?: () => void;
+  // 현관 매트에서 앞쪽 벽을 보고 "나가기"를 고르면 부른다.
+  onLeave?: () => void;
   gifts?: { label: string; description: string; actions: readonly RoomAction[] };
   // 제목 줄 오른쪽(없으면 참여자 수)과 제목 아래 방 메뉴(#33).
   titleAside?: ReactNode;
@@ -106,6 +109,7 @@ export function LivingRoom({
   giftBoxes,
   photoFrame,
   onOpenPhoto,
+  onLeave,
   gifts,
   titleAside,
   titleRef,
@@ -155,7 +159,10 @@ export function LivingRoom({
       : undefined;
   const hasDetails = Boolean(details);
   const treeAction = selection && "object" in selection && selection.object === "tree" ? onDecorateTree : undefined;
-  const giftActions = selection && "object" in selection && selection.object === "gifts" ? gifts?.actions ?? [] : [];
+  const selectedObject = selection && "object" in selection ? selection.object : undefined;
+  const objectActions: readonly RoomAction[] = selectedObject === "gifts"
+    ? gifts?.actions ?? []
+    : selectedObject === "exit" && onLeave ? [{ label: "나가기", onSelect: onLeave }] : [];
   const interactRef = useRef(interact);
   interactRef.current = interact;
 
@@ -403,7 +410,7 @@ export function LivingRoom({
               장식 달기
             </button>
           )}
-          {giftActions.map((action, index) => (
+          {objectActions.map((action, index) => (
             <button
               key={action.label}
               type="button"

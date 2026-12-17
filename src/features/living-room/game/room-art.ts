@@ -81,9 +81,16 @@ function backWall(): Pixel[] {
 }
 
 // 앞쪽 벽(맨 아래 줄)은 위에서 본 벽 윗면만 보인다. 그 바로 안쪽, 출발점에 현관 매트(mat)를 깐다.
+// 매트 뒤 벽 윗면(threshold)은 돌 문턱이고, 안쪽 가장자리로 바깥의 찬 빛이 가늘게 스며 나가는 곳임을 알린다.
 function frontWall(): Pixel[] {
   const top = FRONT_TOP;
-  return [[0, top, WIDTH, 1, WALL.lip], [0, top + 1, WIDTH, 7, WALL.cap], [0, top + 8, WIDTH, TILE - 8, INK]];
+  const [x, , width] = px(FIXTURES.threshold);
+  return [
+    [0, top, WIDTH, 1, WALL.lip], [0, top + 1, WIDTH, 7, WALL.cap], [0, top + 8, WIDTH, TILE - 8, INK],
+    [x + 2, top - 1, width - 4, 1, TEAL.dark],
+    [x + 2, top, width - 4, 1, NIGHT.drift],
+    [x + 2, top + 1, width - 4, 5, STONE.dark], [x + 3, top + 1, width - 6, 1, STONE.mid],
+  ];
 }
 
 // 현관 매트: 평평하게 짠 천(가로 줄무늬), 앞 가장자리 1픽셀 두께.
