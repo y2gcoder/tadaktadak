@@ -2,6 +2,7 @@
 // 카드 가상 자정 두 브라우저 여정: node .agents/skills/verify-tadaktadak/scripts/card-browsers.mjs <base-url> <clock-file> <증거-디렉터리>
 // 대상은 clock.sh start로 띄운 scripts/clock-server.mjs다. 이 스크립트가 clock-file을 공개 1분 전 → 30초 전 → 정각으로 바꾼다(임시 파일에 쓰고 rename).
 // Chrome(CHROME_PATH, 없으면 PATH의 google-chrome·chromium 등)을 chrome-group.mjs로 헤드리스·자기 프로세스 그룹으로 띄우고 CDP로 쿠키 저장소가 분리된 컨텍스트 둘을 390×844 터치로 조종한다.
+// 거실은 게임 화면(#111)이다. 양말은 패드 버튼을 탭해 선반 앞까지 걸어가(game-room.mjs의 walkTo) A 버튼을 탭해 연다. 조작 안내는 `알겠어요`로 닫는다.
 // 여정(모두 화면 조작): 입장 화면에서 방장이 방 만들기 → 친구가 입장 코드로 들어가기 → 방장이 친구 양말로 카드 2장 보내기
 //   → 친구 양말 잠김(화면·응답에 카드 수·보낸 사람·본문 없음) → 방장이 세 번째 카드를 쓰고 보내기 직전에 서버 시각 정각
 //   → 세 번째 카드 보내기 거절(마감 문구, 쓴 글 그대로) → 친구가 받은 카드 2장을 보낸 순서대로 열기 → 방장 양말은 받은 카드 없음.
@@ -9,6 +10,7 @@
 import { accessSync, constants, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { launchChrome, runWithChrome } from "./chrome-group.mjs";
+import { createRoomMap, PAD, spotOf, walkTo } from "./game-room.mjs";
 
 const [base, clockFile, evidence] = process.argv.slice(2);
 if (!base || !clockFile || !evidence) {
@@ -79,6 +81,9 @@ class Cdp {
   }
 }
 
+// 거실 캐릭터의 자리와 방향("x,y facing").
+const HERO = `(() => { const h = document.querySelector(".winter-room__hero"); return h ? h.dataset.tile + " " + h.dataset.facing : null; })()`;
+
 class Page {
   constructor(cdp, sessionId, label) {
     this.cdp = cdp;
@@ -122,15 +127,60 @@ class Page {
   tapButton(text, scope = "dialog[open]") {
     return this.tap(`[...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`, `버튼 ${text}`);
   }
-  // 첫 입장 환영창을 `거실 둘러보기`로 닫는다. 환영창은 렌더 뒤 effect에서 showModal로 열리므로 열린 뒤 누르고,
-  // 바로 앞 탭(방 만들기·들어가기)과 가까워 더블 탭으로 묶여 클릭이 생기지 않으면 닫힐 때까지 다시 누른다(최대 3번).
-  async dismissWelcome() {
-    await this.waitFor(`document.querySelector(".room-panel--welcome")?.open`);
+  // 대화창(selector)을 그 안의 버튼(text)으로 닫는다. 대화창은 렌더 뒤 effect에서 showModal로 열리므로 열린 뒤 누르고,
+  // 바로 앞 탭과 가까워 더블 탭으로 묶여 클릭이 생기지 않으면 닫힐 때까지 다시 누른다(최대 3번).
+  async dismissDialog(selector, text) {
+    await this.waitFor(`document.querySelector(${JSON.stringify(selector)})?.open`);
     for (let attempt = 1; ; attempt++) {
-      if (await this.eval(`!document.querySelector(".room-panel--welcome")`)) return true;
-      await this.tapButton("거실 둘러보기", ".room-panel--welcome");
+      if (await this.eval(`!document.querySelector(${JSON.stringify(selector)})?.open`)) return true;
+      await this.tapButton(text, selector);
       try {
-        return await this.waitFor(`!document.querySelector(".room-panel--welcome")`, 1500);
+        return await this.waitFor(`!document.querySelector(${JSON.stringify(selector)})?.open`, 1500);
+      } catch (error) {
+        if (attempt === 3) throw error;
+      }
+    }
+  }
+  // 첫 입장 환영창(`거실 둘러보기`)을 닫으면 이 브라우저에서 거실을 처음 연 사람에게 조작 안내(`알겠어요`)가 이어 뜬다.
+  dismissWelcome() {
+    return this.dismissDialog(".room-panel--welcome", "거실 둘러보기");
+  }
+  dismissGuide() {
+    return this.dismissDialog(".winter-room__guide", "알겠어요");
+  }
+  // 거실 게임(#111): game-room.mjs의 walkTo에 넘기는 드라이버. 패드 버튼을 손가락으로 탭하고, 화면이 그 걸음을 그릴 때까지 기다린다.
+  async press(direction) {
+    const before = await this.eval(HERO);
+    await this.tapLabel(PAD[direction]);
+    await this.waitFor(`(${HERO}) !== ${JSON.stringify(before)}`, 1000).catch(() => {});
+  }
+  async hero() {
+    const [tile, facing] = (await this.eval(HERO)).split(" ");
+    const [x, y] = tile.split(",").map(Number);
+    return { x, y, facing };
+  }
+  // 캐릭터가 마주 본 물건의 이름(A 버튼 `A 살펴보기 · <이름>`의 이름). 아무것도 마주 보지 않으면 "".
+  facing() {
+    return this.eval(`document.querySelector(".winter-room__examine-caption")?.textContent.replace(/^살펴보기( · )?/, "") ?? null`);
+  }
+  // 선반의 양말 칸을 차례로 걸어 A 버튼 이름이 name인 칸 앞에 선다. 칸 순서를 가정하지 않고 이름으로 찾는다.
+  async findStocking(name) {
+    if ((await this.facing()) === name) return true;
+    const count = Number(await this.eval(`/참여자 (\\d+)명/.exec(document.querySelector(".room-menu")?.textContent ?? "")?.[1] ?? 0`));
+    const map = createRoomMap(Math.min(count, 6));
+    for (let slot = 0; slot < Math.min(count, 6); slot++) {
+      await walkTo(this, map, spotOf(map, { stocking: slot }));
+      if ((await this.facing()) === name) return true;
+    }
+    throw new Error(`${this.label}: 선반에서 '${name}'을 찾지 못함(참여자 ${count}명)`);
+  }
+  // 그 양말 앞으로 걸어가 A 버튼을 탭한다. 대화창이 열리지 않으면(더블 탭으로 묶임) 다시 탭한다(최대 3번).
+  async examineStocking(name) {
+    await this.findStocking(name);
+    for (let attempt = 1; ; attempt++) {
+      await this.tap(`document.querySelector(".winter-room__examine")`, `A 살펴보기 · ${name}`);
+      try {
+        return await this.waitFor(`!!document.querySelector("dialog[open]")`, 1500);
       } catch (error) {
         if (attempt === 3) throw error;
       }
@@ -187,15 +237,17 @@ async function main() {
   await owner.shot("01-owner-entry.png");
   await owner.tapButton("방 만들기", "main");
   const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
-  await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
+  await owner.waitFor(HERO);
   await owner.dismissWelcome();
+  await owner.dismissGuide();
   // 입장 코드는 거실 방 메뉴의 "초대하기" 대화창에서 읽는다(#33).
   await owner.tapButton("초대하기", ".room-menu");
   await owner.waitFor(`document.querySelector(".room-panel--invite")?.open`);
   const code = await owner.eval(`document.querySelector(".room-panel--invite .room-code")?.textContent.replace(/\\D/g, "") ?? ""`);
   await owner.tapButton("닫기", ".room-panel--invite");
   await owner.waitFor(`!document.querySelector(".room-panel")`);
-  check("방장: 방 만들기 → 방 화면, 내 양말, 숫자 8자리 입장 코드", code.length === 8);
+  await owner.findStocking("방장의 양말 (나)");
+  check("방장: 방 만들기 → 방 화면, 선반의 내 양말(A 살펴보기 · 방장의 양말 (나)), 숫자 8자리 입장 코드", code.length === 8);
   await owner.eval(`scrollTo(0, 0)`);
   await owner.shot("02-owner-living-room.png");
 
@@ -205,12 +257,18 @@ async function main() {
   await friend.fill("입장 코드로 들어가기", "방에서 쓸 이름", "친구");
   await friend.tapButton("들어가기", "main");
   await friend.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
-  await friend.waitFor(`!!document.querySelector('button[aria-label="친구의 양말 (나)"]') && !!document.querySelector('button[aria-label="방장의 양말"]')`);
+  await friend.waitFor(HERO);
   await friend.dismissWelcome();
-  check("친구: 입장 코드로 같은 방, 내 양말과 방장 양말", true);
+  await friend.dismissGuide();
+  await friend.findStocking("친구의 양말 (나)");
+  await friend.findStocking("방장의 양말");
+  check("친구: 입장 코드로 같은 방, 선반에 내 양말과 방장 양말", true);
   const seenAt = Date.now();
-  await owner.waitFor(`!!document.querySelector('button[aria-label="친구의 양말"]')`, 5000);
-  check("방장 거실에 친구 양말이 나타남", true, { ms: Date.now() - seenAt });
+  // 3초 재조회로 방장 거실에도 참여자가 늘면, 선반 앞을 걸어 친구 양말이 걸렸는지 A 버튼 이름으로 확인한다.
+  await owner.waitFor(`[...document.querySelectorAll(".room-menu button")].some((b) => b.textContent.trim() === "참여자 2명")`, 5000);
+  const seenMs = Date.now() - seenAt;
+  await owner.findStocking("친구의 양말");
+  check("방장 거실에 친구 양말이 나타남(선반 앞 A 살펴보기 · 친구의 양말)", true, { ms: seenMs });
 
   // 3. 공개 전: 방장이 친구에게 카드 2장
   for (const [i, body] of BODIES.slice(0, 2).entries()) {
@@ -219,7 +277,7 @@ async function main() {
       setClock(SECOND_CARD);
       console.log(`서버 시각 → ${SECOND_CARD}`);
     }
-    await owner.tapLabel("친구의 양말");
+    await owner.examineStocking("친구의 양말");
     await owner.waitTitle("카드 쓰기");
     const recipient = await owner.eval(`document.querySelector(".card-composer__recipient strong")?.textContent`);
     await owner.tap(`document.querySelector("dialog[open] textarea")`, "카드 내용");
@@ -237,7 +295,7 @@ async function main() {
   }
 
   // 4. 공개 전: 친구 양말 잠김. 화면과 응답 모두 카드 수·보낸 사람·본문 없음
-  await friend.tapLabel("친구의 양말 (나)");
+  await friend.examineStocking("친구의 양말 (나)");
   await friend.waitTitle("내 양말 · 친구");
   await friend.tapButton("받은 카드 보기");
   await friend.waitTitle("아직 잠겨 있어요");
@@ -254,7 +312,7 @@ async function main() {
   await friend.tapButton("거실로");
 
   // 5. 방장이 세 번째 카드를 써 두고 보내기 직전에 서버 시각을 정각으로
-  await owner.tapLabel("친구의 양말");
+  await owner.examineStocking("친구의 양말");
   await owner.waitTitle("카드 쓰기");
   await owner.tap(`document.querySelector("dialog[open] textarea")`, "카드 내용");
   await owner.send("Input.insertText", { text: BODIES[2] });
@@ -271,7 +329,7 @@ async function main() {
 
   // 6. 공개 뒤: 친구가 받은 카드 2장을 보낸 순서대로 연다
   await friend.waitFor(`!document.querySelector("dialog[open]")`);
-  await friend.tapLabel("친구의 양말 (나)");
+  await friend.examineStocking("친구의 양말 (나)");
   await friend.waitTitle("내 양말 · 친구");
   await friend.tapButton("받은 카드 보기");
   await friend.waitTitle("받은 카드 1 / 2");
@@ -297,7 +355,7 @@ async function main() {
 
   // 7. 보낸 사람(방장) 양말: 받은 카드 없음
   await owner.waitFor(`!document.querySelector("dialog[open]")`);
-  await owner.tapLabel("방장의 양말 (나)");
+  await owner.examineStocking("방장의 양말 (나)");
   await owner.waitTitle("내 양말 · 방장");
   await owner.tapButton("받은 카드 보기");
   await owner.waitTitle("받은 카드가 없어요");

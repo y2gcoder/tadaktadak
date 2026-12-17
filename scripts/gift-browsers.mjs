@@ -4,13 +4,15 @@
 // 공개 1분 전·30초 전·정각을 차례로 써서 서버 시각을 바꾼다. Chrome·Chromium(CHROME_PATH, 없으면 PATH의 google-chrome·chromium 등)을
 // 헤드리스로 띄우고 CDP로 쿠키 저장소가 분리된 브라우저 컨텍스트 둘을 조종한다.
 //   A: 390×844 휴대폰, 터치 입력(탭)   B: 320×568 휴대폰, 키보드 입력만(Tab·Enter·글자 입력)
-// 여정: 거실 → 선물 남기기(작성 화면에서 공개 대상·시각을 보고 바로 놓기) → 저장 직후 내 거실과 다른 사람의 열린 거실에 상자 → 공개 전 화면·응답에 글과 보낸 사람 없음
+// 거실은 걷는 지도다(#111). 처음 뜨는 조작 안내를 닫고, A는 패드를 탭해 걷고 A 버튼을 탭하며, B는 방향키로 걷고 Enter로 살펴본다.
+// 여정: 거실 → 선물 앞 → 선물 남기기(작성 화면에서 공개 대상·시각을 보고 바로 놓기) → 저장 직후 내 거실과 다른 사람의 열린 거실에 상자 → 공개 전 화면·응답에 글과 보낸 사람 없음
 //       → 서버 시각 정각 → 두 브라우저에서 첫·다음 상자 개별 개봉. 이전 이동, 터치 닫기·Esc와 초점 복귀도 확인한다.
 // 판정: 모든 항목이 ok면 종료 코드 0. 선물 글은 출력하지 않는다. 캡처에는 시험용 글만 담긴다.
 import { spawn } from "node:child_process";
 import { accessSync, constants, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { createRoomMap, GUIDE_TITLE, KEYS as ARROWS, PAD, spotOf, stockingOf, walkTo } from "../.agents/skills/verify-tadaktadak/scripts/game-room.mjs";
 
 const [base, clockFile, shots] = process.argv.slice(2);
 if (!base || !clockFile) {
@@ -39,6 +41,7 @@ function findOnPath(names) {
 const OPENS_AT = "2026-12-24T15:00:00.000Z";
 const PORT = Number(process.env.CDP_PORT ?? 9338);
 const POLL_LIMIT_MS = 4000; // 3초 재조회 + 요청·그리기 여유
+const MAP = createRoomMap(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function setClock(iso) {
@@ -81,7 +84,7 @@ class Cdp {
   }
 }
 
-const KEYS = { Space: { key: " ", code: "Space", vk: 32, text: " " }, ArrowRight: { code: "ArrowRight", vk: 39 }, Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 } };
+const KEYS = { Space: { key: " ", code: "Space", vk: 32, text: " " }, ArrowUp: { code: "ArrowUp", vk: 38 }, ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowLeft: { code: "ArrowLeft", vk: 37 }, ArrowRight: { code: "ArrowRight", vk: 39 }, Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 } };
 
 class Page {
   constructor(cdp, sessionId, label) {
@@ -145,6 +148,13 @@ class Page {
   type(text) {
     return this.send("Input.insertText", { text });
   }
+  // 걷기 손잡이(game-room.mjs의 walkTo에 넘긴다). 터치는 패드 버튼을 탭하고, 키보드는 방향키를 누른다.
+  driver(touch) {
+    return {
+      hero: () => this.eval(`(() => { const h = document.querySelector(".winter-room__hero"); const [x, y] = h.dataset.tile.split(",").map(Number); return { x, y, facing: h.dataset.facing }; })()`),
+      press: (direction) => touch ? this.tapSelector(`button[aria-label="${PAD[direction]}"]`) : this.press(ARROWS[direction]),
+    };
+  }
 }
 
 const checks = [];
@@ -207,13 +217,22 @@ async function main() {
   await A.goto(`${base}/rooms/${roomId}`);
   await B.goto(`${base}/rooms/${roomId}`);
   for (const p of [A, B]) await p.waitFor(`document.querySelector(".gift-boxes")?.dataset.count === "0" && !!document.querySelector(".tree-decorations")`);
-  const label = (p) => p.eval(`document.querySelector(".winter-room__object--gifts").textContent.trim()`);
-  check("처음 거실: 두 브라우저 모두 선물 이름표 '선물', 상자 0개", (await label(A)) === "선물" && (await label(B)) === "선물");
+  // 새 브라우저라 거실 조작 안내가 한 번 뜬다. A는 '알겠어요'를 탭하고, B는 초점이 '알겠어요'에 있는 것을 보고 Enter로 닫는다.
+  for (const p of [A, B]) await p.waitFor(`document.querySelector("dialog[open] h2")?.textContent === ${JSON.stringify(GUIDE_TITLE)}`);
+  await A.tapButton("dialog", "알겠어요");
+  check("B: 조작 안내가 뜨면 초점이 '알겠어요'", await B.waitFor(`document.activeElement?.textContent.trim() === "알겠어요"`));
+  await B.press("Enter");
+  for (const p of [A, B]) await p.waitFor(`!document.querySelector("dialog[open]")`);
+  // 선물 이름표는 선물 앞에 섰을 때 A 버튼에 붙는 이름이다. A는 패드를 탭해, B는 방향키로 선물 앞까지 걷는다.
+  const label = (p) => p.eval(`document.querySelector(".winter-room__examine-caption").textContent.trim().replace(/^살펴보기 · /, "")`);
+  await walkTo(A.driver(true), MAP, spotOf(MAP, "gifts"));
+  timings.keysToGifts = await walkTo(B.driver(false), MAP, spotOf(MAP, "gifts"));
+  check("처음 거실: 두 브라우저 모두 선물 앞에서 이름표 '선물', 상자 0개", (await label(A)) === "선물" && (await label(B)) === "선물");
   await A.shot("01-a-living-room.png");
   await B.shot("01-b-living-room.png");
 
-  // A: 터치로 거실 → 선물 → 선물 남기기 → 아이템·한마디 → 트리 아래에 놓기(확인 단계 없음, #37)
-  await A.tapSelector(".winter-room__object--gifts");
+  // A: 터치로 선물 앞 A → 선물 남기기 → 아이템·한마디 → 트리 아래에 놓기(확인 단계 없음, #37)
+  await A.tapSelector(".winter-room__examine");
   await A.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
   const beforeActions = await A.eval(`[...document.querySelectorAll(".winter-room__dialog[open] button")].map((b) => b.textContent.trim())`);
   check("공개 전 빈 선물의 대화창: '선물 남기기'가 있고 '선물 열어 보기' 없음", beforeActions.includes("선물 남기기") && !beforeActions.includes("선물 열어 보기"), beforeActions);
@@ -249,8 +268,7 @@ async function main() {
 
   // 남긴 순서가 서버 시각으로 정해지도록 B는 30초 뒤에 남긴다.
   setClock(new Date(Date.parse(OPENS_AT) - 30_000).toISOString());
-  // B: 키보드만으로 거실 → 선물 → 선물 남기기 → 아이템·한마디 → 트리 아래에 놓기
-  timings.tabsToGifts = await B.tabTo(`e.classList.contains("winter-room__object--gifts")`);
+  // B: 키보드만으로 선물 앞 Enter(A) → 선물 남기기 → 아이템·한마디 → 트리 아래에 놓기
   await B.press("Enter");
   await B.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
   await B.tabTo(`e.textContent.trim() === "선물 남기기"`, 10);
@@ -274,33 +292,51 @@ async function main() {
   await B.waitFor(`!document.querySelector(".gift-composer")`);
   const boxA2 = await A.waitFor(`window.__boxes.find(([n]) => n === 2)?.[1] ?? null`, POLL_LIMIT_MS + 2000);
   check(`A: B의 선물 상자가 ${POLL_LIMIT_MS}ms 안에 나타남`, boxA2 - sentAtB <= POLL_LIMIT_MS, boxA2 - sentAtB);
-  const placed = await A.eval(`(() => { const s = document.querySelector(".winter-room__scene").getBoundingClientRect(); const l = document.querySelector(".winter-room__object--gifts .winter-room__object-label").getBoundingClientRect(); return [...document.querySelectorAll(".gift-boxes__box")].every((b) => { const r = b.getBoundingClientRect(); const underLabel = r.left < l.right && r.right > l.left && r.top < l.bottom && r.bottom > l.top; return !underLabel && r.left >= s.left && r.right <= s.right + 1 && r.bottom <= s.bottom + 1 && r.width > 10; }); })()`);
-  check("상자는 거실 그림 안 트리 아래 바닥에 놓이고 이름표에 가리지 않으며 휴대폰 화면에서 보이는 크기", placed);
+  const placed = await A.eval(`(() => { const s = document.querySelector(".winter-room__viewport").getBoundingClientRect(); const l = document.querySelector(".winter-room__textbox").getBoundingClientRect(); return [...document.querySelectorAll(".gift-boxes__box")].every((b) => { const r = b.getBoundingClientRect(); const underLabel = r.left < l.right && r.right > l.left && r.top < l.bottom && r.bottom > l.top; return !underLabel && r.left >= s.left && r.right <= s.right + 1 && r.bottom <= s.bottom + 1 && r.width > 10; }); })()`);
+  check("선물 앞에 서면 상자가 거실 화면 안 선물 깔개에 보이고 이름 글상자에 가리지 않으며 휴대폰 화면에서 보이는 크기", placed);
   await A.shot("06-a-two-boxes.png");
   await B.shot("06-b-two-boxes.png");
 
-  // 카드·트리 장식: 친구 양말을 누르면 카드 쓰기, 트리를 누르면 장식 달기 동작이 그대로 있다.
-  await A.tapSelector(`.winter-room__stocking[data-own="false"]`);
+  // 카드·트리 장식: 친구 양말 앞 A는 카드 쓰기, 트리 앞 A는 장식 달기 동작이 그대로 있다. 끝나면 선물 앞으로 돌아온다.
+  const { participants } = await A.eval(`fetch("/api/rooms/${roomId}").then((r) => r.json())`);
+  await walkTo(A.driver(true), MAP, spotOf(MAP, stockingOf(participants, "선물 친구")));
+  await A.tapSelector(".winter-room__examine");
   await A.waitFor(`document.querySelector(".card-composer:not(.gift-composer)")?.open`);
   await A.tapButton(".card-composer", "닫기");
   await A.waitFor(`!document.querySelector(".card-composer")`);
-  await A.tapSelector(".winter-room__object--tree");
+  await walkTo(A.driver(true), MAP, spotOf(MAP, "tree"));
+  await A.tapSelector(".winter-room__examine");
   await A.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
   const treeActions = await A.eval(`[...document.querySelectorAll(".winter-room__dialog[open] button")].map((b) => b.textContent.trim())`);
   await A.tapButton(".winter-room__dialog", "닫기");
   check("카드 쓰기(친구 양말)와 장식 달기(트리) 동작이 그대로", treeActions.includes("장식 달기"), treeActions);
+  await A.waitFor(`!document.querySelector("dialog[open]")`);
+  await walkTo(A.driver(true), MAP, spotOf(MAP, "gifts"));
+
+  // 선물 앞에서 A(터치는 A 탭, 키보드는 Enter)로 선물 대화창을 열어 버튼 글자를 읽고 닫는다(터치는 닫기 탭, 키보드는 Esc).
+  async function giftActions(p, touch) {
+    if (touch) await p.tapSelector(".winter-room__examine");
+    else await p.press("Enter");
+    await p.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
+    const actions = await p.eval(`[...document.querySelectorAll(".winter-room__dialog[open] button")].map((b) => b.textContent.trim())`);
+    if (touch) await p.tapButton(".winter-room__dialog", "닫기");
+    else await p.press("Escape");
+    await p.waitFor(`!document.querySelector("dialog[open]")`);
+    return actions;
+  }
 
   // 서버 시각을 공개 정각으로. 다음 재조회에서 두 거실 모두 열린 상태가 된다.
   setClock(OPENS_AT);
   const openedAt = Date.now();
-  for (const p of [A, B]) {
-    await p.waitFor(`(async () => { document.querySelector(".winter-room__object--gifts").click(); await new Promise((r) => setTimeout(r, 30)); const ok = [...document.querySelectorAll(".winter-room__dialog[open] button")].some((b) => b.textContent.trim() === "선물 열어 보기"); document.querySelector(".winter-room__dialog[open] form button")?.click(); await new Promise((r) => setTimeout(r, 30)); return ok; })()`, POLL_LIMIT_MS + 2000);
+  const opened = {};
+  for (const [p, touch, name] of [[A, true, "A"], [B, false, "B"]]) {
+    while (!(opened[name] = (await giftActions(p, touch)).includes("선물 열어 보기")) && Date.now() - openedAt < POLL_LIMIT_MS + 2000) await sleep(100);
   }
   timings.openedWithinMs = Date.now() - openedAt;
-  check(`공개 정각 뒤 ${POLL_LIMIT_MS + 2000}ms 안에 두 거실 모두 '선물 열어 보기'`, true, timings.openedWithinMs);
+  check(`공개 정각 뒤 ${POLL_LIMIT_MS + 2000}ms 안에 두 거실 모두 '선물 열어 보기'`, opened.A && opened.B, timings.openedWithinMs);
 
   const shelf = ".gift-shelf";
-  const giftButton = ".winter-room__object--gifts";
+  const examineButton = ".winter-room__examine";
   const heading = (p, text) => p.waitFor(`document.querySelector("${shelf}[open] h2")?.textContent === ${JSON.stringify(text)}`);
   const popup = (p) => p.waitFor(`document.querySelector("${shelf}")?.open`);
   const keyButton = async (p, text) => {
@@ -324,7 +360,7 @@ async function main() {
       ![...d.querySelectorAll("button")].some((b) => b.textContent === "선물 열기");
   })()`);
 
-  await A.tapSelector(giftButton);
+  await A.tapSelector(examineButton);
   await A.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
   await A.tapButton(".winter-room__dialog", "선물 열어 보기");
   await popup(A);
@@ -347,11 +383,10 @@ async function main() {
   await heading(A, "선물 1 / 2");
   check("A: 이전으로 가면 이미 연 선물의 글을 다시 읽음", await reads(A, "선물 방장", BODIES.A, ITEMS.A));
   await A.tapButton(shelf, "거실로");
-  check("A: 거실로 닫으면 선물 버튼으로 초점 복귀",
-    await A.waitFor(`!document.querySelector("${shelf}") && document.activeElement.matches("${giftButton}")`));
+  check("A: 거실로 닫으면 A 버튼으로 초점 복귀",
+    await A.waitFor(`!document.querySelector("${shelf}") && document.activeElement.matches("${examineButton}")`));
 
   // 방장의 개봉과 별개로 친구도 두 선물을 각각 열어야 한다.
-  await B.tabTo(`e.matches("${giftButton}")`);
   await B.press("Enter");
   await B.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
   await keyButton(B, "선물 열어 보기");
@@ -371,8 +406,10 @@ async function main() {
   check("B: 키보드로 두 번째 상자를 개봉", await reads(B, "선물 친구", BODIES.B, ITEMS.B));
   await B.shot("14-b-opened-2.png");
   await B.press("Escape");
-  check("B: Esc로 닫으면 선물 버튼으로 초점 복귀",
-    await B.waitFor(`!document.querySelector("${shelf}") && document.activeElement.matches("${giftButton}")`));
+  // 키보드는 페이지 어디서나 걷고 살펴보므로, 닫은 뒤 초점이 대화창 밖 거실(창을 열기 전 자리)에 있고 Enter가 다시 선물을 연다.
+  check("B: Esc로 닫으면 초점이 거실로 돌아오고 Enter로 선물 창을 다시 엶",
+    await B.waitFor(`!document.querySelector("${shelf}") && !document.activeElement.closest("dialog") && (document.activeElement === document.body || !!document.activeElement.closest(".winter-room"))`)
+      && (await giftActions(B, false)).includes("선물 열어 보기"));
 
 }
 
