@@ -172,11 +172,10 @@
   inset: 4px 4px auto;
 }
 
+/* 긴 이름(한글·이모지 12자 + "의 양말 (나)")도 자르지 않고 줄을 바꿔 다 보인다. */
 .winter-room__textbox-name {
   min-inline-size: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .winter-room__textbox-key {
@@ -282,9 +281,8 @@
 
 .winter-room__examine-caption {
   max-inline-size: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  text-align: center;
   font-size: 0.75rem;
 }
 
