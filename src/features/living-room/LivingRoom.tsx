@@ -211,6 +211,19 @@ export function LivingRoom({
   const interactRef = useRef(interact);
   interactRef.current = interact;
 
+  // 제자리에서 마주 본 양말의 주인이 바뀌면(참여자가 나가 양말이 한 칸씩 당겨지는 등) 새 주인을 알린다.
+  // 도착 알림이나 앞서 들은 이름만 믿고 A를 눌러 다른 사람의 양말을 여는 일이 없게 한다. A의 이름도 같은 화면에서 함께 바뀐다.
+  const facedOwner = target?.kind === "stocking" ? mantelParticipants[target.slot]?.id ?? null : null;
+  const facedRef = useRef({ x: hero.x, y: hero.y, facing: hero.facing, owner: facedOwner });
+  useEffect(() => {
+    const previous = facedRef.current;
+    facedRef.current = { x: hero.x, y: hero.y, facing: hero.facing, owner: facedOwner };
+    const samePlace = previous.x === hero.x && previous.y === hero.y && previous.facing === hero.facing;
+    if (samePlace && previous.owner && previous.owner !== facedOwner && moving.current?.kind !== "auto") {
+      announce(targetName ? `양말 주인이 바뀌었어요. 지금 앞은 ${targetName}` : "앞에 있던 양말이 없어졌어요");
+    }
+  }, [hero.x, hero.y, hero.facing, facedOwner]);
+
   useLayoutEffect(() => {
     const panel = dialog.current;
     if (!panel) return;

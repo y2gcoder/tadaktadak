@@ -810,7 +810,8 @@ const liveText = (page) => page.locator(LIVE).textContent().then((t) => t.replac
 
 // 고른 뒤 도착 알림이 올 때까지 캐릭터가 거친 칸들. 고르기(choose) 전에 지켜보기를 건다.
 async function trailWhile(page, choose) {
-  const watching = page.evaluate(() => new Promise((resolve) => {
+  // 지켜보기를 다 건 뒤에 고른다. 동작 줄이기는 고르는 순간 옮겨지므로 고르기와 지켜보기가 엇갈리면 도착을 놓친다.
+  await page.evaluate(() => { window.__trail = new Promise((resolve) => {
     const hero = document.querySelector(".winter-room__hero");
     const live = document.querySelector("[aria-live='polite']");
     const tiles = [hero.dataset.tile];
@@ -822,9 +823,9 @@ async function trailWhile(page, choose) {
     observer.observe(hero, { attributes: true });
     observer.observe(live, { childList: true, subtree: true, characterData: true });
     setTimeout(() => done(true), 9000);
-  }));
+  }); });
   await choose();
-  const { tiles, timeout } = await watching;
+  const { tiles, timeout } = await page.evaluate(() => window.__trail);
   const points = tiles.map((t) => t.split(",").map(Number));
   const adjacent = points.every(([x, y], i) => i === 0 || Math.abs(x - points[i - 1][0]) + Math.abs(y - points[i - 1][1]) === 1);
   return { tiles, timeout, adjacent };
@@ -1235,6 +1236,38 @@ async function gotoRosterJourney(engineName, browser, viewport, room, tag) {
           && !aState.startsWith("A이동 중") && aState.endsWith("|null")
           && faced !== label(b) && openedNames.every((t) => !t.includes(b.name)),
         { midway, after, cut, later, aState, faced, openedNames });
+    }
+
+    // 넷째: 친구 P 앞에 도착한 뒤(A를 누르기 전) P를 내보내 다음 친구 Q의 양말이 그 칸으로 당겨지면,
+    // 알림이 'Q의 양말'로 바뀐 것을 알리고 A 이름도 Q다. 도착 알림의 P만 믿고 A를 눌러도 P가 아닌, 알린 Q의 창이 열린다.
+    {
+      for (let i = 0; i < 2; i++) {
+        const guest = await playwright.request.newContext({ baseURL: base });
+        const joined = await guest.post("/api/rooms/join", { data: { code: room.code, name: `토끼${++room.joined}` } });
+        if (joined.status() >= 300) throw new Error(`입장 ${joined.status()}`);
+        await guest.dispose();
+      }
+      await refreshRoom();
+      shelf = await shelfOf(room);
+      const [p, q] = shelf.filter((x) => x.name !== OWNER);
+      await page.waitForTimeout(300);
+      await backToMat();
+      const trip = await choose(p);
+      const arrived = await trip.ended();
+      const hero = await heroOf(page);
+      await kick(room, p);
+      await refreshRoom();
+      const shifted = await page.waitForFunction(
+        (text) => document.querySelector("[aria-live='polite']").textContent.replaceAll("​", "") === text,
+        `양말 주인이 바뀌었어요. 지금 앞은 ${label(q)}`, { timeout: 5000 },
+      ).then(() => true, () => false);
+      const named = await page.getByRole("button", { name: examineName(label(q)), exact: true }).count();
+      const stayed = JSON.stringify(await heroOf(page)) === JSON.stringify(hero);
+      await a.tap();
+      const opened = await opensFor(q);
+      check(`${tag} 물건으로 가기(3명): ${label(p)} 앞에 도착한 뒤 A를 누르기 전에 그 친구가 나가 ${label(q)}가 그 칸으로 당겨지면 알림 '양말 주인이 바뀌었어요. 지금 앞은 ${label(q)}', A 이름도 ${label(q)}, A 탭으로 알린 그 친구의 창`,
+        arrived && (await trip.seen()).ended === `${label(p)} 앞에 도착` && stayed && shifted && named === 1 && opened,
+        { arrived, hero, stayed, shifted, named, opened });
     }
   } finally {
     await context.close();
