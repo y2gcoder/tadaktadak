@@ -14,7 +14,7 @@ const objects = {
   window: { title: "창문", description: "창 너머로 눈 덮인 나무와 작은 달이 보인다." },
   tree: { title: "트리", description: "초록 가지 사이로 작은 장식들이 반짝인다." },
   fireplace: { title: "벽난로", description: "장작이 타닥타닥 타고 있다. 손을 가까이 대니 따뜻하다." },
-  gifts: { title: "선물", description: "트리 옆에 리본을 두른 선물 자리가 있다." },
+  gifts: { title: "선물", description: "트리 아래에 리본을 두른 선물 자리가 있다." },
   plant: { title: "화분", description: "잎이 반들반들한 화분이다. 한겨울에도 초록빛이 그대로다." },
   armchair: { title: "안락의자", description: "푹신한 안락의자다. 한번 앉으면 일어나기 싫어질 것 같다." },
   sofa: { title: "소파", description: "벽난로 쪽을 바라보는 소파다. 쿠션에 아직 온기가 남아 있다." },
@@ -40,7 +40,7 @@ export type LivingRoomProps = {
   // 트리 그림 위에 겹쳐 그릴 장식(#8)과, 트리 대화창의 "장식 달기" 동작.
   treeDecorations?: ReactNode;
   onDecorateTree?: () => void;
-  // 트리 옆 선물 자리(#25): 그림 위에 놓인 상자와, 선물 이름표·대화창의 문장과 동작.
+  // 트리 아래 선물 자리(#25): 그림 위에 놓인 상자와, 선물 이름표·대화창의 문장과 동작.
   giftBoxes?: ReactNode;
   // 액자 그림과, 캐릭터가 액자 앞에서 살펴보기를 누를 때 여는 동작.
   photoFrame?: ReactNode;
@@ -120,6 +120,7 @@ export function LivingRoom({
   const dialogTitleId = useId();
   const dialogDescriptionId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const motion = useRoomMotion();
   // 방 정원이 6명이라 모든 참여자의 양말이 선반에 걸린다.
@@ -169,7 +170,12 @@ export function LivingRoom({
   useLayoutEffect(() => {
     const panel = dialog.current;
     if (!panel) return;
-    if (selection && hasDetails && !panel.open) panel.showModal();
+    if (selection && hasDetails && !panel.open) {
+      panel.showModal();
+      // 나가기는 방을 떠나는 동작이라 처음 초점을 덜 파괴적인 닫기에 둔다(WAI-ARIA APG 대화창 패턴).
+      // Enter·Space를 한 번 더 눌러도 방에 남는다. 다른 대화창은 첫 동작 버튼에 초점이 간다.
+      if ("object" in selection && selection.object === "exit") closeButton.current?.focus();
+    }
     if (!hasDetails && panel.open) panel.close();
   }, [selection, hasDetails]);
 
@@ -425,7 +431,7 @@ export function LivingRoom({
             </button>
           ))}
           <form method="dialog">
-            <button type="submit">닫기</button>
+            <button ref={closeButton} type="submit">닫기</button>
           </form>
         </div>
       </dialog>
