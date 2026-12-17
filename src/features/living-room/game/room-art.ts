@@ -500,9 +500,9 @@ function plant(): Pixel[] {
   ];
 }
 
-// 안락의자(32×26): 이쪽(아래)을 보고 앉는 의자. 위가 둥근 등받이(누빔 단추), 기대 놓인 장미색 쿠션,
-// 둥글게 말린 양 팔걸이(앞면에 소용돌이), 도톰한 방석(윗면·앞면), 받침과 다리.
-// o: 윤곽, H·L·M·D·E: 천(밝은 쪽부터), p·q·Q·R: 쿠션.
+// 안락의자(32×26): 이쪽(아래)을 보고 앉는 의자. 위가 둥근 등받이(세로 골 누빔),
+// 둥글게 말린 양 팔걸이(앞면에 소용돌이), 도톰한 방석(윗면·앞면), 받침, 받침 아래 나무 다리 둘.
+// o: 윤곽, H·L·M·D·E: 천(밝은 쪽부터), K·k·d: 다리(밝은 쪽부터).
 const ARMCHAIR = [
   "........oooHHHHHHHHHHooo........",
   ".......oHHHHHHHHHHHHHHHHo.......",
@@ -524,12 +524,12 @@ const ARMCHAIR = [
   "oMMMMMMMEDDDDDDDDDDDDDDEDDDDDDDo",
   "oDMMMMMDEMMMMMMMMMMMMMMEEDDDDDEo",
   ".oMMMMMEMMMMMMMMMMMMMMDDEDDDDDo.",
-  ".oDDMDDEEMMMMMMMMMMMMDDEEEEDEEo.",
   ".oEEDEEDDEEEEEEEEEEEEEEDDEEEEEo.",
   "..oEEEEEEEEEEEEEEEEEEEEEEEEEEo..",
-  "...oooooooooooooooooooooooooo...",
-  "................................",
-  "................................",
+  "...oKkdooooooooooooooooooKkdo...",
+  "...oKkdo................oKkdo...",
+  "...oKkdo................oKkdo...",
+  "....ooo..................ooo....",
 ];
 function armchair(): Pixel[] {
   const [x, y] = px(FIXTURES.armchair);
@@ -537,7 +537,7 @@ function armchair(): Pixel[] {
     castShadow(x + 1, y + 2, 30, 13),
     ...sprite(ARMCHAIR, {
       o: INK, H: TEAL.hi, L: TEAL.light, M: TEAL.mid, D: TEAL.dark, E: TEAL.deep,
-      p: ROSE.hi, q: ROSE.light, Q: ROSE.mid, R: ROSE.dark,
+      K: WOOD.light, k: WOOD.mid, d: WOOD.deep,
     }, x, y - 10),
   ];
 }
