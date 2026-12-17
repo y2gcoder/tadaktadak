@@ -1,4 +1,4 @@
-// 장식 픽셀 그림. 모양은 5×5 마스크이고, 둘레 1px 테두리를 붙여 7×7로 그린다.
+// 장식 픽셀 그림. 꾸미기 창은 5×5 마스크에 둘레 1px 테두리를 붙인 7×7, 거실 지도의 트리는 테두리까지 그린 5×5다.
 // 색은 단 사람의 양말 색(거실 stockings.png와 같은 값)이라 누가 단 장식인지 알 수 있다.
 import type { DecorationKind } from "../../../shared/decorations.ts";
 
@@ -31,10 +31,11 @@ const HIGHLIGHT = "#fff0d5";
 export type Pixel = { x: number; y: number; tone: "fill" | "shade" | "highlight" | "outline" };
 
 function buildPixels(mask: string[]): Pixel[] {
+  const size = mask.length + 2;
   const filled = (x: number, y: number) => mask[y - 1]?.[x - 1] !== undefined && mask[y - 1]![x - 1] !== ".";
   const pixels: Pixel[] = [];
-  for (let y = 0; y < SPRITE_SIZE; y++) {
-    for (let x = 0; x < SPRITE_SIZE; x++) {
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
       const cell = mask[y - 1]?.[x - 1];
       if (cell && cell !== ".") {
         pixels.push({ x, y, tone: cell === "H" ? "highlight" : cell === "S" ? "shade" : "fill" });
@@ -52,6 +53,37 @@ export const SPRITES: Record<DecorationKind, Pixel[]> = {
   bell: buildPixels(masks.bell),
   heart: buildPixels(masks.heart),
 };
+
+// 거실 지도의 트리에 다는 작은 그림(테두리까지 그린 5×5). 지도 1픽셀이 장식 좌표 1이라 휴대폰에서 한 그림이 12px쯤이다.
+// 촘촘히 달려도 실루엣만으로 갈리게 했다. 방울은 둥글게 꽉 차고, 별은 마름모 꼴 네 갈래에 가운데가 반짝이고,
+// 종은 위가 뾰족하고 아래 테두리가 넓게 퍼지며 그 가운데로 추(그늘색)가 나오고, 하트는 위가 패고 아래가 뾰족하다.
+// o: 테두리, F: 바탕, S: 그늘, H: 반짝임
+export const MAP_SPRITE_SIZE = 5;
+const mapGrids: Record<DecorationKind, string[]> = {
+  ball: [".ooo.", "oHFFo", "oFFFo", "oFSSo", ".ooo."],
+  star: ["..o..", ".oFo.", "oFHFo", ".oFo.", "..o.."],
+  bell: ["..o..", ".oHo.", "oFFFo", "oFFSo", "ooSoo"],
+  heart: [".o.o.", "oHoFo", "oFFFo", ".oSo.", "..o.."],
+};
+const GRID_TONES: Record<string, Pixel["tone"]> = { o: "outline", F: "fill", S: "shade", H: "highlight" };
+const gridPixels = (rows: string[]): Pixel[] =>
+  rows.flatMap((row, y) => [...row].flatMap((cell, x) => (cell === "." ? [] : [{ x, y, tone: GRID_TONES[cell]! }])));
+export const MAP_SPRITES: Record<DecorationKind, Pixel[]> = {
+  ball: gridPixels(mapGrids.ball),
+  star: gridPixels(mapGrids.star),
+  bell: gridPixels(mapGrids.bell),
+  heart: gridPixels(mapGrids.heart),
+};
+
+const TONES: Pixel["tone"][] = ["outline", "fill", "shade", "highlight"];
+
+// 같은 색 픽셀을 path 하나로 묶는다. (x, y)는 그림 왼쪽 위가 놓일 자리다.
+export function spritePaths(pixels: readonly Pixel[], palette: Palette, x = 0, y = 0): Array<{ fill: string; d: string }> {
+  return TONES.flatMap((tone) => {
+    const d = pixels.filter((p) => p.tone === tone).map((p) => `M${x + p.x} ${y + p.y}h1v1h-1z`).join("");
+    return d ? [{ fill: toneColor(tone, palette), d }] : [];
+  });
+}
 
 export function toneColor(tone: Pixel["tone"], palette: Palette): string {
   switch (tone) {

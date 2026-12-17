@@ -4,6 +4,7 @@ import type { Photo } from "../../../shared/photos";
 import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
 import { matchRoomPath, navigate, roomPath } from "../../lib/router";
+import { useOpening } from "../../lib/useOpening";
 import { CardComposer } from "../cards/CardComposer";
 import { CardInbox } from "../cards/CardInbox";
 import { useTreeDecorations } from "../decorations/TreeDecorations";
@@ -13,13 +14,13 @@ import { GiftShelf } from "../gifts/GiftShelf";
 import { useGifts } from "../gifts/useGifts";
 import { LivingRoom } from "../living-room/LivingRoom";
 import { PhotoFrame } from "../photos/PhotoFrame";
-import { consumeFreshEntry } from "../reentry/fresh-entry";
+import { consumeFreshEntry, isFreshEntry } from "../reentry/fresh-entry";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { ReentryForm } from "../reentry/ReentryForm";
 import { CopyCodeButton } from "./CopyCodeButton";
 import { InviteLinkActions } from "./InviteLinkActions";
 import { RoomManagementDialog, type ManagementAction } from "./RoomManagementDialog";
-import { RoomDoorLink, RoomMenu, RoomPanel, type RoomPanelKind } from "./RoomMenu";
+import { leaveRoom, RoomDoorLink, RoomMenu, RoomPanel, type RoomPanelKind } from "./RoomMenu";
 
 type Load = { state: "loading" } | { state: "ready"; room: RoomState } | { state: "denied" } | { state: "error" };
 const ROOM_POLL_MS = 3000;
@@ -155,14 +156,17 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
   const [codeNotice, setCodeNotice] = useState("");
   const [participantNotice, setParticipantNotice] = useState("");
   const participantsTitle = useRef<HTMLHeadingElement>(null);
-  const [recipientId, setRecipientId] = useState<string | null>(null);
-  const [readingCards, setReadingCards] = useState(false);
-  const recipient = participants.find(({ id }) => id === recipientId);
+  // A가 여는 화면은 열 때마다 새로 그린다(useOpening). 카드 쓰기 창은 쓰던 글이 다른 받는 사람에게 넘어가지도 않는다.
+  const composer = useOpening<string>();
+  const inbox = useOpening();
+  const recipient = participants.find(({ id }) => id === composer.opened?.value);
   const tree = useTreeDecorations({ roomId: room.id, meId: me.id, participants });
   const gifts = useGifts(room.id);
-  const [giftView, setGiftView] = useState<"compose" | "shelf" | null>(null);
+  const giftView = useOpening<"compose" | "shelf">();
+  const photo = useOpening();
   const [panel, setPanel] = useState<RoomPanelKind | null>(null);
-  const [welcome, setWelcome] = useState<"open" | "dismissed" | null>(null);
+  // 첫 렌더부터 환영창 여부를 알아야 거실 조작 안내가 환영창보다 먼저 뜨지 않는다.
+  const [welcome, setWelcome] = useState<"open" | "dismissed" | null>(() => (isFreshEntry(room.id, me.id) ? "open" : null));
   const welcomeDescription = useId();
   const roomTitle = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
@@ -214,35 +218,55 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
         name="겨울 거실"
         titleRef={roomTitle}
         titleAside={<RoomDoorLink />}
+        onLeave={leaveRoom}
+        guideOnHold={welcome === "open"}
         menu={<RoomMenu participantCount={participants.length} onOpen={openPanel} />}
-        hint={welcome === "dismissed" ? "트리를 눌러 장식을 달아보세요." : undefined}
+        hint={welcome === "dismissed" ? "트리 앞에 서서 A를 눌러 장식을 달아보세요." : undefined}
         participants={participants}
         currentParticipantId={me.id}
-        photoFrame={<PhotoFrame roomId={room.id} photos={state.photos ?? []} me={me} participants={participants} onChange={onPhotosChange} />}
-        onWriteCard={setRecipientId}
+        photoFrame={
+          <PhotoFrame
+            roomId={room.id}
+            photos={state.photos ?? []}
+            me={me}
+            participants={participants}
+            opening={photo.opened?.key ?? null}
+            onChange={onPhotosChange}
+            onClose={photo.close}
+          />
+        }
+        onOpenPhoto={() => photo.open(true)}
+        onWriteCard={composer.open}
         treeDecorations={tree.layer}
         onDecorateTree={tree.open}
-        onReadCards={() => setReadingCards(true)}
+        onReadCards={() => inbox.open(true)}
         giftBoxes={<GiftBoxes ids={gifts.gifts?.gifts.map(({ id }) => id) ?? null} />}
         gifts={giftObject(gifts.gifts, {
-          leave: () => setGiftView("compose"),
-          open: () => setGiftView("shelf"),
+          leave: () => giftView.open("compose"),
+          open: () => giftView.open("shelf"),
         })}
       />
-      {giftView === "compose" && (
+      {giftView.opened?.value === "compose" && (
         <GiftComposer
+          key={giftView.opened.key}
           roomId={room.id}
           opened={gifts.gifts?.open ?? false}
           onSent={(gift) => gifts.addLocal({ ...gift, from: { id: me.id, name: me.name } })}
-          onClose={() => setGiftView(null)}
+          onClose={giftView.close}
         />
       )}
-      {giftView === "shelf" && (
-        <GiftShelf gifts={gifts.gifts} participants={participants} onRefresh={gifts.refresh} onClose={() => setGiftView(null)} />
+      {giftView.opened?.value === "shelf" && (
+        <GiftShelf
+          key={giftView.opened.key}
+          gifts={gifts.gifts}
+          participants={participants}
+          onRefresh={gifts.refresh}
+          onClose={giftView.close}
+        />
       )}
-      {recipient && <CardComposer roomId={room.id} recipient={recipient} onClose={() => setRecipientId(null)} />}
+      {recipient && <CardComposer key={composer.opened?.key} roomId={room.id} recipient={recipient} onClose={composer.close} />}
       {tree.editor}
-      {readingCards && <CardInbox roomId={room.id} participants={participants} onClose={() => setReadingCards(false)} />}
+      {inbox.opened && <CardInbox key={inbox.opened.key} roomId={room.id} participants={participants} onClose={inbox.close} />}
 
       {welcome === "open" && (
         <RoomPanel
@@ -329,7 +353,7 @@ function giftObject(gifts: GiftsResponse | null, run: { leave: () => void; open:
   if (!gifts?.open && count === 0) {
     return {
       label: "선물",
-      description: "트리 아래에 리본으로 묶인 선물이 놓여 있다. 짧은 글을 담아 남긴 선물은 12월 25일 0시(한국 시간)에 방의 모두가 함께 연다.",
+      description: "트리 아래 선물 자리가 아직 비어 있다. 짧은 글을 담아 선물을 남기면 12월 25일 0시(한국 시간)에 방의 모두가 함께 연다.",
       actions: [leave],
     };
   }

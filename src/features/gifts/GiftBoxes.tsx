@@ -1,15 +1,16 @@
 import { useRef } from "react";
 import { GiftBox, GIFT_BOX_SIZE } from "./GiftBox";
 
-// 거실 그림(128×144) 픽셀 단위로, 그림 속 선물 앞 바닥에 새 상자를 놓을 자리(상자 왼쪽 위). 선물 이름표는 선물 위쪽에 둬 상자를 가리지 않는다.
-// 넘치는 상자는 선물 이름표의 개수로만 알린다.
+// 선물 깔개 위 자리(48×18 지도 픽셀) 안에서 상자를 놓을 곳(상자 왼쪽 위). 앞줄 가운데부터 채우고 뒷줄로 간다.
+// 8픽셀 상자 여섯이 너비 48을 꽉 채우므로 뒷줄은 앞줄과 같은 칸에 놓는다(엇갈리면 상자끼리 겹친다).
+// 12개를 넘는 상자는 선물 이름표의 개수로만 알린다.
 const SLOTS = [
-  [82, 132], [100, 132], [91, 131], [73, 131], [109, 131], [118, 132], [64, 132], [70, 121],
-  [55, 132], [61, 121], [52, 122], [43, 121],
+  [16, 10], [24, 10], [8, 10], [32, 10], [0, 10], [40, 10],
+  [16, 2], [24, 2], [8, 2], [32, 2], [0, 2], [40, 2],
 ] as const;
-const SCENE = { width: 128, height: 144 } as const;
+const AREA = { width: 48, height: 18 } as const;
 
-// 거실 그림 위에 남긴 선물 상자를 그린다. 누르는 것은 선물 버튼이 받는다. 공개 전에는 보낸 사람을 모르므로 색은 상자 ID로만 고른다.
+// 거실 지도의 선물 깔개 위에 남긴 선물 상자를 그린다. LivingRoom이 선물 자리에 얹는다. 상자는 누를 수 없고, 선물은 캐릭터가 앞에서 A로 연다. 공개 전에는 보낸 사람을 모르므로 색은 상자 ID로만 고른다.
 // 처음 읽은 뒤 새로 놓인 상자(내가 방금 남긴 것, 열린 거실에서 다른 사람이 남긴 것)는 떨어지는 움직임으로 알아볼 수 있다.
 export function GiftBoxes({ ids }: { ids: readonly string[] | null }) {
   const initial = useRef<Set<string> | null>(null);
@@ -26,10 +27,10 @@ export function GiftBoxes({ ids }: { ids: readonly string[] | null }) {
             className="gift-boxes__box"
             fresh={!initial.current?.has(id)}
             style={{
-              left: `${(x / SCENE.width) * 100}%`,
-              top: `${(y / SCENE.height) * 100}%`,
-              width: `${(GIFT_BOX_SIZE / SCENE.width) * 100}%`,
-              height: `${(GIFT_BOX_SIZE / SCENE.height) * 100}%`,
+              left: `${(x / AREA.width) * 100}%`,
+              top: `${(y / AREA.height) * 100}%`,
+              width: `${(GIFT_BOX_SIZE / AREA.width) * 100}%`,
+              height: `${(GIFT_BOX_SIZE / AREA.height) * 100}%`,
             }}
           />
         );

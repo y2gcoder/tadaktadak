@@ -3,6 +3,7 @@
 // 대상은 clock.sh start로 띄운 scripts/clock-server.mjs다. 이 스크립트가 clock-file을 공개 1분 전으로 두고, 마감 단계에서만 정각으로 바꾼다(임시 파일에 쓰고 rename).
 // Chrome(CHROME_PATH, 없으면 PATH의 google-chrome·chromium 등)을 헤드리스로 띄우고 쿠키 저장소가 분리된 컨텍스트 둘(방장·친구)을
 // 390×844·320×568에서 각각 터치(탭)와 키보드(Tab·Enter)로 조종한다. 방 만들기·입장은 페이지 안 fetch로 한다(입장 화면은 card-browsers.mjs가 본다).
+// 거실은 걷는 지도다(#111). 처음 뜨는 조작 안내를 닫고, 터치는 패드를 탭해 걷고 A를 탭하며, 키보드는 방향키로 걷고 Space로 살펴본다.
 // 크기·입력 방식마다: 카드 — 빈 글·501자 거절 → 받는 사람·여는 시각을 보고 '카드 보내기' → 완료 → 한 장 더(응답 유실 → 글 보존 → 다시 보내기 한 번만 저장)
 //   → 정각에 보내기(마감 문구·글 보존·버튼 비활성·화면 안) → 공개 뒤 친구가 받은 카드 2장.
 //   선물 — 아이템 미선택·201자 거절 → 공개 대상·시각을 보고 '트리 아래에 놓기' → 상대 거실 4초 안 → 하나 더(응답 유실 → 글 보존 → 한 번만 저장) → 상자 2개.
@@ -15,6 +16,7 @@ import { spawn } from "node:child_process";
 import { accessSync, constants, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { createRoomMap, GUIDE_TITLE, PAD, spotOf, stockingOf, walkTo } from "./game-room.mjs";
 
 const [base, clockFile, evidence] = process.argv.slice(2);
 if (!base || !clockFile || !evidence) {
@@ -44,6 +46,9 @@ function findOnPath(names) {
 const PRE = "2026-12-24T14:59:00.000Z";
 const OPEN = "2026-12-24T15:00:00.000Z";
 const PORT = Number(process.env.CDP_PORT ?? 9336);
+// 두 사람 방이라 선반에 양말이 둘이다. 어느 칸이 친구 것인지는 방 상태의 참여자 순서로 찾는다.
+const MAP = createRoomMap(2);
+const ARROWS = { up: ["ArrowUp", 38], down: ["ArrowDown", 40], left: ["ArrowLeft", 37], right: ["ArrowRight", 39] };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function setClock(value) {
   const next = join(dirname(clockFile), ".clock.compose-browsers");
@@ -135,6 +140,25 @@ class Page {
     await this.tap(`(() => { const s = [...document.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent.trim() === ${JSON.stringify(sectionTitle)}); const l = s && [...s.querySelectorAll("label")].find((l) => l.textContent.trim() === ${JSON.stringify(label)}); return l && document.getElementById(l.htmlFor); })()`, `${sectionTitle} › ${label}`);
     await this.send("Input.insertText", { text });
   }
+  async key(name, code, text) {
+    const k = { key: name, code: name === " " ? "Space" : name, windowsVirtualKeyCode: code };
+    await this.send("Input.dispatchKeyEvent", { type: "keyDown", ...k, ...(text ? { text } : {}) });
+    await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...k });
+  }
+  // 걷기 손잡이(game-room.mjs의 walkTo에 넘긴다). 터치는 패드 버튼을 탭하고, 키보드는 방향키를 누른다.
+  driver(mode) {
+    return {
+      hero: () => this.eval(`(() => { const h = document.querySelector(".winter-room__hero"); const [x, y] = h.dataset.tile.split(",").map(Number); return { x, y, facing: h.dataset.facing }; })()`),
+      press: (direction) => mode === "touch" ? this.tapLabel(PAD[direction]) : this.key(...ARROWS[direction]),
+    };
+  }
+  // 물건 앞까지 걸어가 A 버튼 이름이 name인지 보고 A를 누른다(터치는 A 탭, 키보드는 Space).
+  async examine(target, name, mode) {
+    await walkTo(this.driver(mode), MAP, spotOf(MAP, target));
+    await this.waitFor(`document.querySelector(".winter-room__examine-caption")?.textContent.trim() === ${JSON.stringify(`살펴보기 · ${name}`)}`);
+    if (mode === "touch") await this.tap(`document.querySelector(".winter-room__examine")`, "A");
+    else await this.key(" ", 32, " ");
+  }
   dialogTitle() {
     return this.eval(`document.querySelector("dialog[open] h2")?.textContent.trim() ?? null`);
   }
@@ -216,14 +240,19 @@ async function scenario(cdp, width, height, mode) {
   await friend.eval(`fetch("/api/rooms/join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: "${room.room.code}", name: "친구" }) }).then((r) => r.json())`);
   await owner.goto(`${base}/rooms/${roomId}`);
   await friend.goto(`${base}/rooms/${roomId}`);
-  await owner.waitFor(`!!document.querySelector('button[aria-label="친구의 양말"]')`);
-  await friend.waitFor(`!!document.querySelector('button[aria-label="친구의 양말 (나)"]')`);
+  // 새 브라우저라 거실 조작 안내가 한 번 뜬다. 초점이 '알겠어요'에 있으니 터치는 탭, 키보드는 Enter로 닫는다.
+  for (const [page, how] of [[owner, mode], [friend, "touch"]]) {
+    await page.waitTitle(GUIDE_TITLE);
+    if (how === "touch") await page.tapButton("알겠어요");
+    else {
+      await page.waitFor(`document.activeElement?.textContent.trim() === "알겠어요"`);
+      await page.key("Enter", 13, "\r");
+    }
+    await page.waitFor(`!document.querySelector("dialog[open]")`);
+  }
 
   // 작성 창의 버튼 누르기: 터치는 탭, 키보드는 Tab으로 초점을 옮긴 뒤 Enter.
-  async function key(name, code, text) {
-    await owner.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name === " " ? "Space" : name, windowsVirtualKeyCode: code, ...(text ? { text } : {}) });
-    await owner.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: name === " " ? "Space" : name, windowsVirtualKeyCode: code });
-  }
+  const key = (name, code, text) => owner.key(name, code, text);
   async function focusBy(test, what) {
     for (let i = 0; i < 12; i++) {
       if (await owner.eval(`(() => { const e = document.activeElement; return !!e && (${test}); })()`)) return;
@@ -338,7 +367,8 @@ async function scenario(cdp, width, height, mode) {
   }
 
   // ── 카드 ──
-  await owner.tapLabel("친구의 양말");
+  const { participants } = await owner.eval(`fetch("/api/rooms/${roomId}").then((r) => r.json())`);
+  await owner.examine(stockingOf(participants, "친구"), "친구의 양말", mode);
   await owner.waitTitle("카드 쓰기");
   const card = await owner.eval(`(() => { const d = document.querySelector("dialog[open]"); return { summary: d.querySelector(".card-composer__summary")?.textContent ?? "", buttons: [...d.querySelectorAll("button")].map((b) => b.textContent.trim()), described: d.querySelector("button[type=submit]")?.getAttribute("aria-describedby") === d.querySelector(".card-composer__summary")?.id }; })()`);
   check(`${tag}: 카드 쓰기 창 — 버튼 위 요약에 받는 사람·여는 시각, '카드 보내기'·'닫기'만, 버튼이 요약을 읽어 줌`,
@@ -405,8 +435,10 @@ async function scenario(cdp, width, height, mode) {
   await sleep(4000);
 
   // ── 선물 ──
-  const label = (page) => page.eval(`document.querySelector(".winter-room__object--gifts")?.textContent.trim()`);
-  await owner.tap(`document.querySelector(".winter-room__object--gifts")`, "선물");
+  // 선물 이름표는 선물 앞에 섰을 때 A 버튼에 붙는 이름이다. 친구는 미리 선물 앞에 서서 이름표가 바뀌는지 본다.
+  const label = (page) => page.eval(`document.querySelector(".winter-room__examine-caption")?.textContent.trim().replace(/^살펴보기 · /, "")`);
+  await walkTo(friend.driver("touch"), MAP, spotOf(MAP, "gifts"));
+  await owner.examine("gifts", "선물", mode);
   await owner.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
   await owner.tapButton("선물 남기기", ".winter-room__dialog[open]");
   await owner.waitTitle("선물 남기기");
@@ -437,7 +469,7 @@ async function scenario(cdp, width, height, mode) {
   await press("트리 아래에 놓기");
   await owner.waitTitle("선물을 놓았어요");
   const t0 = Date.now();
-  await friend.waitFor(`document.querySelector(".winter-room__object--gifts")?.textContent.trim() === "선물 1개"`, 4000);
+  await friend.waitFor(`document.querySelector(".winter-room__examine-caption")?.textContent.trim() === "살펴보기 · 선물 1개"`, 4000);
   await shot("gift-left");
   check(`${tag}: 트리 아래에 놓기 → '선물을 놓았어요', 친구 거실 4초 안 '선물 1개'`, true, { ms: Date.now() - t0 });
 
@@ -456,7 +488,7 @@ async function scenario(cdp, width, height, mode) {
   check(`${tag}: 선물 응답 유실 오류가 남은 채로 키보드 근사(${gLostKb.opened.visible}) — 입력란·커서·버튼·오류 문구 보이고 누를 수 있음`, gLostKb.ok, gLostKb);
   await press("트리 아래에 놓기");
   await owner.waitTitle("선물을 놓았어요");
-  await friend.waitFor(`document.querySelector(".winter-room__object--gifts")?.textContent.trim() === "선물 2개"`, 4000);
+  await friend.waitFor(`document.querySelector(".winter-room__examine-caption")?.textContent.trim() === "살펴보기 · 선물 2개"`, 4000);
   const gifts = await friend.eval(`fetch("/api/rooms/${roomId}/gifts").then((r) => r.json())`);
   check(`${tag}: 하나 더 남기기 → 응답 유실 안내·아이템과 글 유지 → 다시 놓기 → 상자 2개(중복 없음)`,
     gKept && (gifts.gifts ?? []).length === 2 && (await label(owner)) === "선물 2개", { gifts: gifts.gifts?.length });

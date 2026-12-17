@@ -14,13 +14,15 @@ import {
   DECORATION_KINDS,
   DECORATIONS_PER_PARTICIPANT,
   isOnTree,
+  TREE_AREA,
   TREE_BOUNDS,
   type Decoration,
   type DecorationKind,
 } from "../../../shared/decorations.ts";
+import { useOpening } from "../../lib/useOpening.ts";
 import winterRoom from "../living-room/assets/winter-room.png";
 import { DecorationSprite } from "./DecorationSprite.tsx";
-import { KIND_LABELS, paletteFor } from "./sprites.ts";
+import { KIND_LABELS, MAP_SPRITE_SIZE, MAP_SPRITES, paletteFor, spritePaths } from "./sprites.ts";
 import type { NoticeKind, SyncSnapshot } from "./sync.ts";
 import { useDecorationSync } from "./useDecorationSync.ts";
 import "./decorations.css";
@@ -46,7 +48,7 @@ export function useTreeDecorations({
   participants: readonly Participant[];
 }): { layer: ReactNode; editor: ReactNode; open: () => void } {
   const { sync, snapshot } = useDecorationSync(roomId);
-  const [editing, setEditing] = useState(false);
+  const editing = useOpening();
   const participantIds = participants.map((p) => p.id);
   const visibleSnapshot = {
     ...snapshot,
@@ -57,8 +59,9 @@ export function useTreeDecorations({
     layer: <SceneLayer snapshot={visibleSnapshot} participantIds={participantIds} />,
     editor: (
       <TreeEditor
-        open={editing}
-        onClose={() => setEditing(false)}
+        key={editing.opened?.key}
+        open={editing.opened !== null}
+        onClose={editing.close}
         snapshot={visibleSnapshot}
         meId={meId}
         participantIds={participantIds}
@@ -68,31 +71,32 @@ export function useTreeDecorations({
         onDismissNotice={() => sync.dismissNotice()}
       />
     ),
-    open: () => setEditing(true),
+    open: () => editing.open(true),
   };
 }
 
-// 거실 그림 위에 장식을 그린다. 누르는 것은 트리 버튼이 받는다.
+// 거실 지도의 트리 위에 장식을 종류마다 다른 5×5 그림(단 사람의 양말 색, 어두운 테두리)으로 그린다. LivingRoom이 트리 자리(TREE_AREA)에 얹는다.
+const MAP_HALF = Math.floor(MAP_SPRITE_SIZE / 2);
 function SceneLayer({ snapshot, participantIds }: { snapshot: SyncSnapshot; participantIds: readonly string[] }) {
   return (
     <>
-      <div
+      <svg
         className="tree-decorations"
+        viewBox={`${TREE_AREA.x} ${TREE_AREA.y} ${TREE_AREA.width} ${TREE_AREA.height}`}
+        shapeRendering="crispEdges"
         aria-hidden="true"
+        focusable="false"
         data-count={snapshot.decorations.length}
         data-synced-at={snapshot.lastSyncedAt ?? undefined}
       >
         {snapshot.decorations.map((d) => (
-          <DecorationSprite
-            key={d.id}
-            kind={d.kind}
-            palette={paletteFor(d.participantId, participantIds)}
-            className="tree-decorations__item"
-            style={placeStyle(d, { x: 0, y: 0, ...SCENE })}
-            decorationId={d.id}
-          />
+          <g key={d.id} className="tree-decorations__item" data-decoration-id={d.id} data-kind={d.kind}>
+            {spritePaths(MAP_SPRITES[d.kind], paletteFor(d.participantId, participantIds), d.x - MAP_HALF, d.y - MAP_HALF).map(({ fill, d: path }) => (
+              <path key={fill} d={path} fill={fill} />
+            ))}
+          </g>
         ))}
-      </div>
+      </svg>
       {snapshot.connection === "retrying" && (
         <p className="tree-decorations__status" role="status">
           장식을 다시 불러오는 중…
@@ -174,7 +178,7 @@ function TreeEditor({
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
-  const nudgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nudge = useRef<{ id: string; at: Position; timer: ReturnType<typeof setTimeout> } | null>(null);
   const [tool, setTool] = useState<DecorationKind | null>("ball");
   const [placingNext, setPlacingNext] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -202,9 +206,27 @@ function TreeEditor({
     if (selectedId && !selected) setSelectedId(null);
   }, [selectedId, selected]);
 
-  useEffect(() => () => {
-    if (nudgeTimer.current) clearTimeout(nudgeTimer.current);
-  }, []);
+  // 방향키로 옮긴 자리는 멈춘 뒤 저장한다. 그 전에 같은 장식을 다시 옮기거나 떼면(superseding) 그 동작이 대신하고,
+  // 창을 닫거나(창이 떼어진다) 다른 장식을 만지면 기다리지 않고 바로 저장한다.
+  function endNudge(superseding?: string) {
+    const pending = nudge.current;
+    if (!pending) return;
+    nudge.current = null;
+    clearTimeout(pending.timer);
+    setDrag((current) => (current?.id === pending.id && current.pointerId === null ? null : current));
+    if (pending.id !== superseding) onMove(pending.id, pending.at.x, pending.at.y);
+  }
+  useEffect(() => () => endNudge(), []);
+
+  function move(id: string, x: number, y: number) {
+    endNudge(id);
+    onMove(id, x, y);
+  }
+
+  function remove(id: string) {
+    endNudge(id);
+    onRemove(id);
+  }
 
   function toScene(clientX: number, clientY: number) {
     const rect = canvas.current!.getBoundingClientRect();
@@ -226,7 +248,7 @@ function TreeEditor({
       return;
     }
     if (selected) {
-      onMove(selected.id, point.x, point.y);
+      move(selected.id, point.x, point.y);
       say(`${withObject(KIND_LABELS[selected.kind])} 옮겼어요.`);
       return;
     }
@@ -275,10 +297,15 @@ function TreeEditor({
     if (!d) return;
     event.preventDefault();
     button.focus({ preventScroll: true });
+    // 방향키로 옮기던 장식을 잡으면 옮긴 자리에서 끌기 시작하고, 저장은 손을 뗄 때 정한다.
+    const pending = nudge.current;
+    if (pending?.id === d.id) clearTimeout(pending.timer);
+    else endNudge();
+    const from = pending?.id === d.id ? pending.at : d;
     const press = toScene(event.clientX, event.clientY);
-    const offset = { x: d.x - press.x, y: d.y - press.y };
+    const offset = { x: from.x - press.x, y: from.y - press.y };
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDrag({ id: d.id, x: d.x, y: d.y, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, offset, moved: false });
+    setDrag({ id: d.id, ...from, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, offset, moved: false });
   }
 
   function onItemPointerMove(event: PointerEvent<HTMLButtonElement>) {
@@ -293,11 +320,12 @@ function TreeEditor({
     if (!drag || drag.pointerId !== event.pointerId) return;
     setDrag(null);
     if (drag.moved) {
-      onMove(drag.id, drag.x, drag.y);
+      move(drag.id, drag.x, drag.y);
       setSelectedId(drag.id);
       setTool(null);
       say("옮겼어요.");
     } else {
+      endNudge();
       select(selectedId === drag.id ? null : drag.id);
     }
   }
@@ -307,25 +335,23 @@ function TreeEditor({
     const step: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
-      onRemove(d.id);
+      remove(d.id);
       select(null);
       return;
     }
     const delta = step[event.key];
     if (!delta) return;
     event.preventDefault();
-    const from = drag?.id === d.id ? drag : d;
+    const pending = nudge.current;
+    if (pending?.id === d.id) clearTimeout(pending.timer);
+    else endNudge();
+    const from = pending?.id === d.id ? pending.at : d;
     const next = clampToTree(from.x + delta[0], from.y + delta[1]);
     setDrag({ id: d.id, ...next, pointerId: null, startX: 0, startY: 0, offset: { x: 0, y: 0 }, moved: true });
     setSelectedId(d.id);
     setTool(null);
     setPlacingNext(false);
-    if (nudgeTimer.current) clearTimeout(nudgeTimer.current);
-    nudgeTimer.current = setTimeout(() => {
-      nudgeTimer.current = null;
-      setDrag(null);
-      onMove(d.id, next.x, next.y);
-    }, NUDGE_SAVE_MS);
+    nudge.current = { id: d.id, at: next, timer: setTimeout(() => endNudge(), NUDGE_SAVE_MS) };
   }
 
   const message = snapshot.notice ? NOTICE_TEXT[snapshot.notice.kind] : hint;
@@ -410,7 +436,10 @@ function TreeEditor({
               onPointerDown={onItemPointerDown}
               onPointerMove={onItemPointerMove}
               onPointerUp={onItemPointerUp}
-              onPointerCancel={() => setDrag(null)}
+              onPointerCancel={() => {
+                endNudge();
+                setDrag(null);
+              }}
               onKeyDown={(event) => onItemKeyDown(event, d)}
             >
               {sprite}
@@ -450,7 +479,7 @@ function TreeEditor({
             className="tree-editor__danger"
             disabled={disabled}
             onClick={() => {
-              onRemove(selected.id);
+              remove(selected.id);
               select(null);
               setHint(`${withObject(KIND_LABELS[selected.kind])} 뗐어요.`);
             }}

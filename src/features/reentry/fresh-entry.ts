@@ -24,8 +24,13 @@ export function enterFreshRoom(roomId: string, participantId: string) {
   addEventListener("pagehide", clearFreshEntry, { signal: lifetime.signal });
 }
 
+// 첫 렌더에서 환영창을 열지 미리 본다. 신호는 consumeFreshEntry가 지운다.
+export function isFreshEntry(roomId: string, participantId: string): boolean {
+  return pending?.roomId === roomId && pending.participantId === participantId;
+}
+
 export function consumeFreshEntry(roomId: string, participantId: string): boolean {
-  const matches = pending?.roomId === roomId && pending.participantId === participantId;
+  const matches = isFreshEntry(roomId, participantId);
   clearFreshEntry();
   return matches;
 }

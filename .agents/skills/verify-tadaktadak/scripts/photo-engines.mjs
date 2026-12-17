@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { dismissWelcome } from "./dismiss-welcome.mjs";
+import { createRoomMap, dismissControlsGuide, examine, examineName, keyboardDriver, spotOf, touchDriver, walkTo } from "./game-room.mjs";
 import { setPhotoWriteStore, transferPhotoPage } from "../../../../scripts/lib/photo-storage.mjs";
 import { isPixelPhoto, readPhotoDetail, PHOTO_BYTES, PHOTO_DETAIL_TYPE, PHOTO_LIMIT, PHOTO_TYPE } from "../../../../shared/photos.ts";
 
@@ -19,7 +20,21 @@ const button = (page, name) => page.getByRole("button", { name, exact: true });
 const gallery = (page) => page.getByRole("dialog", { name: "사진 액자", exact: true });
 const preview = (page) => gallery(page).getByRole("img", { name: "걸기 전 픽셀 사진" });
 const credit = (page, name) => gallery(page).getByRole("img", { name: `${name} 님이 건 픽셀 사진` });
-const frame = (page) => button(page, "액자");
+// 거실 게임 화면(#111): 액자는 캐릭터가 액자 앞에 서서 A를 눌러 연다. 방장(터치)은 패드와 A를 탭하고,
+// 친구(키보드)는 Tab으로 A에 초점을 둔 채 방향키로 걷고 Space로 A를 누른다. 닫으면 초점이 A로 돌아온다.
+const MAP = createRoomMap(6);
+const INPUT = new WeakMap();
+const examineButton = (page) => button(page, examineName("액자"));
+const driver = (page, input = INPUT.get(page)) => (input === "touch" ? touchDriver(page) : keyboardDriver(page));
+async function openFrame(page, input = INPUT.get(page)) {
+  if (input === "keyboard") {
+    await page.locator(".winter-room__goto").focus();
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.locator(".winter-room__examine").evaluate((node) => node === document.activeElement), true, "Tab으로 A에 초점");
+  }
+  await examine(page, MAP, "photo", { input, name: "액자" });
+  await gallery(page).waitFor();
+}
 const file = (name, mimeType = "image/jpeg") => ({ name: `SYNTHETIC-ORIGINAL-${name}`, mimeType, buffer: readFileSync(join(samples, name)) });
 const dimensionsFile = (width, height) => ({ name: "SYNTHETIC-dimensions.svg", mimeType: "image/svg+xml",
   buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#342c46"/><circle cx="50%" cy="40%" r="25%" fill="#ffd592"/></svg>`),
@@ -120,7 +135,7 @@ async function choose(page, payload, tap) {
 async function closePhoto(page, tap) {
   await tap(button(gallery(page), "닫기"));
   await gallery(page).waitFor({ state: "hidden" });
-  assert.equal(await frame(page).evaluate((node) => node === document.activeElement), true);
+  assert.equal(await examineButton(page).evaluate((node) => node === document.activeElement), true);
 }
 
 async function makeRoom(page, guest) {
@@ -129,7 +144,8 @@ async function makeRoom(page, guest) {
   await create.getByLabel("방에서 쓸 이름").fill("겨울이");
   await button(create, "방 만들기").click();
   await dismissWelcome(page);
-  await frame(page).waitFor();
+  await dismissGuideOnce(page);
+  await page.locator(".winter-room__hero").waitFor();
   await button(page, "초대하기").click();
   const invite = page.getByRole("dialog", { name: "초대하기" });
   const code = (await invite.locator(".room-code").textContent()).replace(/\D/g, "");
@@ -142,20 +158,31 @@ async function makeRoom(page, guest) {
   await button(joinRoom, "들어가기").click();
   await guest.waitForURL(page.url());
   await dismissWelcome(guest);
+  await dismissGuideOnce(guest);
   await button(page, "참여자 2명").waitFor();
 }
 
-async function overlapsNeither(page) {
-  return frame(page).evaluate((node) => {
-    const a = node.getBoundingClientRect();
-    const scene = node.parentElement;
-    const neighbors = scene.querySelectorAll(".winter-room__object, .winter-room__stocking");
-    return a.width >= 44 && a.height >= 44 && a.top >= 0 && a.bottom <= innerHeight
-      && node.contains(document.elementFromPoint(a.x + a.width / 2, a.y + a.height / 2))
-      && [...neighbors].every((neighbor) => {
-        const b = neighbor.getBoundingClientRect();
-        return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
-      });
+// 이 브라우저(페이지)에서 거실을 처음 열 때만 뜨는 조작 안내를 닫는다.
+const guided = new WeakSet();
+async function dismissGuideOnce(page) {
+  if (guided.has(page)) return;
+  await dismissControlsGuide(page, (target) => target.click());
+  guided.add(page);
+}
+
+// 액자 앞 두 칸 모두에서 A가 '액자'를 가리키고, 그 자리에서 액자 그림(썸네일)이 화면 창 안에 글상자와 겹치지 않게 보이며 A가 44px 이상이다.
+async function frameInView(page) {
+  for (const spot of MAP.spots.filter((s) => s.target.kind === "object" && s.target.object === "photo")) {
+    await walkTo(driver(page), MAP, spot);
+    await examineButton(page).waitFor();
+  }
+  await page.waitForTimeout(300);
+  return page.evaluate(() => {
+    const box = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+    const a = box(".photo-frame"), view = box(".winter-room__viewport"), text = box(".winter-room__textbox"), act = box(".winter-room__examine");
+    const meets = (p, q) => p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom;
+    return a.width > 0 && a.left >= view.left && a.right <= view.right && a.top >= view.top && a.bottom <= view.bottom
+      && !(text && meets(a, text)) && act.width >= 44 && act.height >= 44 && act.top >= 0 && act.bottom <= innerHeight;
   });
 }
 
@@ -177,7 +204,7 @@ async function mixedStorage(owner, guest, touch, key, tag, { DB: db, PHOTO_DETAI
   ]);
 
   await owner.reload();
-  await touch(frame(owner));
+  await openFrame(owner);
   await choose(owner, dimensionsFile(128, 96), touch);
   const newDetail = await pixels(preview(owner));
   await touch(button(gallery(owner), "액자에 걸기"));
@@ -186,7 +213,7 @@ async function mixedStorage(owner, guest, touch, key, tag, { DB: db, PHOTO_DETAI
 
   const check = async (page, act, phase) => {
     await page.reload();
-    await act(frame(page));
+    await openFrame(page);
     const image = credit(page, "겨울이");
     await image.waitFor();
     assert.deepEqual(await dimensions(image), [128, 96]);
@@ -225,18 +252,18 @@ async function mixedStorage(owner, guest, touch, key, tag, { DB: db, PHOTO_DETAI
     await frameCanvas(guest).waitFor();
     assert.deepEqual(await pixels(frameCanvas(guest)), thumbnail);
     const detail = guest.waitForResponse((response) => response.url().endsWith("/detail"));
-    await key(frame(guest));
+    await openFrame(guest);
     assert.equal((await detail).status(), 503);
     await button(gallery(guest), "사진 다시 불러오기").waitFor();
     await shot(guest, tag + "-13-r2-detail-unavailable");
     await closePhoto(guest, key);
-    await key(button(guest, "트리"));
+    await examine(guest, MAP, "tree", { input: "keyboard", name: "트리" });
     const tree = guest.getByRole("dialog", { name: "트리", exact: true });
     await tree.getByRole("button", { name: "장식 달기" }).waitFor();
     await key(button(tree, "닫기"));
     assert.deepEqual(await pixels(frameCanvas(guest)), thumbnail);
     await shot(guest, tag + "-14-r2-thumbnail");
-    await key(frame(guest));
+    await openFrame(guest);
     await button(gallery(guest), "사진 다시 불러오기").waitFor();
   } finally {
     await bucket.put(objectKey, original);
@@ -256,20 +283,22 @@ async function scenario(browser, engine, width, height, storage) {
   const guest = await browser.newPage({ viewport: { width, height }, hasTouch: false, isMobile: engine === "chromium" });
   const touch = (target) => target.tap();
   const key = async (target) => { await target.focus(); await target.press("Enter"); };
+  INPUT.set(owner, "touch");
+  INPUT.set(guest, "keyboard");
   const { records: ownerNet, originals: ownerOriginals } = tracked(owner);
   const { records: guestNet, originals: guestOriginals } = tracked(guest);
 
   try {
     await makeRoom(owner, guest);
     await owner.evaluate(() => document.fonts.ready);
-    assert.equal(await overlapsNeither(owner), true);
+    assert.equal(await frameInView(owner), true);
     assert.deepEqual(ownerNet, []);
     assert.deepEqual(guestNet, []);
-    await touch(frame(owner));
+    await openFrame(owner);
     assert.ok(await gallery(owner).getByText("아직 걸린 사진이 없어요.").isVisible());
     assert.equal(await button(gallery(owner), "닫기").evaluate((node) => node === document.activeElement), true);
     await shot(owner, tag + "-01-empty");
-    ok("빈 기존 거실, 사진 네트워크 0건, 44px 이상·다른 물건과 영역 분리");
+    ok("빈 기존 거실, 사진 네트워크 0건, 액자 앞 두 칸의 A가 액자·액자 그림이 화면 창 안·A 44px 이상");
 
     await choose(owner, { name: "broken.jpg", mimeType: "image/jpeg", buffer: Buffer.from("invalid") }, touch);
     await gallery(owner).getByRole("alert").filter({ hasText: "사진으로 열 수 없어요" }).waitFor();
@@ -327,13 +356,7 @@ async function scenario(browser, engine, width, height, storage) {
     await frameCanvas(guest).waitFor();
     assert.deepEqual(await pixels(frameCanvas(guest)), portraitThumb);
     assert.equal(guestNet.filter(detailRequest).length, 0);
-    await button(guest, "창문").focus();
-    await guest.keyboard.press("Tab");
-    assert.equal(await frame(guest).evaluate((node) => node === document.activeElement), true);
-    await guest.keyboard.press("Tab");
-    assert.equal(await button(guest, "트리").evaluate((node) => node === document.activeElement), true);
-    await guest.keyboard.press("Shift+Tab");
-    await guest.keyboard.press("Enter");
+    await openFrame(guest);
     await credit(guest, "겨울이").waitFor();
     assert.equal(guestNet.filter(detailRequest).length, 1);
     assert.deepEqual(await pixels(credit(guest, "겨울이")), portrait);
@@ -360,9 +383,9 @@ async function scenario(browser, engine, width, height, storage) {
     assert.ok(await button(gallery(guest), "사진 내리기").isVisible());
     await guest.keyboard.press("Escape");
     await gallery(guest).waitFor({ state: "hidden" });
-    assert.equal(await frame(guest).evaluate((node) => node === document.activeElement), true);
+    assert.equal(await examineButton(guest).evaluate((node) => node === document.activeElement), true);
     await shot(guest, tag + "-04-latest-room");
-    await touch(frame(owner));
+    await openFrame(owner);
     await credit(owner, "눈송이").waitFor();
     assert.deepEqual(await pixels(frameCanvas(owner)), groupThumb);
     assert.deepEqual(await pixels(credit(owner, "눈송이")), group);
@@ -371,7 +394,7 @@ async function scenario(browser, engine, width, height, storage) {
     ok("세로·가로·EXIF 방향, 미리보기와 상세 크기·픽셀 일치, 걸기 전 전송 0건, 변환본만 PUT, 두 세션 최신 사진·넘기기·Esc");
 
     // 본인 삭제로 최신 액자가 즉시 이전 사진을 가리킨다. 방장 삭제와 내보내기는 아래에서 확인한다.
-    await key(frame(guest));
+    await openFrame(guest);
     await key(button(gallery(guest), "사진 내리기"));
     assert.equal(await button(gallery(guest), "취소").evaluate((node) => node === document.activeElement), true);
     await key(button(gallery(guest), "내리기"));
@@ -412,7 +435,7 @@ async function scenario(browser, engine, width, height, storage) {
     // Verify the closed room has polled the new photo before opening the now-current selection.
     await waitForFrame(guest, groupThumb);
     assert.equal(guestNet.filter(detailRequest).length, 0);
-    await key(frame(guest));
+    await openFrame(guest);
     await gallery(guest).getByText("6장이 모두 걸려 있어요.", { exact: false }).waitFor();
     await credit(guest, "겨울이").waitFor();
     assert.equal(guestNet.filter(detailRequest).length, 1);
@@ -462,7 +485,7 @@ async function scenario(browser, engine, width, height, storage) {
     assert.equal(legacy, 201);
     await owner.reload();
     await frameCanvas(owner).waitFor();
-    await touch(frame(owner));
+    await openFrame(owner);
     await credit(owner, "겨울이").waitFor();
     assert.deepEqual(await dimensions(credit(owner, "겨울이")), [64, 48]);
     assert.deepEqual(await pixels(credit(owner, "겨울이")), await pixels(frameCanvas(owner)));
@@ -482,7 +505,7 @@ async function scenario(browser, engine, width, height, storage) {
     await gallery(owner).getByText("사진을 걸었어요.").waitFor();
     await owner.reload();
     await frameCanvas(owner).waitFor();
-    await key(frame(owner));
+    await openFrame(owner, "keyboard");
     const tallPhoto = credit(owner, "겨울이");
     assert.deepEqual(await dimensions(tallPhoto), [144, 256]);
     assert.deepEqual(await pixels(tallPhoto), tallPixels);
@@ -492,19 +515,20 @@ async function scenario(browser, engine, width, height, storage) {
     ok(`9:16 미리보기·새로고침 뒤 상세의 프레임 경계·중앙 정렬·크기 일치 (${tallSize.map(Math.round).join("×")} CSS px)`);
     assert.deepEqual([...ownerOriginals, ...guestOriginals], []);
 
-    assert.equal(await overlapsNeither(owner), true);
-    for (const [name, action, title = name] of [
-      ["창문", null], ["트리", "장식 달기"], ["벽난로", null], ["선물", "선물 남기기"],
-      ["겨울이의 양말 (나)", "받은 카드 보기", "내 양말 · 겨울이"], ["초대하기", "링크 복사"],
+    assert.equal(await frameInView(owner), true);
+    for (const [target, name, action, title = name] of [
+      ["window", "창문", null], ["tree", "트리", "장식 달기"], ["fireplace", "벽난로", null], ["gifts", "선물", "선물 남기기"],
+      [{ stocking: 0 }, "겨울이의 양말 (나)", "받은 카드 보기", "내 양말 · 겨울이"], [null, "초대하기", "링크 복사"],
     ]) {
-      await touch(button(owner, name));
+      if (target) await examine(owner, MAP, target, { input: "touch", name });
+      else await touch(button(owner, name));
       const dialog = owner.getByRole("dialog", { name: title, exact: true });
       await dialog.waitFor();
       if (action) assert.ok(await button(dialog, action).isVisible());
       await touch(button(dialog, "닫기"));
       await dialog.waitFor({ state: "hidden" });
     }
-    ok("창문·트리·벽난로·선물·양말·초대 열기, 키보드 창문→액자→트리와 초점 복귀");
+    ok("액자 앞에서 다시 액자 확인, 창문·트리·벽난로·선물·내 양말 앞으로 걸어가 A로 열기와 초대 열기, 키보드 A·Esc 초점 복귀");
     if (storage) {
       await mixedStorage(owner, guest, touch, key, tag, storage);
       ok("실제 로컬 D1·R2에서 v1·기존 BLOB·신규 R2 혼합 열람, BLOB 복사·정리 뒤 두 브라우저 픽셀·순서 일치");

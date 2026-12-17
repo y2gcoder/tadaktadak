@@ -9,6 +9,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { dismissWelcome } from "./dismiss-welcome.mjs";
+import { dismissControlsGuide, keyboardDriver, standAtOwnStocking } from "./game-room.mjs";
 
 if (!process.env.PLAYWRIGHT_CORE) {
   console.error("PLAYWRIGHT_CORE에 playwright-core를 설치한 디렉터리(node_modules/playwright-core)를 지정하세요.");
@@ -83,7 +84,8 @@ async function run(engineName, engine) {
     await owner.waitForURL(/\/rooms\//);
     const roomUrl = owner.url();
     await dismissWelcome(owner, (button) => button.tap());
-    await owner.getByRole("button", { name: "방장의 양말 (나)" }).waitFor();
+    await dismissControlsGuide(owner);
+    await standAtOwnStocking(owner, "방장");
     await menuButton(owner, "초대하기").tap();
     const code = (await owner.locator(".room-panel--invite .room-code").textContent()).replace(/\D/g, "");
     await panelButton(owner, "invite", "닫기").tap();
@@ -95,8 +97,10 @@ async function run(engineName, engine) {
     await member.keyboard.press("Enter");
     await member.waitForURL(roomUrl);
     await dismissWelcome(member, (button) => button.press("Enter"));
-    await member.getByRole("button", { name: "친구의 양말 (나)" }).waitFor();
-    await owner.getByRole("button", { name: "친구의 양말" }).waitFor({ timeout: 8000 });
+    await dismissControlsGuide(member, (button) => button.press("Enter"));
+    await standAtOwnStocking(member, "친구", keyboardDriver(member));
+    // 방장의 열린 거실이 3초 재조회로 친구를 받아 메뉴 인원이 늘어난다.
+    await menuButton(owner, "참여자 2명").waitFor({ timeout: 8000 });
 
     // 1. 초점: 방장 터치로 세 메뉴를 열고 닫기 탭.
     for (const [name, kind] of [["초대하기", "invite"], ["내 개인 코드", "personal"], ["참여자 2명", "people"]]) {
@@ -173,7 +177,7 @@ async function run(engineName, engine) {
       ]) {
         for (const input of ["touch", "keyboard"]) {
           await owner.reload();
-          await owner.getByRole("button", { name: "방장의 양말 (나)" }).waitFor();
+          await owner.locator(".winter-room__hero").waitFor();
           await owner.evaluate(() => document.fonts.ready.then(() => true));
           await owner.evaluate(setup);
           const sentinel = `seed-${mode}-${kind}-${input}`;
@@ -207,7 +211,7 @@ async function run(engineName, engine) {
 
     // 4. 내보내기 성공: 버튼이 사라지므로 참여자 제목으로.
     await owner.reload();
-    await owner.getByRole("button", { name: "방장의 양말 (나)" }).waitFor();
+    await owner.locator(".winter-room__hero").waitFor();
     await menuButton(owner, "참여자 2명").tap();
     await owner.getByRole("button", { name: "친구 님 내보내기" }).tap();
     await owner.locator(".room-management-dialog[open] button", { hasText: /^내보내기$/ }).tap();

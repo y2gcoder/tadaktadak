@@ -4,10 +4,11 @@
 // Chrome·Chromium(CHROME_PATH, 없으면 PATH의 google-chrome·chromium 등)을 헤드리스로 띄우고 CDP로 쿠키 저장소가 분리된
 // 브라우저 컨텍스트를 조종한다. 화면 크기마다 새 방을 만들고 방장과 일반 참여자를 서로 다른 입력으로 몬다.
 //   390×844: 방장 터치, 일반 키보드     320×568: 방장 키보드, 일반 터치
-// 여정(화면 조작): 입장 화면 폼으로 방 만들기·입장 코드로 들어가기 → 거실 첫 화면에서 스크롤 없이 초대하기·내 개인 코드·
-//   참여자 N명·처음 화면으로가 보이고 양말·트리·선물·창문·벽난로의 누르는 영역과 겹치지 않음 → 초대하기(입장 코드·복사·방장만
+// 여정(화면 조작): 입장 화면 폼으로 방 만들기·입장 코드로 들어가기 → 환영창 뒤 조작 안내 닫기 → 거실 첫 화면에서 스크롤 없이
+//   초대하기·내 개인 코드·참여자 N명·처음 화면으로가 보이고 거실 화면·방향 패드·A 버튼과 겹치지 않음 → 초대하기(입장 코드·복사·방장만
 //   코드 바꾸기) → 내 개인 코드(처음엔 가림·보기/가리기·복사, 입장 코드와 다른 칸) → 참여자(방장만 내보내기) → 각 대화창을
-//   닫으면(터치는 닫기, 키보드는 Esc) 연 버튼으로 초점 복귀 → 양말·트리·선물 대화창 회귀 → 일반: 처음 화면으로와 재방문 →
+//   닫으면(터치는 닫기, 키보드는 Esc) 연 버튼으로 초점 복귀 → 양말·트리·선물 앞까지 걸어(터치는 패드 탭, 키보드는 방향키) A로
+//   연 대화창 회귀 → 일반: 처음 화면으로와 재방문 →
 //   방장: 두 코드 복사를 정상·권한 거부·HTTP(navigator.clipboard 없음)에서 실제 붙여넣기 값으로 판정 →
 //   코드 바꾸기 확인 창(Esc로 확인 창만 닫힘)과 교체, 내보내기와 일반 참여자의 거절.
 // 판정: 모든 항목이 ok면 종료 코드 0. 코드 값은 출력하지 않고, 캡처 전에는 화면의 코드 글자를 가린다.
@@ -15,6 +16,7 @@ import { spawn } from "node:child_process";
 import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { createRoomMap, PAD, spotOf, stockingOf, walkTo } from "./game-room.mjs";
 
 const [base, evidence] = process.argv.slice(2);
 if (!base || !evidence) {
@@ -77,7 +79,14 @@ class Cdp {
   }
 }
 
-const KEYS = { Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 } };
+const KEYS = {
+  Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 },
+  ArrowUp: { code: "ArrowUp", vk: 38 }, ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowLeft: { code: "ArrowLeft", vk: 37 }, ArrowRight: { code: "ArrowRight", vk: 39 },
+};
+const ARROWS = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight" };
+const HERO = `(() => { const h = document.querySelector(".winter-room__hero"); return h ? h.dataset.tile + " " + h.dataset.facing : null; })()`;
+const EXAMINE = `document.querySelector(".winter-room__examine")`;
+const HINT = "트리 앞에 서서 A를 눌러 장식을 달아보세요.";
 
 // 요소 찾기 식. 글자가 같은 버튼·링크를 scope 안에서 찾는다.
 const byText = (scope, text, tag = "button") =>
@@ -92,8 +101,16 @@ async function enterLivingRoom(page, tag) {
     await page.eval(`${welcome}.matches(":modal") && !document.querySelector(".room-menu__notice, .room-menu [data-fresh]")`));
   await page.activate(byText(".room-panel--welcome", "거실 둘러보기"), "거실 둘러보기");
   await page.waitFor(`!${welcome}`);
-  check(`${tag}: 거실 제목에 초점, 트리 안내 한 줄`, await page.eval(
-    `document.activeElement === document.querySelector(".winter-room h1") && document.querySelector(".winter-room__hint").textContent === "트리를 눌러 장식을 달아보세요."`));
+  // 이 브라우저에서 거실을 처음 열었으므로 조작 안내가 이어 뜬다. 처음 초점은 '알겠어요'라 키보드는 바로 Enter를 누른다.
+  const guide = `document.querySelector(".winter-room__guide")`;
+  await page.waitFor(`${guide}?.open`);
+  check(`${tag}: 환영창을 닫으면 조작 안내(모달, 첫 초점 '알겠어요')`, await page.eval(
+    `${guide}.matches(":modal") && document.activeElement?.textContent.trim() === "알겠어요"`));
+  if (page.input === "touch") await page.tap(byText(".winter-room__guide", "알겠어요"), "알겠어요");
+  else await page.press("Enter");
+  await page.waitFor(`!${guide}`);
+  check(`${tag}: 안내를 닫으면 거실 제목에 초점, 트리 안내 한 줄`, await page.eval(
+    `document.activeElement === document.querySelector(".winter-room h1") && document.querySelector(".winter-room__hint").textContent === ${JSON.stringify(HINT)}`));
 }
 
 class Page {
@@ -165,6 +182,41 @@ class Page {
     if (this.input === "touch") await this.tap(byText(`${scope}[open]`, "닫기"), `${scope} 닫기`);
     else await this.press("Escape");
   }
+  // 거실 게임(#111): game-room.mjs의 walkTo에 넘기는 드라이버. 터치는 패드 버튼을 탭하고 키보드는 방향키를 누른 뒤,
+  // 화면이 그 걸음(자리나 방향)을 그릴 때까지 기다린다.
+  walker() {
+    return {
+      hero: async () => {
+        const [tile, facing] = (await this.eval(HERO)).split(" ");
+        const [x, y] = tile.split(",").map(Number);
+        return { x, y, facing };
+      },
+      press: async (direction) => {
+        const before = await this.eval(HERO);
+        if (this.input === "touch") await this.tap(byLabel(PAD[direction]), PAD[direction]);
+        else await this.press(ARROWS[direction]);
+        await this.waitFor(`(${HERO}) !== ${JSON.stringify(before)}`, 1000).catch(() => {});
+      },
+    };
+  }
+  // 지금 마주 본 것의 이름(A 버튼 `A 살펴보기 · <이름>`). 아무것도 마주 보지 않으면 "".
+  facing() {
+    return this.eval(`${EXAMINE}.textContent.replace(/^A?살펴보기( · )?/, "")`);
+  }
+  // spot까지 걸어 A 버튼 이름이 name인지 확인하고 A를 누른다(터치는 탭, 키보드는 Tab으로 A에 가서 Enter).
+  // 빠른 연속 탭이 두 번 탭으로 묶여 click이 빠질 수 있어, 열린 대화창이 없으면 다시 누른다(최대 3번).
+  async examine(map, spot, name) {
+    await walkTo(this.walker(), map, spot);
+    await this.waitFor(`${EXAMINE}.textContent.endsWith(${JSON.stringify(`살펴보기 · ${name}`)})`);
+    for (let attempt = 1; ; attempt++) {
+      await this.activate(EXAMINE, `A 살펴보기 · ${name}`);
+      try {
+        return await this.waitFor(`!!document.querySelector("dialog[open]")`, 1500);
+      } catch (error) {
+        if (attempt === 3) throw error;
+      }
+    }
+  }
   // 브라우저의 편집 명령(복사·붙여넣기)을 키 입력으로 보낸다. 실제 클립보드를 읽고 쓰는 경로다.
   async command(name) {
     await this.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "v", code: "KeyV", windowsVirtualKeyCode: 86, commands: [name] });
@@ -196,13 +248,13 @@ const check = (label, ok, detail) => {
 const profile = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "tadak-room-menu-browsers-"));
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
 
-// 첫 화면 배치: 메뉴 버튼·방문이 스크롤 없이 화면 안, 44px 이상, 거실 그림·물건·양말과 겹치지 않음.
+// 첫 화면 배치: 메뉴 버튼·방문이 스크롤 없이 화면 안, 44px 이상, 거실 화면(지도)·방향 패드·A 버튼과 겹치지 않음.
 const LAYOUT = `(() => {
   scrollTo(0, 0);
   const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: Math.round(r.width), h: Math.round(r.height) }; };
   const items = [...document.querySelectorAll(".room-menu button"), document.querySelector(".room-door")].filter(Boolean);
   const menu = items.map((e) => ({ name: e.textContent.trim(), ...box(e) }));
-  const hits = [document.querySelector(".winter-room__scene"), ...document.querySelectorAll(".winter-room__object, .winter-room__stocking")].map(box);
+  const hits = [document.querySelector(".winter-room__viewport"), ...document.querySelectorAll(".winter-room__pad-button, .winter-room__examine")].map(box);
   const meets = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
   return {
     names: menu.map((m) => m.name),
@@ -211,7 +263,7 @@ const LAYOUT = `(() => {
     sizes: menu.map((m) => m.w + "x" + m.h),
     overlap: menu.some((m) => hits.some((h) => meets(m, h))),
     hscroll: document.documentElement.scrollWidth > innerWidth,
-    sceneTop: Math.round(hits[0].top),
+    viewportTop: Math.round(hits[0].top),
     lowestMenu: Math.round(Math.max(...menu.map((m) => m.bottom))),
     oldCards: document.querySelectorAll("main .card, main .home-link").length,
   };
@@ -273,7 +325,7 @@ async function main() {
     await fill(owner, "새 방 만들기", "방에서 쓸 이름", ownerName);
     await owner.press("Enter");
     const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
-    await owner.waitFor(`!!${byLabel(`${ownerName}의 양말 (나)`)}`);
+    await owner.waitFor(HERO);
     await enterLivingRoom(owner, `${tag} 방장`);
 
     // 2. 방장: 초대하기에서 입장 코드를 읽는다.
@@ -292,9 +344,10 @@ async function main() {
     await fill(member, "입장 코드로 들어가기", "방에서 쓸 이름", memberName);
     await member.press("Enter");
     await member.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
-    await member.waitFor(`!!${byLabel(`${memberName}의 양말 (나)`)} && !!${byLabel(`${ownerName}의 양말`)}`);
+    await member.waitFor(`${HERO} && !!${byText(".room-menu", "참여자 2명")}`);
     await enterLivingRoom(member, `${tag} 일반`);
-    await owner.waitFor(`!!${byLabel(`${memberName}의 양말`)}`, 6000);
+    // 방장의 열린 거실은 3초 재조회로 친구를 받는다.
+    await owner.waitFor(`!!${byText(".room-menu", "참여자 2명")}`, 6000);
 
     for (const [who, page, role] of [["방장", owner, "owner"], ["일반", member, "member"]]) {
       const P = `${tag} ${who}(${page.input === "touch" ? "터치" : "키보드"})`;
@@ -303,7 +356,7 @@ async function main() {
       // 4. 첫 화면 배치.
       const layout = await page.eval(LAYOUT);
       check(`${P}: 스크롤 없이 첫 화면에 초대하기·내 개인 코드·참여자 2명·처음 화면으로`, layout.inView && ["초대하기", "내 개인 코드", "참여자 2명", "처음 화면으로"].every((n) => layout.names.includes(n)), { names: layout.names, lowestMenu: layout.lowestMenu, viewportH: size.h });
-      check(`${P}: 메뉴는 44px 이상이고 거실 그림·물건·양말의 누르는 영역과 겹치지 않음, 가로 넘침 없음`, layout.big && !layout.overlap && !layout.hscroll, { sizes: layout.sizes, sceneTop: layout.sceneTop });
+      check(`${P}: 메뉴는 44px 이상이고 거실 화면·방향 패드·A 버튼과 겹치지 않음, 가로 넘침 없음`, layout.big && !layout.overlap && !layout.hscroll, { sizes: layout.sizes, viewportTop: layout.viewportTop });
       check(`${P}: 거실 아래 별도 카드(입장 코드·개인 코드·참여자·처음 화면 링크)가 없음`, layout.oldCards === 0, layout.oldCards);
       await page.shot("living-room-top");
 
@@ -376,23 +429,26 @@ async function main() {
       await page.waitFor(`!document.querySelector(".room-panel")`);
       check(`${P}: 참여자 대화창을 닫으면 '참여자 2명'으로 초점 복귀`, (await page.focused()) === "참여자 2명", await page.focused());
 
-      // 8. 기존 거실 동선 회귀: 친구 양말(카드 쓰기), 내 양말(받은 카드 보기), 트리(장식 달기), 선물(선물 남기기).
+      // 8. 기존 거실 동선 회귀: 그 앞까지 걸어 A로 친구 양말(카드 쓰기), 내 양말(받은 카드 보기), 트리(장식 달기), 선물(선물 남기기).
+      //    양말 칸은 방 상태의 참여자 순서대로다(시각 고정 서버에서는 같은 시각이라 실행마다 바뀔 수 있다).
       const other = role === "owner" ? memberName : ownerName;
       const mine = role === "owner" ? ownerName : memberName;
+      const roomMap = createRoomMap(2);
+      const { participants } = await page.eval(`fetch("/api" + location.pathname).then((r) => r.json())`);
       await page.eval(`document.activeElement?.blur()`);
-      await page.activate(byLabel(`${other}의 양말`), `${other}의 양말`);
+      await page.examine(roomMap, spotOf(roomMap, stockingOf(participants, other)), `${other}의 양말`);
       await page.waitFor(`document.querySelector(".card-composer:not(.gift-composer)")?.open`);
       if (page.input === "touch") await page.tap(byText(".card-composer[open]", "닫기"), "카드 닫기");
       else await page.press("Escape");
       await page.waitFor(`!document.querySelector(".card-composer")`);
       const objectActions = {};
-      for (const [find, what, action] of [
-        [byLabel(`${mine}의 양말 (나)`), "내 양말", "받은 카드 보기"],
-        [`document.querySelector(".winter-room__object--tree")`, "트리", "장식 달기"],
-        [`document.querySelector(".winter-room__object--gifts")`, "선물", "선물 남기기"],
+      for (const [target, name, what, action] of [
+        [stockingOf(participants, mine), `${mine}의 양말 (나)`, "내 양말", "받은 카드 보기"],
+        ["tree", "트리", "트리", "장식 달기"],
+        ["gifts", "선물", "선물", "선물 남기기"],
       ]) {
         await page.eval(`document.activeElement?.blur()`);
-        await page.activate(find, what);
+        await page.examine(roomMap, spotOf(roomMap, target), name);
         await page.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
         objectActions[what] = await page.eval(`[...document.querySelectorAll(".winter-room__dialog[open] button")].map((b) => b.textContent.trim()).includes(${JSON.stringify(action)})`);
         await page.dismiss(".winter-room__dialog");
@@ -411,7 +467,7 @@ async function main() {
     for (const [mode, setup] of Object.entries(MODES)) {
       for (const [menu, kind, label, okText] of [["초대하기", "invite", "코드 복사", "입장 코드를 복사했어요."], ["내 개인 코드", "personal", "개인 코드 복사", "개인 코드를 복사했어요."]]) {
         await owner.goto(`${base}/rooms/${roomId}`);
-        await owner.waitFor(`!!${byLabel(`${ownerName}의 양말 (나)`)}`);
+        await owner.waitFor(HERO);
         // 새로 연 페이지는 Galmuri 글꼴이 늦게 적용돼 버튼 폭이 바뀐다. 글꼴이 다 들어온 뒤에 자리를 잰다.
         await owner.eval(`document.fonts.ready.then(() => true)`);
         if (setup) await owner.eval(setup);
@@ -453,8 +509,8 @@ async function main() {
     await member.waitFor(`location.pathname === "/" && document.querySelector("h1")?.textContent === "타닥타닥"`);
     check(`${tag} 일반: 방문 '처음 화면으로' → 입장 화면`, true);
     await member.goto(`${base}/rooms/${roomId}`);
-    await member.waitFor(`!!${byLabel(`${memberName}의 양말 (나)`)}`);
-    check(`${tag} 일반: 재방문에는 환영창·배너·메뉴 표시가 없음`, await member.eval(`!document.querySelector(".room-panel--welcome, .room-menu__notice, .room-menu [data-fresh]")`));
+    await member.waitFor(HERO);
+    check(`${tag} 일반: 재방문에는 환영창·조작 안내·배너·메뉴 표시가 없음`, await member.eval(`!document.querySelector(".room-panel--welcome, .winter-room__guide, .room-menu__notice, .room-menu [data-fresh]")`));
 
     // 11. 방장: 코드 바꾸기. 확인 창은 초대하기 위에 열리고 Esc는 확인 창만 닫는다.
     await owner.eval(`document.activeElement?.blur()`);
@@ -500,8 +556,16 @@ async function main() {
     await owner.shot("removed");
     await owner.dismiss(".room-panel");
     await owner.waitFor(`!document.querySelector(".room-panel")`);
-    const menuAfter = await owner.eval(`({ people: !!${byText(".room-menu", "참여자 1명")}, stocking: !!${byLabel(`${memberName}의 양말`)} })`);
-    check(`${tag} 방장: 메뉴가 '참여자 1명', 내보낸 사람의 양말이 거실에서 사라짐`, menuAfter.people && !menuAfter.stocking, menuAfter);
+    // 선반의 두 칸 앞에 차례로 서서 A 버튼 이름을 읽는다. 내 양말만 남고 둘째 칸 앞에는 살펴볼 것이 없어야 한다.
+    const shelf = [];
+    const twoStockings = createRoomMap(2);
+    for (const slot of [0, 1]) {
+      await walkTo(owner.walker(), twoStockings, spotOf(twoStockings, { stocking: slot }));
+      shelf.push(await owner.facing());
+    }
+    const menuAfter = { people: !!(await owner.eval(`!!${byText(".room-menu", "참여자 1명")}`)), shelf };
+    check(`${tag} 방장: 메뉴가 '참여자 1명', 내보낸 사람의 양말이 선반에서 사라짐(첫 칸 내 양말, 둘째 칸 빈 자리)`,
+      menuAfter.people && shelf[0] === `${ownerName}의 양말 (나)` && shelf[1] === "", menuAfter);
     await member.waitFor(`document.querySelector("h1")?.textContent === "들어갈 수 없는 방"`, 6000);
     check(`${tag} 일반: 내보낸 뒤 열린 거실이 '들어갈 수 없는 방'`, true);
   }

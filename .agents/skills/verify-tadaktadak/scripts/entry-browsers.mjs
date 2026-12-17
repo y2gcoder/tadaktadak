@@ -6,10 +6,12 @@
 // 여정(모두 화면 조작): 처음 방문(쿠키 없음)의 입장 화면 → 방 만들기 → 방 화면의 "처음 화면으로" → 재방문 입장 화면(이어서 들어가기)
 //   → 안내의 "개인 코드로 다시 들어가기" 바로가기 → 이어서 들어가기 목록으로 같은 방 다시 열기(참여자 수 그대로)
 //   → 쿠키가 분리된 다른 브라우저는 목록이 없고, 방 메뉴 `내 개인 코드` 대화창에서 보기·복사한 코드만으로 같은 방·같은 참여자로 들어간다.
+// 거실은 게임 화면(#111)이다. "내 양말"은 패드 버튼을 탭해 선반 앞까지 걸어가(game-room.mjs의 walkTo) A 버튼 이름으로 확인하고, 조작 안내는 `알겠어요`로 닫는다.
 // 판정: 모든 항목이 ok면 종료 코드 0. 입장 코드·개인 코드·쿠키는 출력하지 않는다. 캡처는 입장 화면(코드가 없는 화면)만 남긴다.
 import { accessSync, constants, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { launchChrome, runWithChrome } from "./chrome-group.mjs";
+import { createRoomMap, PAD, spotOf, walkTo } from "./game-room.mjs";
 
 const [base, evidence] = process.argv.slice(2);
 if (!base || !evidence) {
@@ -75,6 +77,9 @@ class Cdp {
   }
 }
 
+// 거실 캐릭터의 자리와 방향("x,y facing").
+const HERO = `(() => { const h = document.querySelector(".winter-room__hero"); return h ? h.dataset.tile + " " + h.dataset.facing : null; })()`;
+
 class Page {
   constructor(cdp, sessionId, label) {
     this.cdp = cdp;
@@ -120,19 +125,52 @@ class Page {
   tapButton(text, scope = "dialog[open]") {
     return this.tap(`[...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`, `버튼 ${text}`);
   }
-  // 첫 입장 환영창을 `거실 둘러보기`로 닫는다. 환영창은 렌더 뒤 effect에서 showModal로 열리므로 열린 뒤 누르고,
-  // 바로 앞 탭(방 만들기·들어가기)과 가까워 더블 탭으로 묶여 클릭이 생기지 않으면 닫힐 때까지 다시 누른다(최대 3번).
-  async dismissWelcome() {
-    await this.waitFor(`document.querySelector(".room-panel--welcome")?.open`);
+  // 대화창(selector)을 그 안의 버튼(text)으로 닫는다. 대화창은 렌더 뒤 effect에서 showModal로 열리므로 열린 뒤 누르고,
+  // 바로 앞 탭과 가까워 더블 탭으로 묶여 클릭이 생기지 않으면 닫힐 때까지 다시 누른다(최대 3번).
+  async dismissDialog(selector, text) {
+    await this.waitFor(`document.querySelector(${JSON.stringify(selector)})?.open`);
     for (let attempt = 1; ; attempt++) {
-      if (await this.eval(`!document.querySelector(".room-panel--welcome")`)) return true;
-      await this.tapButton("거실 둘러보기", ".room-panel--welcome");
+      if (await this.eval(`!document.querySelector(${JSON.stringify(selector)})?.open`)) return true;
+      await this.tapButton(text, selector);
       try {
-        return await this.waitFor(`!document.querySelector(".room-panel--welcome")`, 1500);
+        return await this.waitFor(`!document.querySelector(${JSON.stringify(selector)})?.open`, 1500);
       } catch (error) {
         if (attempt === 3) throw error;
       }
     }
+  }
+  // 첫 입장 환영창(`거실 둘러보기`)을 닫으면 이 브라우저에서 거실을 처음 연 사람에게 조작 안내(`알겠어요`)가 이어 뜬다.
+  dismissWelcome() {
+    return this.dismissDialog(".room-panel--welcome", "거실 둘러보기");
+  }
+  dismissGuide() {
+    return this.dismissDialog(".winter-room__guide", "알겠어요");
+  }
+  // 거실 게임(#111): game-room.mjs의 walkTo에 넘기는 드라이버. 패드 버튼을 손가락으로 탭하고, 화면이 그 걸음을 그릴 때까지 기다린다.
+  async press(direction) {
+    const before = await this.eval(HERO);
+    await this.tapLabel(PAD[direction]);
+    await this.waitFor(`(${HERO}) !== ${JSON.stringify(before)}`, 1000).catch(() => {});
+  }
+  async hero() {
+    const [tile, facing] = (await this.eval(HERO)).split(" ");
+    const [x, y] = tile.split(",").map(Number);
+    return { x, y, facing };
+  }
+  // 캐릭터가 마주 본 물건의 이름(A 버튼 `A 살펴보기 · <이름>`의 이름). 아무것도 마주 보지 않으면 "".
+  facing() {
+    return this.eval(`document.querySelector(".winter-room__examine-caption")?.textContent.replace(/^살펴보기( · )?/, "") ?? null`);
+  }
+  // 선반의 양말 칸을 차례로 걸어 A 버튼 이름이 name인 칸 앞에 선다. 칸 순서를 가정하지 않고 이름으로 찾는다.
+  async findStocking(name) {
+    if ((await this.facing()) === name) return true;
+    const count = Number(await this.eval(`/참여자 (\\d+)명/.exec(document.querySelector(".room-menu")?.textContent ?? "")?.[1] ?? 0`));
+    const map = createRoomMap(Math.min(count, 6));
+    for (let slot = 0; slot < Math.min(count, 6); slot++) {
+      await walkTo(this, map, spotOf(map, { stocking: slot }));
+      if ((await this.facing()) === name) return true;
+    }
+    throw new Error(`${this.label}: 선반에서 '${name}'을 찾지 못함(참여자 ${count}명)`);
   }
   tapLabel(label) {
     return this.tap(`document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)})`, `버튼 ${label}`);
@@ -220,9 +258,11 @@ async function main() {
     await owner.fill("새 방 만들기", "방에서 쓸 이름", "방장");
     await owner.tapButton("방 만들기", "main");
     const roomId = await owner.waitFor(`/^\\/rooms\\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1] ?? null`);
-    await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
-    check(`${t} 방 만들기 → 방 화면, 내 양말`, true);
+    await owner.waitFor(HERO);
     await owner.dismissWelcome();
+    await owner.dismissGuide();
+    await owner.findStocking("방장의 양말 (나)");
+    check(`${t} 방 만들기 → 방 화면, 선반의 내 양말(A 살펴보기 · 방장의 양말 (나))`, true);
     // 개인 코드: 거실 제목 아래 방 메뉴 `내 개인 코드` → 대화창에서 처음엔 가려 있다가 `보기` → `개인 코드 복사`(출력하지 않는다).
     await owner.tapButton("내 개인 코드", ".room-menu");
     await owner.waitFor(`!!document.querySelector(".room-panel--personal")?.open && !!document.querySelector(".room-panel--personal .personal-code-value")`);
@@ -263,8 +303,9 @@ async function main() {
     await owner.eval(`scrollTo(0, 0)`);
     await owner.tap(`document.querySelector("#entry-my-rooms li a")`, "이어서 들어가기 목록 항목");
     await owner.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
-    await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
-    check(`${t} 같은 브라우저: 목록에서 같은 방, 같은 이름·내 양말`, true);
+    await owner.waitFor(HERO);
+    await owner.findStocking("방장의 양말 (나)");
+    check(`${t} 같은 브라우저: 목록에서 같은 방, 같은 이름·선반의 내 양말`, true);
 
     // 6. 쿠키가 분리된 다른 브라우저: 목록 없음, 개인 코드만으로 같은 방
     await other.goto(base + "/");
@@ -275,10 +316,12 @@ async function main() {
     await other.fill("개인 코드로 다시 들어가기", "내 개인 코드 (영문·숫자 12자리)", copied);
     await other.tapButton("내 양말 찾기", "main");
     await other.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
-    await other.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
+    await other.waitFor(HERO);
+    await other.dismissGuide();
+    await other.findStocking("방장의 양말 (나)");
     // 방 메뉴의 `참여자 N명` 버튼 이름으로 참여자 수를 읽는다(같은 참여자로 들어왔으니 1명 그대로).
     const menuNames = await other.eval(`[...document.querySelectorAll(".room-menu button")].map((b) => b.textContent.trim())`);
-    check(`${t} 다른 브라우저: 개인 코드만으로 같은 방, 같은 참여자(방 메뉴 '참여자 1명')`, menuNames.includes("참여자 1명"), { menuNames });
+    check(`${t} 다른 브라우저: 개인 코드만으로 같은 방, 같은 참여자(선반의 내 양말 '방장의 양말 (나)', 방 메뉴 '참여자 1명')`, menuNames.includes("참여자 1명"), { menuNames });
 
     // 7. 바로가기 주소(/#구역): 복사한 링크·새 탭·뒤로 가기에서도 렌더가 끝난 뒤 그 구역에 도착한다
     const view = (title) => `(() => { const s = ${SECTION(title)}; if (!s) return null; const r = s.getBoundingClientRect(); return { top: Math.round(r.top), viewportH: innerHeight, scrollY: Math.round(scrollY), focus: document.activeElement?.textContent?.trim() ?? null, path: location.pathname + location.hash }; })()`;
@@ -329,7 +372,7 @@ async function main() {
     await owner.waitFor(`!!(${SECTION("이어서 들어가기")})`);
     await owner.tap(`document.querySelector("#entry-my-rooms li a")`, "이어서 들어가기 목록 항목");
     await owner.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
-    await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
+    await owner.waitFor(HERO);
     await owner.eval(`history.back()`);
     await owner.waitFor(`location.pathname === "/" && !!(${SECTION("이어서 들어가기")})`);
     await owner.waitFor(`document.activeElement?.textContent?.trim() === "새 방 만들기"`);
@@ -338,7 +381,7 @@ async function main() {
     check(`${t} 뒤로 가기: /#entry-create 입장 화면이 그 구역에서 열림`, inView(back, "새 방 만들기") && back.path === "/#entry-create", back);
     await owner.eval(`history.forward()`);
     await owner.waitFor(`location.pathname === ${JSON.stringify(`/rooms/${roomId}`)}`);
-    await owner.waitFor(`!!document.querySelector('button[aria-label="방장의 양말 (나)"]')`);
+    await owner.waitFor(HERO);
     await owner.eval(`history.back()`);
     await owner.waitFor(`location.pathname === "/" && document.activeElement?.textContent?.trim() === "새 방 만들기"`);
     check(`${t} 앞으로 가기: 방 화면이 열리고 다시 뒤로 가면 같은 구역`, true);
@@ -365,8 +408,9 @@ async function main() {
       await sleep(1200); // 방 목록 조회가 끝난 뒤의 첫 화면에서 시작한다
       await plain.fill("새 방 만들기", "방에서 쓸 이름", "일반");
       await plain.tapButton("방 만들기", "main");
-      await plain.waitFor(`/^\\/rooms\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('button[aria-label="일반의 양말 (나)"]')`);
+      await plain.waitFor(`/^\\/rooms\\/[0-9a-f-]{36}$/.test(location.pathname) && !!(${HERO})`);
       await plain.dismissWelcome();
+      await plain.dismissGuide();
       if (mode.latency) {
         await plain.send("Network.enable");
         await plain.send("Network.emulateNetworkConditions", { offline: false, latency: mode.latency, downloadThroughput: -1, uploadThroughput: -1 });
@@ -392,7 +436,7 @@ async function main() {
         const turns = [];
         for (let turn = 2; turn <= 3; turn++) {
           await plain.eval(`history.forward()`);
-          await plain.waitFor(`/^\\/rooms\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('button[aria-label="일반의 양말 (나)"]')`);
+          await plain.waitFor(`/^\\/rooms\\/[0-9a-f-]{36}$/.test(location.pathname) && !!(${HERO})`);
           await plain.eval(`history.back()`);
           await plain.waitFor(`location.pathname === "/" && !!document.querySelector("#entry-create")`);
           await sleep(300);

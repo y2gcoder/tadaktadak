@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createRoomMap, dismissControlsGuide, examine, spotOf, stockingIn, touchDriver, walkTo } from "./game-room.mjs";
 
 const [base, clockFile, evidence] = process.argv.slice(2);
 if (!base || !clockFile || !evidence || !process.env.PLAYWRIGHT_CORE) {
@@ -22,10 +23,18 @@ const LONG = ["시험 첫 선물", ...Array.from({ length: 40 }, (_, i) => `줄$
 const BODY = [LONG, "", "기존 글 전용 시험 선물", "자정 뒤 시험 선물"];
 const ITEMS = ["코코아", "쿠키", "별"];
 const CARD = "시험 양말에 넣은 카드";
-const SELECTOR = { gift: ".winter-room__object--gifts", menu: ".winter-room__dialog[open]", shelf: ".gift-shelf[open]" };
+// 거실은 걷는 지도다(#111). 물건과 양말은 그 앞에 서서 A로 연다. 양말 칸은 방 상태의 참여자 순서로 찾으니(stockingIn)
+// 여섯 칸 지도 하나로 걷는다. 터치 입력은 A 버튼이 초점을 받아 창을 닫으면 그리로 돌아온다(examine 버튼).
+const MAP = createRoomMap(6);
+const SELECTOR = { examine: ".winter-room__examine", menu: ".winter-room__dialog[open]", shelf: ".gift-shelf[open]" };
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const dialog = (page) => page.locator("dialog[open]").last();
 const focusIs = (locator) => locator.evaluate((el) => el === document.activeElement);
+// 키보드로 연 창을 닫은 뒤: 초점이 대화창 밖 거실(문서, 거실 제목, A 버튼 등 창을 열기 전 자리)에 돌아와 다음 키가 거실로 간다.
+const focusInRoom = (page) => page.evaluate(() => {
+  const active = document.activeElement;
+  return !active.closest("dialog") && (active === document.body || !!active.closest(".winter-room"));
+});
 
 function clock(iso) {
   writeFileSync(clockFile + ".gift-engines", iso);
@@ -52,18 +61,20 @@ async function giftList(page) {
   });
 }
 
-async function createRoom(page, name) {
+async function createRoom(page, name, { guide = true } = {}) {
   await page.goto(base + "/");
   const form = page.locator("#entry-create");
   await form.getByLabel("방에서 쓸 이름").fill(name);
   await page.keyboard.press("Enter");
   await page.waitForURL(/\/rooms\//);
   await button(page, "거실 둘러보기").tap();
+  // 이 브라우저에서 거실을 처음 열면 환영창 다음에 조작 안내가 뜬다. 같은 브라우저의 두 번째 방에서는 뜨지 않는다.
+  if (guide) await dismissControlsGuide(page);
 }
 
 async function placeGift(page, item, body, { keyboard = false, capture } = {}) {
   const activate = (target) => keyboard ? keyboardClick(page, target) : target.tap();
-  await activate(page.locator(SELECTOR.gift));
+  await examine(page, MAP, "gifts", { input: keyboard ? "keyboard" : "touch" });
   await activate(button(dialog(page), "선물 남기기"));
   const form = page.locator(".gift-composer[open]");
   const choices = form.getByRole("radio");
@@ -104,7 +115,8 @@ async function placeGift(page, item, body, { keyboard = false, capture } = {}) {
   await form.getByRole("heading", { name: "선물을 놓았어요" }).waitFor();
   await activate(button(form, "거실로"));
   await form.waitFor({ state: "hidden" });
-  assert.equal(await focusIs(page.locator(SELECTOR.gift)), true, "작성 창을 닫으면 선물 버튼에 초점");
+  if (keyboard) assert.equal(await focusInRoom(page), true, "키보드로 작성 창을 닫으면 초점이 거실로 돌아옴");
+  else assert.equal(await focusIs(page.locator(SELECTOR.examine)), true, "작성 창을 닫으면 A 버튼에 초점");
 }
 
 async function placeLegacyGift(page) {
@@ -185,8 +197,8 @@ async function assertTwelveBoxes(page) {
     await Promise.allSettled(items.flatMap((item) => item.getAnimations().map((animation) => animation.finished)));
   });
   const layout = await boxes.evaluateAll((items) => {
-    const scene = items[0].closest(".winter-room__scene").getBoundingClientRect();
-    const label = document.querySelector(".winter-room__object--gifts .winter-room__object-label").getBoundingClientRect();
+    const scene = document.querySelector(".winter-room__viewport").getBoundingClientRect();
+    const label = document.querySelector(".winter-room__textbox").getBoundingClientRect();
     const rects = items.map((item) => item.getBoundingClientRect());
     const overlaps = (a, b) => Math.min(a.right, b.right) > Math.max(a.left, b.left)
       && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top);
@@ -198,7 +210,7 @@ async function assertTwelveBoxes(page) {
         && item.getAttribute("aria-hidden") === "true" && getComputedStyle(item).pointerEvents === "none";
     });
   });
-  assert.equal(layout, true, "상자 12개가 거실 안에서 서로 또는 선물 이름표와 겹치지 않음");
+  assert.equal(layout, true, "선물 앞에 서면 상자 12개가 거실 화면 안에서 서로 또는 선물 이름 글상자와 겹치지 않음");
 }
 
 async function scenario(browser, tag, width, height) {
@@ -240,6 +252,7 @@ async function scenario(browser, tag, width, height) {
     await friend.keyboard.press("Enter");
     await friend.waitForURL(owner.url());
     await button(friend, "거실 둘러보기").tap();
+    await dismissControlsGuide(friend);
     pass();
 
     step = "작성·동기화와 카드·장식 저장";
@@ -252,12 +265,12 @@ async function scenario(browser, tag, width, height) {
     setTime("2026-12-24T14:59:40.000Z");
     await placeLegacyGift(owner);
     await boxCount(owner, 3);
-    await button(owner, `${AUTHOR[1]}의 양말`).tap();
+    await examine(owner, MAP, await stockingIn(owner, AUTHOR[1]), { name: `${AUTHOR[1]}의 양말` });
     await dialog(owner).getByLabel("카드 내용").fill(CARD);
     await button(dialog(owner), "카드 보내기").tap();
     await dialog(owner).getByRole("heading", { name: "카드를 보냈어요" }).waitFor();
     await button(dialog(owner), "거실로").tap();
-    await button(owner, "트리").tap();
+    await examine(owner, MAP, "tree", { name: "트리" });
     await button(dialog(owner), "장식 달기").tap();
     await owner.locator(".tree-editor__palette button").first().tap();
     const canvas = owner.getByRole("application", { name: "장식을 달 자리 고르기" });
@@ -275,7 +288,7 @@ async function scenario(browser, tag, width, height) {
       assert.equal(data.gifts.length, 3);
       assert.equal(data.gifts.every((gift) => Object.keys(gift).join() === "id"), true, "상자 ID만 응답");
     }
-    await owner.locator(SELECTOR.gift).tap();
+    await examine(owner, MAP, "gifts");
     await shot(owner, "01-locked-room");
     assert.equal(await button(dialog(owner), "선물 열어 보기").count(), 0);
     await button(owner.locator(SELECTOR.menu), "선물함 보기").tap();
@@ -326,14 +339,14 @@ async function scenario(browser, tag, width, height) {
     await assertRead(shelf, AUTHOR[0], BODY[0], ITEMS[0]);
     await button(shelf, "거실로").tap();
     await shelf.waitFor({ state: "hidden" });
-    assert.equal(await focusIs(owner.locator(SELECTOR.gift)), true, "터치 닫기 뒤 거실 선물 버튼에 초점");
+    assert.equal(await focusIs(owner.locator(SELECTOR.examine)), true, "터치 닫기 뒤 A 버튼에 초점");
     assert.equal(await owner.evaluate(() => scrollY), beforeScroll, "닫은 뒤 거실 위치가 그대로");
     pass();
 
     step = "1ms 뒤 키보드 탐색·개봉·Esc";
     setTime(AFTER);
     const friendShelf = friend.locator(SELECTOR.shelf);
-    await keyboardClick(friend, friend.locator(SELECTOR.gift));
+    await examine(friend, MAP, "gifts", { input: "keyboard" });
     await keyboardClick(friend, button(friend.locator(SELECTOR.menu), "선물 열어 보기"));
     await heading(friendShelf, "선물 1 / 3");
     await assertWrapped(friendShelf, "first");
@@ -356,11 +369,15 @@ async function scenario(browser, tag, width, height) {
     await assertWrapped(friendShelf, "first");
     await friend.keyboard.press("Escape");
     await friendShelf.waitFor({ state: "hidden" });
-    assert.equal(await focusIs(friend.locator(SELECTOR.gift)), true, "Esc 뒤 거실 선물 버튼에 초점");
+    assert.equal(await focusInRoom(friend), true, "Esc 뒤 초점이 거실로 돌아옴");
+    await friend.keyboard.press("Space");
+    await friend.getByRole("dialog", { name: "선물", exact: true }).waitFor();
+    await friend.keyboard.press("Escape");
+    await friend.locator(SELECTOR.menu).waitFor({ state: "detached" });
     pass();
 
     step = "자정 뒤 새 선물·선택·초점 유지·다른 선물 DOM 비노출";
-    await owner.locator(SELECTOR.gift).tap();
+    await examine(owner, MAP, "gifts");
     await button(owner.locator(SELECTOR.menu), "선물 열어 보기").tap();
     await heading(shelf, "선물 1 / 3");
     await assertWrapped(shelf, "first");
@@ -384,7 +401,7 @@ async function scenario(browser, tag, width, height) {
     pass();
 
     step = "받은 카드 열람 회귀";
-    await button(friend, `${AUTHOR[1]}의 양말 (나)`).tap();
+    await examine(friend, MAP, await stockingIn(friend, AUTHOR[1]), { name: `${AUTHOR[1]}의 양말 (나)` });
     await button(dialog(friend), "받은 카드 보기").tap();
     await button(dialog(friend), "카드 열기").tap();
     await dialog(friend).getByText(CARD, { exact: true }).waitFor();
@@ -393,9 +410,9 @@ async function scenario(browser, tag, width, height) {
 
     step = "선물 개봉 후 거실 움직임 멈춤·재개";
     await button(friend, "움직임 멈추기").tap();
-    await friend.locator('.winter-room__scene[data-motion="paused"]').waitFor();
+    await friend.locator('.winter-room__tiles[data-motion="paused"]').waitFor();
     await button(friend, "움직임 다시 켜기").tap();
-    await friend.locator('.winter-room__scene[data-motion="running"]').waitFor();
+    await friend.locator('.winter-room__tiles[data-motion="running"]').waitFor();
     await button(friend, "움직임 멈추기").waitFor();
     pass();
 
@@ -417,10 +434,10 @@ async function scenario(browser, tag, width, height) {
     pass();
 
     step = "공개 뒤 빈 선물함";
-    await createRoom(owner, AUTHOR[0]);
+    await createRoom(owner, AUTHOR[0], { guide: false });
     assert.equal((await giftList(owner)).data.gifts.length, 0);
     await boxCount(owner, 0);
-    await owner.locator(SELECTOR.gift).tap();
+    await examine(owner, MAP, "gifts");
     await button(owner.locator(SELECTOR.menu), "선물 열어 보기").tap();
     await heading(shelf, "남긴 선물이 없어요");
     assert.equal(await shelf.getByRole("button").count(), 1, "빈 선물함에는 거실로만 표시");
@@ -433,18 +450,21 @@ async function scenario(browser, tag, width, height) {
     const names = await fillRoomForCapacity(browser, owner);
     await boxCount(owner, 12);
     await button(owner, "참여자 6명").waitFor();
-    await owner.locator(".winter-room__scene").scrollIntoViewIfNeeded();
+    await walkTo(touchDriver(owner), MAP, spotOf(MAP, "gifts"));
+    await owner.locator(".winter-room__viewport").scrollIntoViewIfNeeded();
     await assertTwelveBoxes(owner);
-    await shot(owner, "12-twelve-boxes", owner.locator(".winter-room__scene"));
-    for (const label of [...names.map((name) => `${name}의 양말`), `${AUTHOR[0]}의 양말 (나)`, "창문", "벽난로"]) {
-      await button(owner, label).tap();
+    await shot(owner, "12-twelve-boxes", owner.locator(".winter-room__viewport"));
+    const stockings = [...names, AUTHOR[0]].map((name) => [{ participant: name }, `${name}의 양말${name === AUTHOR[0] ? " (나)" : ""}`]);
+    for (const [target, name] of [...stockings, ["window", "창문"], ["fireplace", "벽난로"]]) {
+      await examine(owner, MAP, target.participant ? await stockingIn(owner, target.participant) : target, { name });
       await button(dialog(owner), "닫기").tap();
+      await owner.locator("dialog[open]").waitFor({ state: "detached" });
     }
     const wrappedFull = (await giftList(owner)).data;
     assert.equal(wrappedFull.open, false);
     assert.equal(wrappedFull.gifts.length, 12);
     assert.ok(wrappedFull.gifts.every((gift) => Object.keys(gift).join() === "id"));
-    await owner.locator(SELECTOR.gift).tap();
+    await examine(owner, MAP, "gifts");
     await button(dialog(owner), "선물 남기기").tap();
     const composer = owner.locator(".gift-composer[open]");
     await composer.getByText("한 사람당 선물을 최대 2개 놓을 수 있어요.", { exact: true }).waitFor();
@@ -453,7 +473,7 @@ async function scenario(browser, tag, width, height) {
     await composer.getByRole("alert").filter({ hasText: "선물을 이미 2개" }).waitFor();
     await shot(owner, "13-gift-limit", composer);
     await button(composer, "닫기").tap();
-    await owner.locator(SELECTOR.gift).tap();
+    await examine(owner, MAP, "gifts");
     await button(owner.locator(SELECTOR.menu), "선물함 보기").tap();
     setTime(OPEN);
     await heading(shelf, "선물 1 / 12");
@@ -463,7 +483,7 @@ async function scenario(browser, tag, width, height) {
     await shelf.locator(".card-inbox__from").waitFor();
     await button(shelf, "거실로").tap();
 
-    await button(owner, "트리").tap();
+    await examine(owner, MAP, "tree", { name: "트리" });
     await button(dialog(owner), "장식 달기").tap();
     const editor = owner.locator(".tree-editor[open]");
     await editor.getByText("내 장식 6개 (최대 6개) · 모두 6개", { exact: true }).waitFor();

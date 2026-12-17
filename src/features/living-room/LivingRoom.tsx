@@ -1,19 +1,40 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { ROOM_PARTICIPANT_LIMIT } from "../../../shared/rooms";
-import winterRoom from "./assets/winter-room.png";
-import extendedRoom from "./assets/winter-room-extended.png";
-import { RoomAmbience, useRoomMotion } from "./RoomAmbience";
+import { Hero, STOCKING_TINTS } from "./game/Hero";
+import {
+  camera, createRoomMap, facingTarget, FIXTURES, fixtureDepth, heroDepth, MAP_SIZE, pathTo, SPAWN, step, TILE, VIEW,
+  type Direction, type Rect, type RoomObject as MapObject, type Target,
+} from "./game/room-map";
+import { RoomTiles, SLOTS, type MapStocking } from "./game/RoomTiles";
+import { useControlsGuide } from "./useControlsGuide";
+import { useRoomMotion } from "./useRoomMotion";
 import "./living-room.css";
 
+// 대화창으로 살펴보는 물건(액자는 사진 화면을 연다). 선물은 RoomScreen이 준 문장이 있으면 그것을 쓴다.
 const objects = {
   window: { title: "창문", description: "창 너머로 눈 덮인 나무와 작은 달이 보인다." },
   tree: { title: "트리", description: "초록 가지 사이로 작은 장식들이 반짝인다." },
   fireplace: { title: "벽난로", description: "장작이 타닥타닥 타고 있다. 손을 가까이 대니 따뜻하다." },
-  gifts: { title: "선물", description: "트리 아래에 리본으로 묶인 선물이 놓여 있다." },
-} as const;
+  gifts: { title: "선물", description: "트리 아래에 리본을 두른 선물 자리가 있다." },
+  plant: { title: "화분", description: "잎이 반들반들한 화분이다. 한겨울에도 초록빛이 그대로다." },
+  armchair: { title: "안락의자", description: "푹신한 안락의자다. 한번 앉으면 일어나기 싫어질 것 같다." },
+  sofa: { title: "소파", description: "벽난로 쪽을 바라보는 소파다. 쿠션에 아직 온기가 남아 있다." },
+  sideTable: { title: "스탠드", description: "작은 탁자 위 스탠드가 노란 불빛을 둥글게 비춘다." },
+  logs: { title: "장작 바구니", description: "마른 장작이 가득 담겨 있다. 오늘 밤 불이 꺼질 걱정은 없겠다." },
+  exit: { title: "밖으로", description: "문턱 너머로 찬 바람과 눈 냄새가 스며든다. 이제 밖으로 나갈까?" },
+} as const satisfies Record<Exclude<MapObject, "photo">, { title: string; description: string }>;
 
 type RoomObject = keyof typeof objects;
 type Selection = { object: RoomObject } | { participantId: string };
+// 물건으로 가기 목록에서 내 양말 다음에 오는 물건 순서. 친구 양말은 벽난로 뒤에 온다.
+const WALL_OBJECTS = ["window", "photo", "fireplace"] as const satisfies readonly MapObject[];
+const FLOOR_OBJECTS = ["tree", "gifts", "plant", "armchair", "sofa", "sideTable", "logs", "exit"] as const satisfies readonly MapObject[];
+// 물건으로 가기의 목적지. 양말은 선반 칸이 아니라 사람으로 기억해, 걷는 중 참여자가 바뀌어도 같은 사람의 양말로 간다.
+type Destination = { kind: "object"; object: MapObject } | { kind: "stocking"; participantId: string };
+// 캐릭터를 움직이는 것: 패드나 방향키를 누르고 있거나, 물건으로 가기로 고른 물건까지 저절로 걷는 중이다.
+type Motion = { kind: "held"; direction: Direction; timer: number } | { kind: "auto"; timer: number };
+// 저절로 걷는 동안 A가 대신 보이는 글. 지나가는 물건은 열지 않는다.
+const EN_ROUTE = "이동 중…";
 
 export type LivingRoomParticipant = {
   id: string;
@@ -29,33 +50,65 @@ export type LivingRoomProps = {
   // 트리 그림 위에 겹쳐 그릴 장식(#8)과, 트리 대화창의 "장식 달기" 동작.
   treeDecorations?: ReactNode;
   onDecorateTree?: () => void;
-  // 트리 아래 선물(#25): 그림 위에 놓인 상자와, 선물 이름표·대화창의 문장과 동작.
+  // 트리 아래 선물 자리(#25): 그림 위에 놓인 상자와, 선물 이름표·대화창의 문장과 동작.
   giftBoxes?: ReactNode;
+  // 액자 그림과, 캐릭터가 액자 앞에서 살펴보기를 누를 때 여는 동작.
   photoFrame?: ReactNode;
+  onOpenPhoto?: () => void;
+  // 현관 매트에서 앞쪽 벽을 보고 "나가기"를 고르면 부른다.
+  onLeave?: () => void;
   gifts?: { label: string; description: string; actions: readonly RoomAction[] };
-  // 제목 줄 오른쪽(없으면 참여자 수)과 제목 아래 방 메뉴(#33). 거실 그림 밖이라 물건의 누르는 영역과 겹치지 않는다.
+  // 제목 줄 오른쪽(없으면 참여자 수)과 제목 아래 방 메뉴(#33).
   titleAside?: ReactNode;
   titleRef?: RefObject<HTMLHeadingElement | null>;
   menu?: ReactNode;
   hint?: string;
+  // 처음 입장 환영창이 떠 있는 동안에는 조작 안내를 미뤘다가 환영창을 닫으면 보여 준다.
+  guideOnHold?: boolean;
 };
 
 export type RoomAction = { label: string; onSelect: () => void };
 
-const stockingColors = ["rose", "teal", "gold", "plum"] as const;
-const ORIGINAL_MANTEL_SLOTS = 4;
-const MANTEL_EXTENSION = 42;
+// 한 칸 걷는 시간. 누르고 있으면 이 간격으로 계속 걷는다.
+const STEP_MS = 150;
 
-function fitMantelNames(mantel: HTMLElement) {
-  for (const label of mantel.querySelectorAll<HTMLElement>(".winter-room__stocking-name")) {
-    const { lineHeight, paddingTop, paddingBottom } = getComputedStyle(label);
-    const maxHeight = 3 * parseFloat(lineHeight) + parseFloat(paddingTop) + parseFloat(paddingBottom);
-    label.style.removeProperty("--stocking-name-width");
-    for (const width of [1.125, 1.25, 1.5, 2, 3, 4, 6, 8]) {
-      if (label.scrollWidth <= label.clientWidth && label.clientHeight <= maxHeight) break;
-      label.style.setProperty("--stocking-name-width", String(width));
-    }
-  }
+const PAD: ReadonlyArray<readonly [Direction, string]> = [
+  ["up", "위로 걷기"],
+  ["left", "왼쪽으로 걷기"],
+  ["right", "오른쪽으로 걷기"],
+  ["down", "아래로 걷기"],
+];
+// 방향키는 key로, WASD는 한글 입력 상태에서도 같은 자리의 키가 되도록 code로 읽는다.
+const KEY_DIRECTIONS: Readonly<Record<string, Direction>> = {
+  ArrowUp: "up",
+  ArrowDown: "down",
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  KeyW: "up",
+  KeyS: "down",
+  KeyA: "left",
+  KeyD: "right",
+};
+const directionOf = (event: KeyboardEvent) => KEY_DIRECTIONS[event.key] ?? KEY_DIRECTIONS[event.code];
+
+// 대화창이나 열린 화면(모두 <dialog>)이 떠 있는 동안에는 걷지 않는다.
+const dialogOpen = () => document.querySelector("dialog[open]") !== null;
+// 글을 쓰는 칸에서는 키를 가로채지 않는다.
+const isTextEntry = (element: Element | null) =>
+  element instanceof HTMLElement && (element.isContentEditable || element.closest("input, textarea, select") !== null);
+// 초점이 버튼·링크에 있으면 Space·Enter는 그 버튼을 누른다(살펴보기 버튼이면 그 버튼이 한 번만 연다).
+const isActivatable = (element: Element | null) => element?.closest("button, a[href], summary, [role='button'], [role='link']") != null;
+const isAKey = (event: KeyboardEvent) => event.key === " " || event.key === "Enter";
+
+// 지도 픽셀 사각형을 지도 층 안의 비율 자리로. depth를 주면 그 줄의 물건과 같은 앞뒤에 놓인다.
+function slotStyle({ x, y, width, height }: Rect, depth?: number): CSSProperties {
+  return {
+    zIndex: depth,
+    left: `${(x / MAP_SIZE.width) * 100}%`,
+    top: `${(y / MAP_SIZE.height) * 100}%`,
+    width: `${(width / MAP_SIZE.width) * 100}%`,
+    height: `${(height / MAP_SIZE.height) * 100}%`,
+  };
 }
 
 export function LivingRoom({
@@ -68,24 +121,64 @@ export function LivingRoom({
   onDecorateTree,
   giftBoxes,
   photoFrame,
+  onOpenPhoto,
+  onLeave,
   gifts,
   titleAside,
   titleRef,
   menu,
-  hint = "방 안의 물건을 눌러 살펴보세요.",
+  hint = "패드로 걷고, 물건 앞에서 A를 눌러 살펴보세요.",
+  guideOnHold = false,
 }: LivingRoomProps) {
   const titleId = useId();
   const dialogTitleId = useId();
   const dialogDescriptionId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  const mantel = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const examineButton = useRef<HTMLButtonElement>(null);
+  const guideDialog = useRef<HTMLDialogElement>(null);
+  const gotoDialog = useRef<HTMLDialogElement>(null);
+  const gotoButton = useRef<HTMLButtonElement>(null);
+  const gotoTitleId = useId();
+  // 물건을 고르지 않고 닫은 목록은 초점을 여는 버튼으로 돌려준다. 고르면 초점은 A로 간다.
+  const gotoReturn = useRef(true);
+  const guideTitleId = useId();
+  const guideDescriptionId = useId();
+  const guide = useControlsGuide();
+  const guideOpen = !guide.seen && !guideOnHold;
   const [selection, setSelection] = useState<Selection | null>(null);
   const motion = useRoomMotion();
-  const expanded = participants.length > ORIGINAL_MANTEL_SLOTS;
-  const mantelCount = Math.min(participants.length, expanded ? ROOM_PARTICIPANT_LIMIT : ORIGINAL_MANTEL_SLOTS);
-  const mantelParticipants = participants.slice(0, mantelCount);
-  const mantelLabels = JSON.stringify(mantelParticipants.map(({ id, name }) => [id, name]));
-  const extension = expanded ? MANTEL_EXTENSION : 0;
+  // 선반에는 양말을 6개까지 건다. 정원이 생기기 전에 6명을 넘은 방의 나머지 양말은 벽난로 대화창에서 고른다.
+  const mantelParticipants = participants.slice(0, ROOM_PARTICIPANT_LIMIT);
+  const extraParticipants = participants.slice(ROOM_PARTICIPANT_LIMIT);
+  const stockingCount = mantelParticipants.length;
+  const myIndex = mantelParticipants.findIndex(({ id }) => id === currentParticipantId);
+  const stockings = useMemo(
+    () => Array.from({ length: stockingCount }, (_, index): MapStocking => ({ tint: STOCKING_TINTS[index]!, own: index === myIndex })),
+    [stockingCount, myIndex],
+  );
+  const map = useMemo(() => createRoomMap(stockingCount), [stockingCount]);
+  const [walker, setWalker] = useState({ hero: SPAWN, stride: 0 });
+  const latest = useRef({ map, walker, reduced: motion.reduced, mantel: mantelParticipants });
+  const [walking, setWalking] = useState(false);
+  const walkTimer = useRef(0);
+  const moving = useRef<Motion | null>(null);
+  // 화면에 그리는 저절로 걷기 여부. moving과 함께 setMotion으로만 바꾼다.
+  const [enRoute, setEnRoute] = useState(false);
+  // 화면 읽기 알림. text가 null이면 마주 본 물건(`<이름> 앞`)을 읽는다. count는 같은 문장을 다시 읽게 하는 데 쓴다.
+  const [notice, setNotice] = useState<{ text: string | null; count: number }>({ text: null, count: 0 });
+  // 이번 누르기에서 이미 "막혔어요"를 알렸는지. 누르고 있는 동안 막힌 벽에 대고 계속 알리지 않는다.
+  const blockedSaid = useRef(false);
+  // 포인터로 누르고 있는 패드 버튼. 그 누르기에 따라오는 click은 더 걷지 않는다.
+  const padPress = useRef<{ pointerId: number; button: HTMLElement } | null>(null);
+  // 지금 누르고 있는 A 키(Space·Enter)들과, 누르고 있는 동안 A가 창이나 화면을 연 키들. 연 키는 저마다 떼기 전까지 자동 반복과
+  // 떼는 순간의 누르기가 새로 열린 창 안의 버튼(장식 달기·닫기 등)을 누르지 않게 막는다. 다시 누르면 평소대로 눌린다.
+  const aKeys = useRef({ held: new Set<string>(), opened: new Set<string>() });
+  const { hero } = walker;
+  const view = camera(hero);
+  const target = facingTarget(hero, map);
+  latest.current = { map, walker, reduced: motion.reduced, mantel: mantelParticipants };
+  const targetName = target ? nameOf(target) : null;
   const selectedParticipant = selection && "participantId" in selection
     ? participants.find(({ id }) => id === selection.participantId)
     : undefined;
@@ -99,75 +192,287 @@ export function LivingRoom({
           : "이 양말에 카드를 넣어 마음을 전할 수 있다.",
       }
     : selection && "object" in selection
-      ? selection.object === "gifts" && gifts ? { title: objects.gifts.title, description: gifts.description } : objects[selection.object]
+      ? selection.object === "gifts" && gifts
+        ? { title: objects.gifts.title, description: gifts.description }
+        : selection.object === "fireplace" && extraParticipants.length
+          ? { title: objects.fireplace.title, description: `${objects.fireplace.description} 선반에 다 걸지 못한 양말 ${extraParticipants.length}개가 벽난로 옆에 놓여 있다.` }
+          : objects[selection.object]
       : undefined;
   const hasDetails = Boolean(details);
   const treeAction = selection && "object" in selection && selection.object === "tree" ? onDecorateTree : undefined;
-  const giftActions = selection && "object" in selection && selection.object === "gifts" ? gifts?.actions ?? [] : [];
+  const selectedObject = selection && "object" in selection ? selection.object : undefined;
+  const objectActions: readonly RoomAction[] = selectedObject === "gifts"
+    ? gifts?.actions ?? []
+    : selectedObject === "exit" && onLeave
+      ? [{ label: "나가기", onSelect: onLeave }]
+      : selectedObject === "fireplace"
+        ? extraParticipants.map((participant) => ({ label: stockingName(participant), onSelect: () => openStocking(participant) }))
+        : [];
+  const interactRef = useRef(interact);
+  interactRef.current = interact;
 
-  useLayoutEffect(() => {
-    const group = mantel.current;
-    const scene = group?.parentElement;
-    if (!expanded || !group || !scene) return;
-    const fit = () => fitMantelNames(group);
-    fit();
-    const resize = new ResizeObserver(fit);
-    resize.observe(scene);
-    document.fonts.addEventListener("loadingdone", fit);
-    return () => {
-      resize.disconnect();
-      document.fonts.removeEventListener("loadingdone", fit);
-    };
-  }, [expanded, mantelLabels]);
+  // 제자리에서 마주 본 양말의 주인이 바뀌면(참여자가 나가 양말이 한 칸씩 당겨지는 등) 새 주인을 알린다.
+  // 도착 알림이나 앞서 들은 이름만 믿고 A를 눌러 다른 사람의 양말을 여는 일이 없게 한다. A의 이름도 같은 화면에서 함께 바뀐다.
+  const facedOwner = target?.kind === "stocking" ? mantelParticipants[target.slot]?.id ?? null : null;
+  const facedRef = useRef({ x: hero.x, y: hero.y, facing: hero.facing, owner: facedOwner });
+  useEffect(() => {
+    const previous = facedRef.current;
+    facedRef.current = { x: hero.x, y: hero.y, facing: hero.facing, owner: facedOwner };
+    const samePlace = previous.x === hero.x && previous.y === hero.y && previous.facing === hero.facing;
+    if (!samePlace || previous.owner === facedOwner || moving.current?.kind === "auto") return;
+    if (!facedOwner) announce("앞에 있던 양말이 없어졌어요");
+    else if (previous.owner) announce(`양말 주인이 바뀌었어요. 지금 앞은 ${targetName}`);
+    // 빈 칸이 다음 새로고침에 다른 사람의 양말로 채워지면 "없어졌어요"가 남지 않게 지금 앞의 양말을 알린다.
+    else if (target?.kind === "stocking") announce(`지금 앞은 ${targetName}`);
+  }, [hero.x, hero.y, hero.facing, facedOwner]);
 
   useLayoutEffect(() => {
     const panel = dialog.current;
     if (!panel) return;
-    if (selection && hasDetails && !panel.open) panel.showModal();
+    if (selection && hasDetails && !panel.open) {
+      panel.showModal();
+      // 나가기는 방을 떠나는 동작이라 처음 초점을 덜 파괴적인 닫기에 둔다(WAI-ARIA APG 대화창 패턴).
+      // Enter·Space를 한 번 더 눌러도 방에 남는다. 다른 대화창은 첫 동작 버튼에 초점이 간다.
+      if ("object" in selection && selection.object === "exit") closeButton.current?.focus();
+    }
     if (!hasDetails && panel.open) panel.close();
   }, [selection, hasDetails]);
 
-  function renderObject(object: RoomObject) {
-    return (
-      <button
-        className={`winter-room__object winter-room__object--${object}`}
-        type="button"
-        aria-haspopup="dialog"
-        onClick={(event) => {
-          // 터치로 연 선물함도 닫을 때 거실의 선물 버튼으로 돌아간다.
-          if (object === "gifts") event.currentTarget.focus({ preventScroll: true });
-          setSelection({ object });
-        }}
-      >
-        <span className="winter-room__object-label">{object === "gifts" && gifts ? gifts.label : objects[object].title}</span>
-      </button>
-    );
+  useLayoutEffect(() => {
+    const panel = guideDialog.current;
+    if (guideOpen && panel && !panel.open) panel.showModal();
+  }, [guideOpen]);
+
+  // 키보드는 페이지 어디서나 받는다(먼저 누를 필요 없음). 방향키·WASD는 걷기, Space·Enter는 A(살펴보기)다.
+  // 대화창이 열려 있거나 글 칸에 초점이 있으면 가로채지 않고, Esc(B)는 열린 대화창이 스스로 닫는다.
+  useEffect(() => {
+    function guardDown(event: KeyboardEvent) {
+      if (!isAKey(event)) return;
+      const keys = aKeys.current;
+      if (!event.repeat) {
+        keys.held.add(event.key);
+        keys.opened.delete(event.key);
+      } else if (keys.opened.has(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+    function guardUp(event: KeyboardEvent) {
+      const keys = aKeys.current;
+      keys.held.delete(event.key);
+      if (!keys.opened.delete(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    function keyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (dialogOpen() || isTextEntry(document.activeElement)) return;
+      const direction = directionOf(event);
+      if (direction) {
+        event.preventDefault();
+        if (!event.repeat) press(direction);
+        return;
+      }
+      if (event.key === "Escape") {
+        release();
+        return;
+      }
+      if (event.key !== " " && event.key !== "Enter") return;
+      if (isActivatable(document.activeElement)) return;
+      event.preventDefault();
+      // 화면을 다시 그리기 전에 걸은 걸음까지 반영하도록, 그린 값이 아니라 지금 자리에서 마주 본 물건을 고른다.
+      const { map, walker } = latest.current;
+      const target = facingTarget(walker.hero, map);
+      if (event.repeat || !target || moving.current?.kind === "auto") return;
+      // A 버튼을 누른 것과 같이 초점을 A에 두어, 연 대화창이나 화면이 닫히면 A로 돌아온다.
+      examineButton.current?.focus({ preventScroll: true });
+      interactRef.current(target);
+    }
+    function keyUp(event: KeyboardEvent) {
+      const direction = directionOf(event);
+      if (direction) release(direction);
+    }
+    // 창이 초점을 잃으면 keyup을 못 받을 수 있어 걷기와 누르고 있는 키는 잊는다. A가 연 키는 남겨, 초점이 돌아와서도
+    // 누르고 있던 그 키의 자동 반복을 막는다. 그 키를 떼거나 새로 누르면 풀린다.
+    const stop = () => {
+      release();
+      aKeys.current.held.clear();
+    };
+    addEventListener("keydown", guardDown, true);
+    addEventListener("keyup", guardUp, true);
+    addEventListener("keydown", keyDown);
+    addEventListener("keyup", keyUp);
+    addEventListener("blur", stop);
+    return () => {
+      removeEventListener("keydown", guardDown, true);
+      removeEventListener("keyup", guardUp, true);
+      removeEventListener("keydown", keyDown);
+      removeEventListener("keyup", keyUp);
+      removeEventListener("blur", stop);
+      stop();
+      window.clearTimeout(walkTimer.current);
+    };
+  }, []);
+
+  // 취소되거나, 붙잡기를 잃고 패드 밖이나 브라우저 밖에서 끝난 패드 누르기에는 click이 따라오지 않는다. 다음에 포인터 없이 온
+  // 누르기를 같은 누르기로 보지 않게 잊는다. lostpointercapture는 평소 click 직전에도 오므로 끝난 자리로 정한다.
+  useEffect(() => {
+    function ended(event: PointerEvent) {
+      const press = padPress.current;
+      if (press?.pointerId !== event.pointerId) return;
+      if (event.type === "pointercancel" || !press.button.contains(event.target as Node)) padPress.current = null;
+    }
+    const forget = () => {
+      padPress.current = null;
+    };
+    addEventListener("pointerup", ended, true);
+    addEventListener("pointercancel", ended, true);
+    addEventListener("blur", forget);
+    document.addEventListener("visibilitychange", forget);
+    return () => {
+      removeEventListener("pointerup", ended, true);
+      removeEventListener("pointercancel", ended, true);
+      removeEventListener("blur", forget);
+      document.removeEventListener("visibilitychange", forget);
+    };
+  }, []);
+
+  function stockingName(participant: LivingRoomParticipant) {
+    return `${participant.name}의 양말${participant.id === currentParticipantId ? " (나)" : ""}`;
   }
 
-  function renderStocking(participant: LivingRoomParticipant, index: number) {
-    const own = participant.id === currentParticipantId;
-    const staggered = expanded && index < mantelCount;
-    return (
-      <button
-        key={participant.id}
-        className="winter-room__stocking"
-        type="button"
-        data-color={stockingColors[index % stockingColors.length]}
-        data-own={own}
-        style={staggered ? { gridColumn: index + 1 } : undefined}
-        aria-label={`${participant.name}의 양말${own ? " (나)" : ""}`}
-        aria-haspopup="dialog"
-        onClick={(event) => {
-          if (staggered) event.currentTarget.focus({ preventScroll: true });
-          if (!own && onWriteCard) onWriteCard(participant.id);
-          else setSelection({ participantId: participant.id });
-        }}
-      >
-        <span className="winter-room__stocking-sprite" aria-hidden="true" />
-        <span className="winter-room__stocking-name">{participant.name}</span>
-        {own && <span className="winter-room__stocking-owner" aria-hidden="true">나</span>}
-      </button>
-    );
+  function nameOf(target: Target): string {
+    if (target.kind === "stocking") {
+      const participant = mantelParticipants[target.slot];
+      return participant ? stockingName(participant) : "양말";
+    }
+    if (target.object === "photo") return "액자";
+    if (target.object === "gifts" && gifts) return gifts.label;
+    return objects[target.object].title;
+  }
+
+  // 친구 양말은 카드 쓰기를 바로 열고, 내 양말은 받은 카드로 가는 대화창을 연다.
+  function openStocking(participant: LivingRoomParticipant) {
+    if (participant.id !== currentParticipantId && onWriteCard) onWriteCard(participant.id);
+    else setSelection({ participantId: participant.id });
+  }
+
+  // 캐릭터가 마주 본 물건의 대화창이나 화면을 연다.
+  function interact(target: Target) {
+    release();
+    for (const key of aKeys.current.held) aKeys.current.opened.add(key);
+    if (target.kind === "stocking") {
+      const participant = mantelParticipants[target.slot];
+      if (participant) openStocking(participant);
+      return;
+    }
+    if (target.object === "photo") onOpenPhoto?.();
+    else setSelection({ object: target.object });
+  }
+
+  function announce(text: string) {
+    setNotice(({ count }) => ({ text, count: count + 1 }));
+  }
+
+  // 물건으로 가기 목록 순서: 내 양말, 벽의 물건, 친구 양말, 바닥의 물건과 나가는 곳.
+  function destinations(): Array<{ destination: Destination; name: string; own?: true }> {
+    const stocking = (participant: LivingRoomParticipant) => ({
+      destination: { kind: "stocking", participantId: participant.id } as const,
+      name: stockingName(participant),
+      own: participant.id === currentParticipantId || undefined,
+    });
+    const object = (object: MapObject) => ({ destination: { kind: "object", object } as const, name: nameOf({ kind: "object", object }) });
+    return [
+      ...mantelParticipants.filter(({ id }) => id === currentParticipantId).map(stocking),
+      ...WALL_OBJECTS.map(object),
+      ...mantelParticipants.filter(({ id }) => id !== currentParticipantId).map(stocking),
+      ...FLOOR_OBJECTS.map(object),
+    ];
+  }
+
+  function openGoto() {
+    release();
+    gotoReturn.current = true;
+    gotoDialog.current?.showModal();
+  }
+
+  // 고른 물건 앞까지 한 칸씩 걷고 그 물건을 바라본다(동작 줄이기면 바로 옮긴다). 열지는 않는다. 여는 것은 A다.
+  // 걸음마다 지금 지도와 참여자로 길을 새로 잡으므로, 걷는 중 양말 칸이 바뀌면 바뀐 칸으로 가고 그 사람이 나가면 멈춘다.
+  function goTo(destination: Destination, name: string) {
+    gotoReturn.current = false;
+    for (const key of aKeys.current.held) aKeys.current.opened.add(key);
+    gotoDialog.current?.close();
+    examineButton.current?.focus({ preventScroll: true });
+    release();
+    const arrived = `${name} 앞에 도착`;
+    const plan = (): Direction[] | null => {
+      const { map, walker, mantel } = latest.current;
+      const slot = destination.kind === "stocking" ? mantel.findIndex(({ id }) => id === destination.participantId) : -1;
+      const target: Target | null = destination.kind === "object" ? destination : slot < 0 ? null : { kind: "stocking", slot };
+      return target && pathTo(map, walker.hero, target);
+    };
+    const finish = (presses: Direction[] | null) => {
+      release();
+      announce(presses ? arrived : `${name}을 찾을 수 없어요`);
+    };
+    if (latest.current.reduced) {
+      const presses = plan();
+      for (const direction of presses ?? []) walk(direction);
+      finish(presses);
+      return;
+    }
+    const advance = () => {
+      const presses = plan();
+      if (presses?.length) walk(presses[0]!);
+      else finish(presses);
+    };
+    announce("");
+    setMotion({ kind: "auto", timer: window.setInterval(advance, STEP_MS) });
+    advance();
+  }
+
+  function setMotion(next: Motion | null) {
+    moving.current = next;
+    setEnRoute(next?.kind === "auto");
+  }
+
+  function walk(direction: Direction) {
+    if (dialogOpen()) {
+      release();
+      return;
+    }
+    const { map, walker, reduced } = latest.current;
+    const next = step(walker.hero, direction, map);
+    if (next === walker.hero) {
+      if (!blockedSaid.current) announce("막혔어요");
+      blockedSaid.current = true;
+      return;
+    }
+    if (moving.current?.kind !== "auto") setNotice((current) => (current.text === null ? current : { ...current, text: null }));
+    const moved = next.x !== walker.hero.x || next.y !== walker.hero.y;
+    const updated = { hero: next, stride: walker.stride + (moved ? 1 : 0) };
+    latest.current = { ...latest.current, walker: updated };
+    setWalker(updated);
+    if (!moved || reduced) return;
+    setWalking(true);
+    window.clearTimeout(walkTimer.current);
+    walkTimer.current = window.setTimeout(() => setWalking(false), STEP_MS);
+  }
+
+  // 패드·방향키를 새로 누를 때마다 부른다. 저절로 걷던 중이면 멈춘다.
+  function press(direction: Direction) {
+    release();
+    blockedSaid.current = false;
+    walk(direction);
+    setMotion({ kind: "held", direction, timer: window.setInterval(() => walk(direction), STEP_MS) });
+  }
+
+  // direction을 주면 그 방향을 누르고 있을 때만 멈춘다(그 키나 패드를 뗐을 때). 주지 않으면 저절로 걷기까지 무엇이든 멈춘다.
+  function release(direction?: Direction) {
+    const current = moving.current;
+    if (!current || (direction && (current.kind !== "held" || current.direction !== direction))) return;
+    window.clearInterval(current.timer);
+    setMotion(null);
   }
 
   return (
@@ -182,29 +487,106 @@ export function LivingRoom({
           {menu}
         </header>
 
-        <div className="winter-room__scene" data-motion={motion.paused ? "paused" : "running"}
-          data-staggered-stockings={expanded ? mantelCount : undefined}>
-          <img src={expanded ? extendedRoom : winterRoom} alt="" width="128" height={144 + extension} />
-          <RoomAmbience extension={extension} />
-          {treeDecorations}
-          {giftBoxes}
-          {renderObject("window")}
-          {photoFrame}
-          {renderObject("tree")}
-          {participants.length > 0 && (
-            <div ref={mantel} className="winter-room__mantel" role="group" aria-label="벽난로 위 양말">
-              {mantelParticipants.map(renderStocking)}
+        {/* 화면은 지도의 10×9칸만큼을 보여 주고, 지도는 캐릭터를 따라 칸 단위로 움직인다. 그림 속 물건은 누를 수 없다. */}
+        <div className="winter-room__viewport" data-instant={motion.reduced || undefined}>
+          <div
+            className="winter-room__map"
+            style={{
+              inlineSize: `${(MAP_SIZE.width / VIEW.width) * 100}%`,
+              transform: `translate(${(-view.x / MAP_SIZE.width) * 100}%, ${(-view.y / MAP_SIZE.height) * 100}%)`,
+            }}
+          >
+            <RoomTiles stockings={stockings} motion={motion.paused ? "paused" : "running"} />
+            <div className="winter-room__slot winter-room__slot--photo" style={slotStyle(SLOTS.photo)}>{photoFrame}</div>
+            <div className="winter-room__slot" style={slotStyle(SLOTS.decorations, fixtureDepth(FIXTURES.tree))}>{treeDecorations}</div>
+            <div className="winter-room__slot" style={slotStyle(SLOTS.gifts, fixtureDepth(FIXTURES.gifts))}>{giftBoxes}</div>
+            <div
+              className="winter-room__hero"
+              data-tile={`${hero.x},${hero.y}`}
+              data-facing={hero.facing}
+              style={{
+                inlineSize: `${(TILE / MAP_SIZE.width) * 100}%`,
+                blockSize: `${((TILE * 1.5) / MAP_SIZE.height) * 100}%`,
+                transform: `translate(${hero.x * 100}%, ${((hero.y * TILE - TILE / 2) / (TILE * 1.5)) * 100}%)`,
+                zIndex: heroDepth(hero),
+              }}
+            >
+              <Hero facing={hero.facing} walking={walking} stride={walker.stride} tint={STOCKING_TINTS[Math.max(0, myIndex)]!} />
             </div>
+          </div>
+          {targetName && !enRoute && (
+            // 캐릭터가 화면 아래쪽 절반에 있으면 글상자를 위로 올려 캐릭터를 가리지 않는다.
+            <p className="winter-room__textbox" data-place={hero.y * TILE + TILE / 2 - view.y > VIEW.height / 2 ? "top" : undefined} aria-hidden="true">
+              <span className="winter-room__textbox-name">{targetName}</span>
+              <span className="winter-room__textbox-key">A</span>
+            </p>
           )}
-          {renderObject("fireplace")}
-          {renderObject("gifts")}
         </div>
 
-        {participants.length > mantelCount && (
-          <div className="winter-room__more-stockings" role="group" aria-label="더 걸린 양말">
-            {participants.slice(mantelCount).map((participant, index) => renderStocking(participant, mantelCount + index))}
+        <div className="winter-room__controls">
+          <div className="winter-room__pad" role="group" aria-label="방향 패드">
+            {PAD.map(([direction, label]) => (
+              <button
+                key={direction}
+                type="button"
+                className={`winter-room__pad-button winter-room__pad-button--${direction}`}
+                aria-label={label}
+                tabIndex={-1}
+                onPointerDown={(event) => {
+                  if (!event.isPrimary || event.button !== 0) return;
+                  // 누르는 동안 초점을 옮기지 않고 손을 뗄 때까지 걷는다.
+                  event.preventDefault();
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  padPress.current = { pointerId: event.pointerId, button: event.currentTarget };
+                  press(direction);
+                }}
+                onPointerUp={() => release(direction)}
+                onPointerCancel={() => release(direction)}
+                onLostPointerCapture={() => release(direction)}
+                onContextMenu={(event) => event.preventDefault()}
+                onClick={() => {
+                  // 화면 읽기 프로그램의 두 번 탭처럼 포인터 없이 온 누르기는 한 번 걷는다.
+                  if (!padPress.current) {
+                    release();
+                    blockedSaid.current = false;
+                    walk(direction);
+                  }
+                  padPress.current = null;
+                }}
+              >
+                <span className="winter-room__pad-arrow" aria-hidden="true" />
+              </button>
+            ))}
           </div>
-        )}
+          <div className="winter-room__actions">
+            <button
+              ref={examineButton}
+              type="button"
+              className="winter-room__examine"
+              aria-disabled={enRoute || undefined}
+              onContextMenu={(event) => event.preventDefault()}
+              onClick={(event) => {
+                // 터치로 눌러도 초점을 여기에 두어, 연 대화창과 화면이 닫히면 이 버튼으로 돌아온다.
+                event.currentTarget.focus({ preventScroll: true });
+                if (target && moving.current?.kind !== "auto") interact(target);
+              }}
+            >
+              <span className="winter-room__examine-key">A</span>
+              <span className="winter-room__examine-caption">
+                {enRoute ? EN_ROUTE : `살펴보기${targetName ? ` · ${targetName}` : ""}`}
+              </span>
+            </button>
+            <button ref={gotoButton} type="button" className="winter-room__goto" aria-haspopup="dialog" onClick={openGoto}>
+              물건으로 가기
+            </button>
+          </div>
+          {/* 같은 문장을 이어서 알릴 때(막힌 벽에 다시 누르기 등)는 보이지 않는 글자 하나를 번갈아 붙여 다시 읽게 한다. */}
+          <p className="visually-hidden" aria-live="polite">
+            {notice.text === null
+              ? targetName ? `${targetName} 앞` : ""
+              : `${notice.text}${notice.text && notice.count % 2 ? "\u200b" : ""}`}
+          </p>
+        </div>
 
         <div className="winter-room__footer">
           <p className="winter-room__hint">{hint}</p>
@@ -252,7 +634,7 @@ export function LivingRoom({
               장식 달기
             </button>
           )}
-          {giftActions.map((action, index) => (
+          {objectActions.map((action, index) => (
             <button
               key={action.label}
               type="button"
@@ -266,10 +648,63 @@ export function LivingRoom({
             </button>
           ))}
           <form method="dialog">
+            <button ref={closeButton} type="submit">닫기</button>
+          </form>
+        </div>
+      </dialog>
+
+      <dialog
+        ref={gotoDialog}
+        className="winter-room__dialog winter-room__goto-dialog"
+        aria-labelledby={gotoTitleId}
+        onClose={() => {
+          if (gotoReturn.current) gotoButton.current?.focus({ preventScroll: true });
+        }}
+      >
+        <h2 id={gotoTitleId}>물건으로 가기</h2>
+        {/* list-style을 없앤 목록은 WebKit(VoiceOver)이 목록으로 읽지 않으므로 역할을 적는다. */}
+        <ul className="winter-room__goto-list" role="list">
+          {destinations().map(({ destination, name, own }) => (
+            <li key={JSON.stringify(destination)}>
+              <button type="button" data-own={own} onClick={() => goTo(destination, name)}>
+                {name}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="winter-room__dialog-actions">
+          <form method="dialog">
             <button type="submit">닫기</button>
           </form>
         </div>
       </dialog>
+
+      {/* 처음 안내: 휴대폰에서는 패드와 A만 말하고, 키보드 안내는 마우스·트랙패드가 있는 기기에서만 보인다. */}
+      {guideOpen && (
+        <dialog
+          ref={guideDialog}
+          className="winter-room__dialog winter-room__guide"
+          aria-labelledby={guideTitleId}
+          aria-describedby={guideDescriptionId}
+          onClose={guide.dismiss}
+        >
+          <h2 id={guideTitleId}>거실 둘러보는 법</h2>
+          <div id={guideDescriptionId}>
+            <ul className="winter-room__guide-steps">
+              <li>화면 아래 방향 패드를 누르면 걸어요. 누르고 있으면 계속 걸어요.</li>
+              <li>물건 앞에 서서 A(살펴보기)를 누르면 살펴볼 수 있어요.</li>
+              <li>물건으로 가기에서 물건을 고르면 그 앞까지 걸어가요.</li>
+              <li>열린 창은 닫기를 눌러 닫아요.</li>
+            </ul>
+            <p className="winter-room__guide-keys">키보드로는 방향키나 WASD로 걷고, Space·Enter로 살펴보고, Esc로 닫아요.</p>
+          </div>
+          <div className="winter-room__dialog-actions">
+            <form method="dialog">
+              <button type="submit" className="winter-room__card-action">알겠어요</button>
+            </form>
+          </div>
+        </dialog>
+      )}
     </section>
   );
 }

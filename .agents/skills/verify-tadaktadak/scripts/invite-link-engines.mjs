@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { dismissWelcome } from "./dismiss-welcome.mjs";
+import { dismissControlsGuide, standAtOwnStocking } from "./game-room.mjs";
 
 const [base, shots, serverLog] = process.argv.slice(2);
 if (!base || !shots || !serverLog || !process.env.PLAYWRIGHT_CORE) {
@@ -76,7 +77,8 @@ async function verify(browser, engine, width, height) {
     await nameField(owner, "#entry-create").fill("테스트방장");
     await activate(button(owner, "방 만들기"));
     await dismissWelcome(owner, activate);
-    await button(owner, "테스트방장의 양말 (나)").waitFor();
+    await dismissControlsGuide(owner, activate);
+    await standAtOwnStocking(owner, "테스트방장");
     const roomUrl = owner.url();
     await activate(button(owner, "초대하기"));
     await owner.evaluate(() => document.fonts.ready.then(() => true));
@@ -169,7 +171,8 @@ async function verify(browser, engine, width, height) {
     await nameField(friend, "#entry-join").fill("테스트친구");
     await activate(button(friend, "들어가기"));
     await dismissWelcome(friend, activate);
-    await button(friend, "테스트친구의 양말 (나)").waitFor();
+    await dismissControlsGuide(friend, activate);
+    await standAtOwnStocking(friend, "테스트친구");
     assert.ok(friend.url() === roomUrl && joinCount === 1);
     await friend.goBack();
     await friend.waitForFunction(() => document.activeElement === document.querySelector("#entry-join h2"));
@@ -180,7 +183,7 @@ async function verify(browser, engine, width, height) {
     await checkLanding(firstCode);
     await nameField(friend, "#entry-join").fill("다른이름");
     await activate(button(friend, "들어가기"));
-    await button(friend, "테스트친구의 양말 (나)").waitFor();
+    await standAtOwnStocking(friend, "테스트친구");
     await button(friend, "참여자 2명").waitFor();
     assert.ok(joinCount === 2);
     ok(stage);
@@ -212,14 +215,16 @@ async function verify(browser, engine, width, height) {
     await nameField(other, "#entry-join").fill("테스트새친구");
     await activate(button(other, "들어가기"));
     await dismissWelcome(other, activate);
-    await button(other, "테스트새친구의 양말 (나)").waitFor();
+    await dismissControlsGuide(other, activate);
+    await standAtOwnStocking(other, "테스트새친구");
     const manual = await makePage();
     await manual.goto(base + "/");
     await codeField(manual).fill(newCode);
     await nameField(manual, "#entry-join").fill("테스트수동");
     await activate(button(manual, "들어가기"));
     await dismissWelcome(manual, activate);
-    await button(manual, "테스트수동의 양말 (나)").waitFor();
+    await dismissControlsGuide(manual, activate);
+    await standAtOwnStocking(manual, "테스트수동");
     await button(manual, "참여자 4명").waitFor();
     ok(stage);
 

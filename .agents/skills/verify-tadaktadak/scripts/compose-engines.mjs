@@ -9,9 +9,11 @@
 // 판정(모두 보이는 영역 기준): 입력란 초점 유지, 입력란이 버튼 줄 위로 40px 이상 보임, 커서 줄이 입력란·버튼 줄 위에 보이고 그 자리를 누르면
 // 입력란이 맞음(hit-test), 보내기·닫기 버튼이 통째로 보이고 가운데를 누르면 그 버튼이 맞음, 요약·오류 문구가 보임, 가로 스크롤 없음.
 // 헤드리스 엔진은 레이아웃 뷰포트째 줄이므로 실제 iOS·Android 가상 키보드 확인을 대신하지 않는다.
+// 거실은 걷는 지도다(#111). 조작 안내를 탭으로 닫고, 패드를 탭해 친구 양말·선물 앞까지 걸어가 A를 탭해 작성 창을 연다.
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { createRoomMap, dismissControlsGuide, examine, stockingIn } from "./game-room.mjs";
 
 const [base, clockFile, evidence, engineList = "webkit,chromium"] = process.argv.slice(2);
 if (!base || !clockFile || !evidence || !process.env.PLAYWRIGHT_CORE) {
@@ -30,9 +32,10 @@ const SHORT = "메리 크리스마스!";
 const LONG = Array.from({ length: 12 }, (_, i) => `${i + 2}번째 줄 겨울`).join("\n");
 // 13줄 끝에서 Shift+↑를 8번 → 5번째 줄까지 뒤로 늘린 선택(selectionDirection "backward").
 const UP_PRESSES = 8;
+const MAP = createRoomMap(2);
 const TEXT = {
   card: {
-    open: (p) => p.locator('button[aria-label="친구의 양말"]').tap(),
+    open: async (p) => examine(p, MAP, await stockingIn(p, "친구"), { name: "친구의 양말" }),
     title: "카드 쓰기",
     submit: "카드 보내기",
     summary: ["친구", "12월 25일 0시"],
@@ -42,7 +45,7 @@ const TEXT = {
   },
   gift: {
     open: async (p) => {
-      await p.locator(".winter-room__object--gifts").tap();
+      await examine(p, MAP, "gifts", { name: "선물" });
       await p.locator(".winter-room__dialog[open] button", { hasText: "선물 남기기" }).tap();
       await p.getByText("코코아", { exact: true }).tap();
     },
@@ -155,7 +158,7 @@ async function scenario(browser, engine, width, height) {
   const room = await owner.evaluate(() => fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "방장" }) }).then((r) => r.json()));
   await friend.evaluate((code) => fetch("/api/rooms/join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, name: "친구" }) }).then((r) => r.json()), room.room.code);
   await owner.goto(`${base}/rooms/${room.room.id}`);
-  await owner.locator('button[aria-label="친구의 양말"]').waitFor();
+  await dismissControlsGuide(owner);
   let step = 0;
   const shot = (name) => owner.screenshot({ path: join(evidence, `${tag}-${String(++step).padStart(2, "0")}-${name}.png`) });
   const field = () => owner.locator("dialog[open] textarea");

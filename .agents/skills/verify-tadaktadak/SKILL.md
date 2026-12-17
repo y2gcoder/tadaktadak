@@ -34,6 +34,7 @@ H=.agents/skills/verify-tadaktadak/scripts/clock.sh
 | 초대 링크 송신·수신, 복사·교체·입장·관측 비노출(Chromium·WebKit, 자동) | [초대 링크 검증](features/room-menu.md#초대-링크-검증)의 `invite-link-engines.mjs` | 가짜 Sentry DSN을 넣은 빌드와 새 시각 고정 서버 |
 | 사진 액자 Chromium·WebKit 390×844·320×568(자동) | [사진 액자 검증](features/photo-frame.md)의 `photo-engines.mjs` | 시각 고정 서버와 합성 샘플 |
 | 거실 불빛·눈 움직임, 멈춤·동작 줄이기 Chromium·WebKit(자동, playwright-core 임시 설치) | `PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/living-room-motion-engines.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(새로 띄운 것) |
+| 거실 게임 화면: 걷기·카메라·물건 모두 살펴보기·나가는 곳·처음 안내, 터치와 키보드(Chromium·WebKit × 두 크기 × 2·6명, 자동) | `PLAYWRIGHT_CORE=<dir> node .agents/skills/verify-tadaktadak/scripts/game-room-engines.mjs <base> <증거-디렉터리>` | 위 시각 고정 서버(새로 띄운 것) |
 | 장식 두 브라우저 갱신 시각(자동) | `node scripts/decoration-browsers.mjs <base> <캡처-디렉터리>` | 위 시각 고정 서버(시각 파일은 비워 둔다) |
 
 `mise run dev`(5173)는 개발 DB `.wrangler/state`를 쓰므로 검증에 쓰지 않는다. 사용자가 띄워 둔 서버도 몰기 전에 묻는다.
@@ -90,10 +91,10 @@ $H clock "$run" 2026-12-24T14:59:59.999Z   # 임의 시각(밀리초까지 있�
   - Claude Code: chrome-devtools MCP `new_page`에 참여자별 `isolatedContext`(예 `owner`, `friend`)를 준다. `The browser is already running for …chrome-profile`이 나오면 다른 세션이 그 프로필을 쓰는 중이다. 그 브라우저를 끄지 말고 아래 자동 스크립트(자기 Chrome과 임시 프로필을 따로 띄운다)로 몬다.
   - 그 밖의 브라우저: 한 사람은 `http://127.0.0.1:5299`, 다른 사람은 `http://localhost:5299`로 연다(출처가 달라 쿠키가 갈린다).
 - 휴대폰 화면: 기본 390×844(터치), 작은 화면 320×568. chrome-devtools MCP는 `emulate`의 `viewport: "390x844x2,mobile,touch"`.
-- 방을 만들거나 새 참여자로 들어가면 환영창에서 `거실 둘러보기`를 눌러 거실 조작을 시작한다.
+- 방을 만들거나 새 참여자로 들어가면 환영창에서 `거실 둘러보기`를 누르고, 이어 뜨는 조작 안내에서 `알겠어요`를 눌러 거실 조작을 시작한다.
 - 요소는 접근성 이름으로 고른다. 스냅샷(`take_snapshot`)의 역할·이름이 기준이다. 좌표·탭 순서에 기대지 않는다. 주요 손잡이:
   - 입장 화면: 제목 `타닥타닥`, 구역 `새 방 만들기`·`입장 코드로 들어가기`·`개인 코드로 다시 들어가기`·`이어서 들어가기`, 입력 `방에서 쓸 이름`·`방 입장 코드 (숫자 8자리)`·`내 개인 코드 (영문·숫자 12자리)`, 버튼 `방 만들기`·`들어가기`·`내 양말 찾기`.
-  - 방 화면: 거실 물건 버튼 `창문`·`트리`·`벽난로`·`선물`(선물이 있으면 `선물 N개`), 양말 `<이름>의 양말`(내 것은 `<이름>의 양말 (나)`), 대화창 버튼 `카드 쓰기`·`받은 카드 보기`·`장식 달기`·`선물 남기기`·`선물함 보기`(공개 전)·`선물 열어 보기`(공개 뒤)·`닫기`. 거실 제목 줄의 링크 `처음 화면으로`(방문), 제목 아래 `방 메뉴`의 버튼 `초대하기`·`내 개인 코드`·`참여자 N명`. 각 버튼은 같은 이름의 대화창(`참여자 N명`은 `함께 있는 사람 N명`)을 열고 맨 위에 `닫기`가 있다. `초대하기` 대화창: `방 입장 코드`, 버튼 `코드 복사`, 방장만 `코드 바꾸기`. `내 개인 코드` 대화창: `보기`/`가리기`, `개인 코드 복사`. `함께 있는 사람 N명` 대화창: 방장만 `<이름> 님 내보내기`.
+  - 방 화면: 거실은 걷는 게임 화면이라 물건·양말 버튼이 없다. 방향 패드 `위로 걷기`·`아래로 걷기`·`왼쪽으로 걷기`·`오른쪽으로 걷기`로 물건 앞까지 걸어 A 버튼 `A 살펴보기 · <이름>`을 누른다(키보드는 방향키·WASD와 Space·Enter, Esc). 이름은 `창문`·`액자`(창 `사진 액자`)·`트리`·`벽난로`·`선물`(선물이 있으면 `선물 N개`)·`<이름>의 양말`(내 것은 `<이름>의 양말 (나)`)·가구·`밖으로`(현관 매트에서 아래). 길 찾기는 `scripts/game-room.mjs`([거실 게임 화면](features/game-living-room.md)). 거실을 처음 연 브라우저에는 조작 안내 `거실 둘러보는 법`이 뜨고 `알겠어요`로 닫는다. 대화창 버튼 `카드 쓰기`·`받은 카드 보기`·`장식 달기`·`선물 남기기`·`선물함 보기`(공개 전)·`선물 열어 보기`(공개 뒤)·`닫기`. 거실 제목 줄의 링크 `처음 화면으로`(방문), 제목 아래 `방 메뉴`의 버튼 `초대하기`·`내 개인 코드`·`참여자 N명`. 각 버튼은 같은 이름의 대화창(`참여자 N명`은 `함께 있는 사람 N명`)을 열고 맨 위에 `닫기`가 있다. `초대하기` 대화창: `방 입장 코드`, 버튼 `코드 복사`, 방장만 `코드 바꾸기`. `내 개인 코드` 대화창: `보기`/`가리기`, `개인 코드 복사`. `함께 있는 사람 N명` 대화창: 방장만 `<이름> 님 내보내기`.
 - 자동 스크립트(`scripts/card-browsers.mjs`, `scripts/entry-browsers.mjs`, `scripts/compose-browsers.mjs`, 저장소의 `gift-browsers.mjs`·`decoration-browsers.mjs`)는 헤드리스 Chrome을 임시 프로필로 직접 띄우고 끝나면 지운다. macOS: `export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`. 동시에 돌리면 `CDP_PORT`를 서로 다르게 준다(기본 9336·9338·9337. 카드·입장 화면 스크립트는 `scripts/chrome-group.mjs`로 Chrome이 빈 포트를 고르게 하고 자기 프로세스 그룹으로 띄워 필요 없다). `card-browsers.mjs`와 `entry-browsers.mjs`는 입장 화면의 폼부터 화면으로 조작한다. `compose-browsers.mjs`·`gift-browsers.mjs`·`decoration-browsers.mjs`는 방 만들기·입장을 페이지 안 `fetch`로 하므로 입장 화면 증명은 따로 한다.
 
 ### 서버 쪽 결과
@@ -142,6 +143,8 @@ $H stop "$run"
 - `scripts/room-menu-browsers.mjs` — 거실 방 메뉴 여정. 사용법은 [features/room-menu.md](features/room-menu.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/room-menu-engines.mjs` — 같은 메뉴의 Chromium·WebKit 초점 복귀와 복사 경로별 실제 붙여넣기 값. playwright-core는 저장소 의존성이 아니므로 임시 디렉터리에 설치해 `PLAYWRIGHT_CORE`로 준다([features/room-menu.md](features/room-menu.md)).
 - `scripts/living-room-motion-engines.mjs` — 거실 불빛·눈 움직임(#59)의 위치·누르기·키보드·멈춤·기억·동작 줄이기를 Chromium·WebKit 두 크기에서 캡처 픽셀 비교로 판정한다. 사용법은 [features/living-room-motion.md](features/living-room-motion.md). 모든 줄이 `ok`면 종료 코드 0.
+- `scripts/game-room.mjs` — 거실 게임 화면을 모는 공용 손잡이. 지도 모델로 길을 찾아 물건 앞까지 걷는 `walkTo`(하네스 무관), Playwright 터치·키보드 드라이버, `examine`, 조작 안내 닫기. 거실 물건을 여는 모든 스크립트가 쓴다.
+- `scripts/game-room-engines.mjs` — 거실 게임 화면 여정. 사용법과 판정은 [features/game-living-room.md](features/game-living-room.md). 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/compose-browsers.mjs` — 카드·선물 작성 화면 여정(#37). 사용법과 판정은 [features/cards-midnight.md](features/cards-midnight.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/compose-engines.mjs` — 작성 창 작은 화면 판정을 Playwright로 WebKit·Chromium에서 같은 순서로 본다. playwright-core는 저장소 의존성이 아니다. 저장소 밖 디렉터리에 설치하고(게시 7일 지난 판, 브라우저는 `node <그 디렉터리>/node_modules/playwright-core/cli.js install webkit chromium`) 그 `node_modules/playwright-core` 경로를 `PLAYWRIGHT_CORE`로 넘긴다. 모든 줄이 `ok`면 종료 코드 0.
 - `scripts/card-browsers.mjs` — 카드 자정 두 브라우저 여정. 사용법은 [features/cards-midnight.md](features/cards-midnight.md). 증거 디렉터리를 스스로 만들고, 모든 줄이 `ok`면 종료 코드 0.
