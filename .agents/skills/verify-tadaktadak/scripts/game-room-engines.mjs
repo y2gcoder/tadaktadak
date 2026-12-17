@@ -1044,6 +1044,204 @@ async function gotoJourney(engineName, browser, viewport, room, tag) {
   }
 }
 
+// 물건으로 가기와 바뀌는 참여자(방장, 터치, 3명 방). 방장만 있는 방을 처음에 한 번 만들고, 조합마다 친구 둘을 API로 들여
+// 여정 안에서 모두 내보낸다. 첫째, 첫 양말을 고르고 걷는 동안 A를 계속 탭(과 화면 읽기의 두 번 탭인 click)해도 지나가는
+// 다른 양말이 열리지 않는다. 둘째, 고른 친구 앞 칸의 친구를 걷는 중에 내보내 양말 칸이 바뀌어도 같은 친구 앞에 도착해 그 친구의
+// 카드 쓰기 창을 연다. 셋째, 고른 친구를 걷는 중에 내보내면 멈추고 찾을 수 없다고 알린다.
+const OWNER = "다람쥐";
+
+async function prepareKickRoom() {
+  const owner = await playwright.request.newContext({ baseURL: base });
+  const created = await owner.post("/api/rooms", { data: { name: OWNER } });
+  if (created.status() >= 300) throw new Error(`방 만들기 ${created.status()}`);
+  const { room } = await created.json();
+  return { id: room.id, code: room.code, owner, state: await owner.storageState(), joined: 0 };
+}
+
+async function shelfOf(room) {
+  const { participants } = await (await room.owner.get(`/api/rooms/${room.id}`)).json();
+  return participants.map(({ id, name }) => ({ id, name }));
+}
+
+async function kick(room, participant) {
+  const response = await room.owner.delete(`/api/rooms/${room.id}/participants/${participant.id}`);
+  if (response.status() !== 200) throw new Error(`내보내기 ${response.status()}`);
+}
+
+// 고른 뒤 도착하거나 찾을 수 없다고 알릴 때까지: 열린 창, 글상자 이름, 알림, A 버튼(이름·aria-disabled)의 바뀜을 모두 적는다.
+async function watchTrip(page) {
+  await page.evaluate(() => {
+    const live = document.querySelector("[aria-live='polite']");
+    const a = document.querySelector(".winter-room__examine");
+    const hero = document.querySelector(".winter-room__hero");
+    // 고르기 전 알림(앞선 도착 등)은 끝으로 보지 않는다. 고르면 알림이 먼저 비워진다.
+    let cleared = false;
+    const seen = { dialogs: [], textbox: [], live: [], a: [], ended: null, clicks: [], openedEnRoute: false };
+    a.addEventListener("click", () => seen.clicks.push(`${hero.dataset.tile},${hero.dataset.facing}`), { capture: true });
+    const record = () => {
+      const text = live.textContent.replaceAll("​", "");
+      if (text === "") cleared = true;
+      // 도착 알림과 같은 묶음에 열린 창은 도착 뒤 A로 연 것이다(도착과 A 풀림은 한 번에 그려진다).
+      if (!seen.ended && cleared && /앞에 도착|찾을 수 없어요/.test(text)) seen.ended = text;
+      if (seen.live.at(-1) !== text) seen.live.push(text);
+      const name = document.querySelector(".winter-room__textbox-name")?.textContent ?? null;
+      if (name !== null && seen.textbox.at(-1) !== name) seen.textbox.push(name);
+      const state = `${a.textContent}|${a.getAttribute("aria-disabled")}`;
+      if (seen.a.at(-1) !== state) seen.a.push(state);
+      for (const d of document.querySelectorAll("dialog[open]")) {
+        const label = d.getAttribute("aria-label") || d.querySelector("h2")?.textContent || d.className;
+        if (!seen.dialogs.includes(label)) seen.dialogs.push(label);
+        if (!seen.ended) seen.openedEnRoute = true;
+      }
+    };
+    window.__tripObserver?.disconnect();
+    window.__tripObserver = new MutationObserver(record);
+    window.__tripObserver.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    window.__trip = seen;
+  });
+  return {
+    ended: () => page.waitForFunction(() => window.__trip.ended, null, { timeout: 9000 }).then(() => true, () => false),
+    seen: () => page.evaluate(() => window.__trip),
+  };
+}
+
+async function gotoRosterJourney(engineName, browser, viewport, room, tag) {
+  for (let i = 0; i < 2; i++) {
+    const guest = await playwright.request.newContext({ baseURL: base });
+    const joined = await guest.post("/api/rooms/join", { data: { code: room.code, name: `토끼${++room.joined}` } });
+    if (joined.status() >= 300) throw new Error(`입장 ${joined.status()}`);
+    await guest.dispose();
+  }
+  const context = await browser.newContext({
+    viewport, deviceScaleFactor: 2, hasTouch: true, isMobile: engineName === "chromium" ? true : undefined, storageState: room.state,
+  });
+  context.setDefaultTimeout(10_000);
+  await context.addInitScript(() => localStorage.setItem("tadaktadak:living-room-guide", "seen"));
+  const page = await context.newPage();
+  const opener = page.getByRole("button", { name: GOTO, exact: true });
+  const list = page.getByRole("dialog", { name: GOTO, exact: true });
+  const a = page.locator(".winter-room__examine");
+  const label = (p) => `${p.name}의 양말${p.name === OWNER ? " (나)" : ""}`;
+  // 친구 양말은 카드 쓰기 창, 내 양말은 내 양말 창. 열린 창이 그 참여자의 것인지.
+  const opensFor = async (p) => {
+    const dialog = p.name === OWNER
+      ? page.getByRole("dialog", { name: `내 양말 · ${OWNER}`, exact: true })
+      : page.locator("dialog.card-composer[open]", { hasText: p.name });
+    const opened = await dialog.waitFor({ timeout: 3000 }).then(() => true, () => false);
+    const others = await page.locator("dialog[open]").count();
+    await closeAll();
+    return opened && others === 1;
+  };
+  // 잘못 열린 창이 있어도 다음 판정으로 넘어가도록 열린 창을 모두 Esc로 닫는다.
+  const closeAll = async () => {
+    for (let i = 0; i < 5 && await page.locator("dialog[open]").count(); i++) {
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(100);
+    }
+    await noDialog(page);
+  };
+  const choose = async (p) => {
+    await opener.tap();
+    const trip = await watchTrip(page);
+    await list.getByRole("button", { name: label(p), exact: true }).tap();
+    return trip;
+  };
+  const refreshRoom = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  // 매트로 돌아가 다음 판정이 선반까지 충분히 걷게 한다.
+  const backToMat = async () => {
+    await opener.tap();
+    await list.getByRole("button", { name: "밖으로", exact: true }).tap();
+    await page.waitForFunction(() => document.querySelector("[aria-live='polite']").textContent.includes("밖으로 앞에 도착")).catch(() => {});
+  };
+  try {
+    await page.goto(`${base}/rooms/${room.id}`);
+    await page.locator(".winter-room__viewport").waitFor();
+    await page.locator(".winter-room__hero").waitFor();
+    let shelf = await shelfOf(room);
+
+    // 첫째: 첫 양말까지 걷는 동안 A를 탭하고 click해도(지나가는 셋째 양말을 바라볼 때 포함) 아무것도 열리지 않는다.
+    {
+      const first = shelf[0];
+      const trip = await choose(first);
+      const box = await a.boundingBox();
+      const until = Date.now() + 9000;
+      for (let i = 0; Date.now() < until; i++) {
+        const state = await page.evaluate(() => ({ ended: window.__trip.ended, open: document.querySelectorAll("dialog[open]").length }));
+        if (state.ended || state.open) break;
+        if (i % 3 === 1) await a.evaluate((b) => b.click());
+        else if (i % 3 === 2) await page.keyboard.press("Enter");
+        else await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      }
+      const ended = await trip.ended();
+      const seen = await trip.seen();
+      const tapped = seen.clicks;
+      const passedOther = tapped.includes("8,3,up");
+      const hero = await heroOf(page);
+      const arrivedName = await page.getByRole("button", { name: examineName(label(first)), exact: true }).count();
+      if (!seen.dialogs.length) await a.tap();
+      const opened = await opensFor(first);
+      const enRoute = seen.a.slice(seen.a[0] === "A살펴보기|null" ? 1 : 0, -1);
+      check(`${tag} 물건으로 가기(3명): 첫 양말(${label(first)})까지 걷는 동안 A를 ${tapped.length}번 탭·click·Enter해도(셋째 양말을 지나며 포함) 도착 전에는 아무 창도 안 열리고, A는 '이동 중…'·aria-disabled, 글상자와 알림은 도착 전까지 비어 있다가 '${label(first)} 앞에 도착', 도착 뒤 A 탭으로 그 양말`,
+        ended && passedOther && !seen.openedEnRoute && enRoute.length > 0 && enRoute.every((s) => s === "A이동 중…|true")
+          && seen.a.at(-1) === `A살펴보기 · ${label(first)}|null`
+          && seen.textbox.every((n) => n === label(first)) && seen.live.every((t) => t === "" || t === `${label(first)} 앞에 도착`)
+          && seen.ended === `${label(first)} 앞에 도착` && hero.x === 6 && hero.y === 3 && arrivedName === 1 && opened,
+        { tapped: tapped.length, passedOther, seen, hero, arrivedName, opened });
+    }
+
+    // 둘째: 친구 B를 고르고, 걷는 중 B보다 앞 칸의 친구 X를 내보낸다. B 양말이 한 칸 당겨져도 B 앞에 도착하고 A는 B를 연다.
+    {
+      const friends = shelf.filter((p) => p.name !== OWNER);
+      const [x, b] = friends;
+      await backToMat();
+      const trip = await choose(b);
+      await page.waitForTimeout(300);
+      const before = (await trip.seen()).ended;
+      await kick(room, x);
+      await refreshRoom();
+      const ended = await trip.ended();
+      const seen = await trip.seen();
+      shelf = await shelfOf(room);
+      const slot = shelf.findIndex((p) => p.id === b.id);
+      const hero = await heroOf(page);
+      const named = await page.getByRole("button", { name: examineName(label(b)), exact: true }).count();
+      await a.tap();
+      const opened = await opensFor(b);
+      check(`${tag} 물건으로 가기(3명): ${label(b)}로 걷는 중 앞 칸 친구를 내보내 양말 칸이 바뀌어도 바뀐 칸(${slot})의 ${label(b)} 앞에 도착, 알림·A 이름이 그 친구, A 탭으로 그 친구의 카드 쓰기 창`,
+        !before && ended && seen.ended === `${label(b)} 앞에 도착` && shelf.length === 2 && slot >= 0
+          && hero.x === [6, 7][slot] && hero.y === 3 && hero.facing === "up" && named === 1 && opened && seen.dialogs.length === 0,
+        { before, seen, slot, hero, named, opened });
+
+      // 셋째: B를 다시 고르고 걷는 중 B를 내보낸다. 멈추고 알림 '<B>의 양말을 찾을 수 없어요', A는 다시 평소대로이고 B 창은 없다.
+      await backToMat();
+      const gone = await choose(b);
+      await page.waitForTimeout(300);
+      const midway = (await gone.seen()).ended;
+      await kick(room, b);
+      await refreshRoom();
+      const cancelled = await gone.ended();
+      const cut = await heroOf(page);
+      await page.waitForTimeout(600);
+      const later = await heroOf(page);
+      const after = await gone.seen();
+      const aState = await a.evaluate((e) => `${e.textContent}|${e.getAttribute("aria-disabled")}`);
+      const faced = await page.locator(".winter-room__textbox-name").count() ? await page.locator(".winter-room__textbox-name").textContent() : null;
+      await page.touchscreen.tap(...(await a.boundingBox().then((r) => [r.x + r.width / 2, r.y + r.height / 2])));
+      await page.waitForTimeout(300);
+      const openedNames = await page.locator("dialog[open]").evaluateAll((ds) => ds.map((d) => d.textContent));
+      await closeAll();
+      check(`${tag} 물건으로 가기(3명): ${label(b)}로 걷는 중 그 친구를 내보내면 그 자리에서 멈추고 알림 '${b.name}의 양말을 찾을 수 없어요', A는 평소대로(aria-disabled 없음), A가 그 친구를 가리키지 않고 A 탭으로 그 친구 창이 열리지 않음`,
+        !midway && cancelled && after.ended === `${b.name}의 양말을 찾을 수 없어요` && JSON.stringify(cut) === JSON.stringify(later)
+          && !aState.startsWith("A이동 중") && aState.endsWith("|null")
+          && faced !== label(b) && openedNames.every((t) => !t.includes(b.name)),
+        { midway, after, cut, later, aState, faced, openedNames });
+    }
+  } finally {
+    await context.close();
+    for (const p of await shelfOf(room)) if (p.name !== OWNER) await kick(room, p);
+  }
+}
+
 // 동작 줄이기: 걷기 장면 없이 한 칸씩 옮긴다(캐릭터 그림이 서 있는 그림 그대로, 옮김 애니메이션 없음). 비교로 줄이지 않은 화면은 걷는 장면을 쓴다.
 async function motionJourney(engineName, browser, viewport, room, tag) {
   const frames = {};
@@ -1101,6 +1299,7 @@ const sizes = [{ width: 390, height: 844 }, { width: 320, height: 568 }];
 try {
   const rooms = [await prepareRoom(2), await prepareRoom(6)];
   for (const room of rooms) room.giftsGiven = 0;
+  const kickRoom = await prepareKickRoom();
   for (const [engineName, engine] of engines) {
     const browser = await engine.launch(engineName === "chromium" && process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
     console.log(`\n=== ${engineName} ${browser.version()} ===`);
@@ -1115,6 +1314,13 @@ try {
             check(`${tag} ${journey.name} 중단`, false, error.message.split("\n").slice(0, 3).join(" "));
           }
         }
+      }
+      const tag = `${engineName}-${viewport.width}x${viewport.height}-3p`;
+      if (process.env.GAME_ROOM_ONLY && !new RegExp(process.env.GAME_ROOM_ONLY).test(tag)) continue;
+      try {
+        await gotoRosterJourney(engineName, browser, viewport, kickRoom, tag);
+      } catch (error) {
+        check(`${tag} gotoRosterJourney 중단`, false, error.message.split("\n").slice(0, 3).join(" "));
       }
     }
     await browser.close();
