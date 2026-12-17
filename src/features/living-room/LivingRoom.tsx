@@ -149,7 +149,8 @@ export function LivingRoom({
   const [walking, setWalking] = useState(false);
   const walkTimer = useRef(0);
   const held = useRef<{ direction: Direction; timer: number } | null>(null);
-  const pointerPressed = useRef(false);
+  // 포인터로 누르고 있는 패드 버튼. 그 누르기에 따라오는 click은 더 걷지 않는다.
+  const padPress = useRef<{ pointerId: number; button: HTMLElement } | null>(null);
   // 지금 누르고 있는 A 키(Space·Enter)들과, 누르고 있는 동안 A가 창이나 화면을 연 키들. 연 키는 저마다 떼기 전까지 자동 반복과
   // 떼는 순간의 누르기가 새로 열린 창 안의 버튼(장식 달기·닫기 등)을 누르지 않게 막는다. 다시 누르면 평소대로 눌린다.
   const aKeys = useRef({ held: new Set<string>(), opened: new Set<string>() });
@@ -278,6 +279,29 @@ export function LivingRoom({
     };
   }, []);
 
+  // 취소되거나, 붙잡기를 잃고 패드 밖이나 브라우저 밖에서 끝난 패드 누르기에는 click이 따라오지 않는다. 다음에 포인터 없이 온
+  // 누르기를 같은 누르기로 보지 않게 잊는다. lostpointercapture는 평소 click 직전에도 오므로 끝난 자리로 정한다.
+  useEffect(() => {
+    function ended(event: PointerEvent) {
+      const press = padPress.current;
+      if (press?.pointerId !== event.pointerId) return;
+      if (event.type === "pointercancel" || !press.button.contains(event.target as Node)) padPress.current = null;
+    }
+    const forget = () => {
+      padPress.current = null;
+    };
+    addEventListener("pointerup", ended, true);
+    addEventListener("pointercancel", ended, true);
+    addEventListener("blur", forget);
+    document.addEventListener("visibilitychange", forget);
+    return () => {
+      removeEventListener("pointerup", ended, true);
+      removeEventListener("pointercancel", ended, true);
+      removeEventListener("blur", forget);
+      document.removeEventListener("visibilitychange", forget);
+    };
+  }, []);
+
   function stockingName(participant: LivingRoomParticipant) {
     return `${participant.name}의 양말${participant.id === currentParticipantId ? " (나)" : ""}`;
   }
@@ -403,19 +427,7 @@ export function LivingRoom({
                   // 누르는 동안 초점을 옮기지 않고 손을 뗄 때까지 걷는다.
                   event.preventDefault();
                   event.currentTarget.setPointerCapture(event.pointerId);
-                  pointerPressed.current = true;
-                  // 취소되거나 붙잡기를 잃고 패드 밖에서 끝난 누르기에는 click이 따라오지 않는다. 다음에 포인터 없이 온
-                  // 누르기를 같은 누르기로 보지 않게 지운다. lostpointercapture는 평소 click 직전에도 오므로 끝난 자리로 정한다.
-                  const button = event.currentTarget;
-                  const pointerId = event.pointerId;
-                  const ended = (end: PointerEvent) => {
-                    if (end.pointerId !== pointerId) return;
-                    removeEventListener("pointerup", ended, true);
-                    removeEventListener("pointercancel", ended, true);
-                    if (end.type === "pointercancel" || !button.contains(end.target as Node)) pointerPressed.current = false;
-                  };
-                  addEventListener("pointerup", ended, true);
-                  addEventListener("pointercancel", ended, true);
+                  padPress.current = { pointerId: event.pointerId, button: event.currentTarget };
                   press(direction);
                 }}
                 onPointerUp={() => release(direction)}
@@ -424,8 +436,8 @@ export function LivingRoom({
                 onContextMenu={(event) => event.preventDefault()}
                 onClick={() => {
                   // 화면 읽기 프로그램의 두 번 탭처럼 포인터 없이 온 누르기는 한 번 걷는다.
-                  if (!pointerPressed.current) walk(direction);
-                  pointerPressed.current = false;
+                  if (!padPress.current) walk(direction);
+                  padPress.current = null;
                 }}
               >
                 <span className="winter-room__pad-arrow" aria-hidden="true" />
