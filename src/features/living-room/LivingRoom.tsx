@@ -143,7 +143,7 @@ export function LivingRoom({
   );
   const map = useMemo(() => createRoomMap(stockingCount), [stockingCount]);
   const [walker, setWalker] = useState({ hero: SPAWN, stride: 0 });
-  const latest = useRef({ map, walker, reduced: motion.reduced, target: null as Target | null });
+  const latest = useRef({ map, walker, reduced: motion.reduced });
   const [walking, setWalking] = useState(false);
   const walkTimer = useRef(0);
   const held = useRef<{ direction: Direction; timer: number } | null>(null);
@@ -151,7 +151,7 @@ export function LivingRoom({
   const { hero } = walker;
   const view = camera(hero);
   const target = facingTarget(hero, map);
-  latest.current = { map, walker, reduced: motion.reduced, target };
+  latest.current = { map, walker, reduced: motion.reduced };
   const targetName = target ? nameOf(target) : null;
   const selectedParticipant = selection && "participantId" in selection
     ? participants.find(({ id }) => id === selection.participantId)
@@ -221,7 +221,9 @@ export function LivingRoom({
       if (event.key !== " " && event.key !== "Enter") return;
       if (isActivatable(document.activeElement)) return;
       event.preventDefault();
-      const { target } = latest.current;
+      // 화면을 다시 그리기 전에 걸은 걸음까지 반영하도록, 그린 값이 아니라 지금 자리에서 마주 본 물건을 고른다.
+      const { map, walker } = latest.current;
+      const target = facingTarget(walker.hero, map);
       if (!event.repeat && target) interactRef.current(target);
     }
     function keyUp(event: KeyboardEvent) {
