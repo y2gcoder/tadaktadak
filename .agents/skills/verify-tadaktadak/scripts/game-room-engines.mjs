@@ -230,6 +230,93 @@ async function touchJourney(engineName, browser, viewport, room, tag) {
         released.x === SPAWN.x && SPAWN.y - released.y >= 3 && later.y === released.y, { released, later });
     }
 
+    // 누르는 중 끊김: 누른 채로 포인터가 취소되거나(pointercancel) 붙잡기를 잃으면(lostpointercapture) 손을 떼기 전에도 걷기를 멈춘다.
+    // 브라우저가 이 이벤트를 보내게 할 방법이 없어, 같은 손가락(WebKit은 마우스)을 누른 채로 그 이벤트를 패드에 보낸다.
+    // 걷는 줄은 윗벽 아래 (1,3)부터 오른쪽으로 13칸 열려 있다.
+    {
+      await walkTo(touch, map, { x: 1, y: 3, facing: "right" });
+      const pad = page.getByRole("button", { name: PAD.right, exact: true });
+      const box = await pad.boundingBox();
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await pad.evaluate((b) => b.addEventListener("pointerdown", (e) => { b.dataset.pointer = e.pointerId; }));
+      const cdp = engineName === "chromium" ? await context.newCDPSession(page) : null;
+      const down = async () => {
+        if (cdp) await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+        else await page.mouse.move(point.x, point.y).then(() => page.mouse.down());
+      };
+      const up = () => cdp ? cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }) : page.mouse.up();
+      const stops = {};
+      for (const kind of ["pointercancel", "lostpointercapture"]) {
+        const start = await heroOf(page);
+        await down();
+        await page.waitForTimeout(250);
+        await pad.evaluate((b, kind) => b.dispatchEvent(new PointerEvent(kind, { pointerId: Number(b.dataset.pointer), isPrimary: true, bubbles: true })), kind);
+        const cutAt = await heroOf(page);
+        await page.waitForTimeout(450);
+        const held = await heroOf(page);
+        await up();
+        await page.waitForTimeout(200);
+        stops[kind] = { walked: cutAt.x - start.x, afterCut: held.x - cutAt.x };
+      }
+      check(`${tag} 터치: 오른쪽 패드를 누른 채로 pointercancel이 오거나 붙잡기를 잃으면 손을 떼기 전에도 걷기를 멈춤`,
+        Object.values(stops).every((s) => s.walked >= 1 && s.afterCut === 0), stops);
+
+      // 손가락 종류(pointerType "touch")의 누르고 있기. Playwright WebKit에는 손가락을 누른 채로 두는 입력이 없어 터치 포인터 이벤트를
+      // 패드에 직접 보낸다. 붙잡기(setPointerCapture)는 살아 있는 포인터에만 되므로 늘 있는 마우스 포인터 번호(1)를 쓴다.
+      // 실제 휴대폰의 길게 누르기(복사 메뉴·글자 선택 없음)는 기기에서 손으로 본다(features/game-living-room.md).
+      const init = { pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, buttons: 1, bubbles: true, cancelable: true };
+      const touchHold = await pad.evaluate(async (b, init) => {
+        const x = () => Number(document.querySelector(".winter-room__hero").dataset.tile.split(",")[0]);
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const start = x();
+        b.dispatchEvent(new PointerEvent("pointerdown", init));
+        await wait(500);
+        const held = x();
+        b.dispatchEvent(new PointerEvent("pointerup", { ...init, buttons: 0 }));
+        b.dispatchEvent(new PointerEvent("click", { ...init, buttons: 0 }));
+        await wait(50);
+        const released = x();
+        await wait(400);
+        return { walked: held - start, afterRelease: x() - released };
+      }, init);
+      check(`${tag} 터치: 오른쪽 패드에 터치 포인터(pointerType touch)를 0.5초 누르고 있으면 두 칸 넘게 걷고, 떼면 멈춤`,
+        touchHold.walked >= 2 && touchHold.afterRelease === 0, touchHold);
+
+      // 화면 읽기 프로그램: 누르기가 취소된(pointercancel, 뒤따르는 click 없음) 다음, 포인터 없이 온 click 한 번은 한 칸을 걷는다.
+      const assistive = await pad.evaluate(async (b, init) => {
+        const x = () => Number(document.querySelector(".winter-room__hero").dataset.tile.split(",")[0]);
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        b.dispatchEvent(new PointerEvent("pointerdown", init));
+        b.dispatchEvent(new PointerEvent("pointercancel", { ...init, buttons: 0 }));
+        await wait(50);
+        const before = x();
+        b.click();
+        await wait(400);
+        return x() - before;
+      }, init);
+      check(`${tag} 터치: 취소된 누르기 다음 포인터 없는 click(화면 읽기 프로그램의 두 번 탭)은 정확히 한 칸 걸음`, assistive === 1, assistive);
+
+      // 휴대폰에서 길게 눌러도 글자가 골라지지 않고(-webkit-user-select) 패드는 스크롤·확대를 가로채지 않음(touch-action).
+      // -webkit-touch-callout은 iOS에서만 읽는 속성이라 이 엔진들의 계산된 스타일에는 없다. 내보낸 CSS에 선언됐는지만 본다.
+      const styles = await page.evaluate(async () => {
+        const computed = (selector) => {
+          const style = getComputedStyle(document.querySelector(selector));
+          return { select: style.webkitUserSelect, touchAction: style.touchAction };
+        };
+        const sheets = await Promise.all([...document.querySelectorAll("link[rel=stylesheet]")].map((link) => fetch(link.href).then((r) => r.text())));
+        const css = sheets.join("\n");
+        return {
+          pad: computed(".winter-room__pad-button"),
+          examine: computed(".winter-room__examine"),
+          padCallout: /\.winter-room__pad-button\{[^}]*-webkit-touch-callout:none/.test(css),
+          controlsCallout: /\.winter-room__controls[^{]*\{[^}]*-webkit-touch-callout:none/.test(css),
+        };
+      });
+      check(`${tag} 터치: 패드와 A는 계산된 -webkit-user-select가 none, 패드는 touch-action이 none, 내보낸 CSS에 패드·조작 줄의 -webkit-touch-callout: none 선언`,
+        styles.pad.select === "none" && styles.examine.select === "none" && styles.pad.touchAction === "none"
+          && styles.padCallout && styles.controlsCallout, styles);
+    }
+
     // 충돌과 카메라
     {
       const blocked = [];
@@ -463,6 +550,101 @@ async function keyboardJourney(engineName, browser, viewport, room, tag) {
       await noDialog(page);
       check(`${tag} 키보드: 카드 쓰기 창을 닫는 순간 Space를 다시 눌러도 같은 친구의 창이 다시 열리고 늦은 닫기 이벤트에 닫히지 않음`,
         reopened && still === 1, { reopened, still });
+    }
+    // 같은 빠른 다시 열기를 A가 여는 다른 화면에도: 화면을 닫자마자(닫기 이벤트가 오기 전, 같은 작업 안에서) A를 누르고
+    // 대화창 버튼까지 누른다. 화면이 다시 열리고 늦은 닫기 이벤트에 닫히지 않아야 한다. 선물함 보기는 선물이 있는 방에서만 있다.
+    {
+      const screens = [
+        ["photo", null, "dialog.room-panel--photos"],
+        [{ stocking: room.shelf.indexOf(NAMES[1]) }, "받은 카드 보기", "dialog.card-inbox:not(.gift-shelf)"],
+        ["tree", "장식 달기", "dialog.tree-editor"],
+        ["gifts", "선물 남기기", "dialog.gift-composer"],
+        ["gifts", "선물함 보기", "dialog.gift-shelf"],
+      ];
+      const races = {};
+      for (const [target, button, screen] of screens) {
+        await walkTo(keyboardDriver(page), map, spotOf(map, target));
+        await page.locator(".winter-room__examine").click();
+        if (button) {
+          const action = page.locator(".winter-room__dialog[open]").getByRole("button", { name: button, exact: true });
+          await page.locator(".winter-room__dialog[open]").waitFor();
+          if (!(await action.count())) {
+            await page.keyboard.press("Escape");
+            await noDialog(page);
+            continue;
+          }
+          await action.click();
+        }
+        const opened = page.locator(`${screen}[open]`);
+        await opened.waitFor();
+        const found = await page.evaluate(async ({ screen, button }) => {
+          document.querySelector(`${screen}[open]`).close();
+          document.querySelector(".winter-room__examine").click();
+          if (!button) return true;
+          for (let i = 0; i < 10; i++) await Promise.resolve();
+          const action = [...document.querySelectorAll(".winter-room__dialog[open] button")].find((b) => b.textContent.trim() === button);
+          action?.click();
+          return Boolean(action);
+        }, { screen, button });
+        const reopened = found && await opened.waitFor({ timeout: 3000 }).then(() => true, () => false);
+        await page.waitForTimeout(300);
+        races[button ?? "액자"] = { found, reopened, still: await opened.count() };
+        for (let i = 0; i < 3 && await page.locator("dialog[open]").count(); i++) await page.keyboard.press("Escape");
+        await noDialog(page);
+      }
+      check(`${tag} 키보드: 사진 액자·받은 카드·트리 꾸미기·선물 쓰기(·선물함)를 닫는 순간 A로 다시 열어도 그 화면이 열리고 늦은 닫기 이벤트에 닫히지 않음`,
+        Object.values(races).every((r) => r.found && r.reopened && r.still === 1), races);
+    }
+    // A를 누른 채로 두기: Enter·Space를 누르고 있다가(자동 반복 keydown 뒤 keyup) 떼면, A가 연 창이나 화면만 열리고 그 안의 버튼은 눌리지
+    // 않는다. 떼고 한 번 더 누르면 평소대로 처음 초점의 버튼이 눌린다. A 버튼에 초점이 있을 때(버튼이 받음)와 없을 때(페이지가 받음) 모두 본다.
+    {
+      const friend = room.shelf[0] === NAMES[1] ? room.shelf[1] : room.shelf[0];
+      const holds = [
+        { target: "tree", opens: (p) => p.getByRole("dialog", { name: "트리", exact: true }),
+          second: (p) => p.locator("dialog.tree-editor[open]").waitFor().then(() => true, () => false) },
+        { target: "gifts", opens: (p) => p.getByRole("dialog", { name: "선물", exact: true }),
+          second: (p) => p.locator("dialog.gift-composer[open]").waitFor().then(() => true, () => false) },
+        { target: "photo", opens: (p) => p.getByRole("dialog", { name: "사진 액자", exact: true }),
+          second: (p) => noDialog(p).then(() => true, () => false) },
+        { target: { stocking: room.shelf.indexOf(friend) }, opens: (p) => p.locator("dialog.card-composer[open]", { hasText: friend }),
+          inside: (p) => p.locator("dialog.card-composer[open] textarea").inputValue(),
+          second: async (p) => (await p.locator("dialog[open]").count()) === 1 && (await focused(p)) === "H2:카드 쓰기" },
+        { target: "exit", opens: (p) => p.getByRole("dialog", { name: "밖으로", exact: true }),
+          second: (p) => noDialog(p).then(() => new URL(p.url()).pathname === `/rooms/${room.id}`, () => false) },
+      ];
+      const modes = [["Enter", "A"], ["Enter", "페이지"], [" ", "페이지"], [" ", "A"]];
+      for (const item of holds) {
+        await walkTo(keyboardDriver(page), map, spotOf(map, item.target));
+        const runs = {};
+        for (const [key, where] of modes) {
+          if (where === "A") await page.locator(".winter-room__examine").focus();
+          else await page.evaluate(() => document.activeElement?.blur());
+          const posted = [];
+          const onRequest = (r) => { if (r.method() !== "GET" && r.url().includes("/api/")) posted.push(r.url()); };
+          page.on("request", onRequest);
+          await page.keyboard.down(key);
+          await page.waitForTimeout(100);
+          for (let i = 0; i < 5; i++) {
+            await page.keyboard.down(key);
+            await page.waitForTimeout(35);
+          }
+          await page.keyboard.up(key);
+          const opened = await item.opens(page).waitFor({ timeout: 3000 }).then(() => true, () => false);
+          await page.waitForTimeout(250);
+          const only = opened && (await page.locator("dialog[open]").count()) === 1 && await item.opens(page).isVisible();
+          const inside = item.inside ? await item.inside(page) : "";
+          const stayed = new URL(page.url()).pathname === `/rooms/${room.id}`;
+          page.off("request", onRequest);
+          await page.keyboard.press(key);
+          const second = await item.second(page);
+          for (let i = 0; i < 3 && await page.locator("dialog[open]").count(); i++) await page.keyboard.press("Escape");
+          await noDialog(page);
+          runs[`${key === " " ? "Space" : key}@${where}`] = { only, inside, stayed, posted: posted.length, second };
+        }
+        const name = typeof item.target === "string" ? item.target : `${friend}의 양말`;
+        check(`${tag} 키보드 길게 ${name}: Enter·Space를 누르고 있다 떼면 A가 연 창만 열리고 그 안의 버튼은 눌리지 않으며, 한 번 더 누르면 평소대로 눌림`,
+          Object.values(runs).every((r) => r.only && r.inside === "" && r.stayed && r.posted === 0 && r.second), runs);
+      }
     }
     {
       await walkTo(keyboardDriver(page), map, spotOf(map, "exit"));
