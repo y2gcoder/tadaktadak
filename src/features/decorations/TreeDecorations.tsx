@@ -178,7 +178,7 @@ function TreeEditor({
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
-  const nudgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nudge = useRef<{ id: string; timer: ReturnType<typeof setTimeout>; save: () => void } | null>(null);
   const [tool, setTool] = useState<DecorationKind | null>("ball");
   const [placingNext, setPlacingNext] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -206,9 +206,15 @@ function TreeEditor({
     if (selectedId && !selected) setSelectedId(null);
   }, [selectedId, selected]);
 
-  useEffect(() => () => {
-    if (nudgeTimer.current) clearTimeout(nudgeTimer.current);
-  }, []);
+  // 방향키로 옮긴 자리는 멈춘 뒤 저장한다. 그 전에 창을 닫거나(창이 떼어진다) 다른 장식을 옮기면 기다리지 않고 바로 저장한다.
+  function saveNudge() {
+    const pending = nudge.current;
+    if (!pending) return;
+    nudge.current = null;
+    clearTimeout(pending.timer);
+    pending.save();
+  }
+  useEffect(() => saveNudge, []);
 
   function toScene(clientX: number, clientY: number) {
     const rect = canvas.current!.getBoundingClientRect();
@@ -324,12 +330,16 @@ function TreeEditor({
     setSelectedId(d.id);
     setTool(null);
     setPlacingNext(false);
-    if (nudgeTimer.current) clearTimeout(nudgeTimer.current);
-    nudgeTimer.current = setTimeout(() => {
-      nudgeTimer.current = null;
-      setDrag(null);
-      onMove(d.id, next.x, next.y);
-    }, NUDGE_SAVE_MS);
+    if (nudge.current?.id !== d.id) saveNudge();
+    else clearTimeout(nudge.current.timer);
+    nudge.current = {
+      id: d.id,
+      timer: setTimeout(() => {
+        setDrag(null);
+        saveNudge();
+      }, NUDGE_SAVE_MS),
+      save: () => onMove(d.id, next.x, next.y),
+    };
   }
 
   const message = snapshot.notice ? NOTICE_TEXT[snapshot.notice.kind] : hint;
