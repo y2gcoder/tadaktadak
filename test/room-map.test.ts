@@ -74,6 +74,7 @@ test("지도는 18×14칸이고 막힌 칸은 벽과 가구 자리다", () => {
     "##################",
   ]);
   assert.deepEqual(createRoomMap(1).rows, createRoomMap(6).rows, "양말 수와 상관없이 같은 방");
+  assert.deepEqual(SPAWN, { x: 8, y: 12, facing: "up" }, "출발점은 앞쪽 벽 바로 안 현관 매트 위");
 });
 
 test("돌아서기가 먼저이고, 같은 쪽을 다시 누르면 한 칸 걷는다", () => {
@@ -86,7 +87,7 @@ test("돌아서기가 먼저이고, 같은 쪽을 다시 누르면 한 칸 걷�
 test("벽·가구·지도 가장자리는 지나가지 못한다", () => {
   const map = createRoomMap(4);
   const blocked: Array<[string, Hero]> = [
-    ["앞쪽 벽(문)", { ...SPAWN, facing: "down" }],
+    ["앞쪽 벽", { ...SPAWN, facing: "down" }],
     ["안쪽 벽", { x: 3, y: 3, facing: "up" }],
     ["왼쪽 끝", { x: 0, y: 6, facing: "left" }],
     ["오른쪽 끝", { x: COLUMNS - 1, y: 6, facing: "right" }],
@@ -111,7 +112,7 @@ test("맵이 화면보다 크다", () => {
 });
 
 const OBJECTS = [
-  "window", "photo", "tree", "fireplace", "gifts", "plant", "armchair", "sofa", "sideTable", "logs", "door",
+  "window", "photo", "tree", "fireplace", "gifts", "plant", "armchair", "sofa", "sideTable", "logs",
 ] as const satisfies readonly Extract<Target, { kind: "object" }>["object"][];
 
 test("1~6명 모두, 출발점에서 걸어가 모든 물건·가구와 걸린 양말마다 마주 볼 수 있다", () => {
@@ -143,8 +144,6 @@ test("가구는 다가갈 수 있는 쪽 어디서든 마주 보면 살펴볼 �
     [{ x: 0, y: 12, facing: "up" }, object("sideTable")],
     [{ x: 15, y: 11, facing: "right" }, object("logs")],
     [{ x: 17, y: 12, facing: "up" }, object("logs")],
-    [{ x: 8, y: 12, facing: "down" }, object("door")],
-    [{ x: 9, y: 12, facing: "down" }, object("door")],
   ];
   for (const [hero, target] of cases) assert.deepEqual(facingTarget(hero, map), target, JSON.stringify(hero));
   assert.equal(facingTarget({ x: 8, y: 7, facing: "down" }, map), null, "깔개 위에서는 살펴볼 것이 없다");
@@ -208,6 +207,7 @@ test("물건 앞이 아니거나 다른 쪽을 보면 살펴볼 것이 없다", 
   const tree = reach(map, object("tree"));
   assert.equal(facingTarget(step(tree, "down", map), map), null);
   assert.equal(facingTarget({ x: 3, y: 3, facing: "up" }, map), null, "창문과 액자 사이 벽");
+  assert.equal(facingTarget({ ...SPAWN, facing: "down" }, map), null, "현관 매트에서 앞쪽 벽");
 });
 
 test("카메라는 캐릭터를 따라가고 지도 가장자리에서 멈춘다", () => {
@@ -227,7 +227,7 @@ function onScreenPart(rect: Rect): Rect {
 
 test("살펴보는 자리에 서면 그 물건이 화면 안에 있다", () => {
   const map = createRoomMap(6);
-  const fixtureOf = { window: "window", photo: "photo", fireplace: "firebox", tree: "tree", gifts: "gifts", plant: "plant", armchair: "armchair", sofa: "sofa", sideTable: "sideTable", logs: "logs", door: "door" } as const;
+  const fixtureOf = { window: "window", photo: "photo", fireplace: "firebox", tree: "tree", gifts: "gifts", plant: "plant", armchair: "armchair", sofa: "sofa", sideTable: "sideTable", logs: "logs" } as const;
   for (const spot of map.spots) {
     const view = camera(spot);
     const box = spot.target.kind === "stocking" ? { x: spot.x, y: 0, width: 1, height: 3 } : onScreenPart(FIXTURES[fixtureOf[spot.target.object]]);

@@ -20,7 +20,6 @@ const objects = {
   sofa: { title: "소파", description: "벽난로 쪽을 바라보는 소파다. 쿠션에 아직 온기가 남아 있다." },
   sideTable: { title: "스탠드", description: "작은 탁자 위 스탠드가 노란 불빛을 둥글게 비춘다." },
   logs: { title: "장작 바구니", description: "마른 장작이 가득 담겨 있다. 오늘 밤 불이 꺼질 걱정은 없겠다." },
-  door: { title: "문", description: "문틈으로 찬 바람이 스민다. 밖엔 눈이 소복하지만, 아직 나갈 때는 아니다." },
 } as const satisfies Record<Exclude<MapObject, "photo">, { title: string; description: string }>;
 
 type RoomObject = keyof typeof objects;

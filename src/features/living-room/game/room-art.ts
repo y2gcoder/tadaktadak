@@ -80,42 +80,19 @@ function backWall(): Pixel[] {
   return pixels;
 }
 
-// 닫힌 두 짝 문(32×16): 문틀 기둥 사이에 판자 두 짝(짝마다 위아래 판 두 장)과 가운데 손잡이 둘, 두 짝에 걸친 리스.
-// 문턱 틈(s)으로 찬 바깥빛이 샌다. o: 윤곽, F·f: 문틀, h·D·d: 문짝(밝은 가장자리·면·그늘), G·g: 리스 잎, r·R: 리본, K: 손잡이.
-const DOOR = [
-  "oooooooooooooooooooooooooooooooo",
-  "oFssssssssssssssssssssssssssssFo",
-  "oFhDDDDDDDDDDDgGGgDDDDDDDDDDDdFo",
-  "oFhDddddDdddgHGggGGgdddDddddDdFo",
-  "oFhDdDDhDdDgHgDdhDgGgDhDdDDhDdFo",
-  "oFhDdDDhDdDgGDDdhDDGgDhDdDDhDdFo",
-  "oFhDdDDhDdDgGgDdhDgGgDhDdDDhDdFo",
-  "oFhDdDDhDdDDgGGrrGGgDDhDdDDhDdFo",
-  "oFhDdDDhDdDDhDrRRrDdDDhDdDDhDdFo",
-  "oFhDdDDhDdDDhDrdhrDdDDhDdDDhDdFo",
-  "oFhDdDDhDdDDhDKdhKDdDDhDdDDhDdFo",
-  "oFhDdDDhDdDDhDDdhDDdDDhDdDDhDdFo",
-  "oFhDdDDhDdDDhDDdhDDdDDhDdDDhDdFo",
-  "oFhDdhhhDdhhhDDdhDDdhhhDdhhhDdFo",
-  "oFhDDDDDDDDDDDDdhDDDDDDDDDDDDdFo",
-  "oFddddddddddddddddddddddddddddFo",
-];
-// 앞쪽 벽(맨 아래 줄)은 위에서 본 벽 윗면만 보인다. 문 자리에는 닫힌 문(DOOR)을 세워 그리고 안쪽에 매트를 깐다.
+// 앞쪽 벽(맨 아래 줄)은 위에서 본 벽 윗면만 보인다. 그 바로 안쪽, 출발점에 현관 매트(mat)를 깐다.
 function frontWall(): Pixel[] {
-  const [doorX, , doorWidth] = px(FIXTURES.door);
   const top = FRONT_TOP;
-  const pixels: Pixel[] = [
-    [0, top, WIDTH, 1, WALL.lip], [0, top + 1, WIDTH, 7, WALL.cap], [0, top + 8, WIDTH, TILE - 8, INK],
-    ...sprite(DOOR, {
-      o: INK, F: WOOD.deep, s: NIGHT.drift, H: GREEN.hi, h: WOOD.light, D: WOOD.mid, d: WOOD.dark,
-      G: GREEN.light, g: GREEN.dark, r: ROSE.light, R: ROSE.hi, K: GOLD.mid,
-    }, doorX, top),
-  ];
-  // 현관 매트: 평평하게 짠 천(가로 줄무늬), 앞 가장자리 1픽셀 두께.
-  const matX = doorX + 2;
-  const matY = top - 11;
-  pixels.push([matX, matY, doorWidth - 4, 9, WICKER.dark], [matX, matY + 9, doorWidth - 4, 1, WICKER.deep]);
-  [WICKER.hi, WICKER.mid, WICKER.light, WICKER.dark, WICKER.light, WICKER.mid, WICKER.mid].forEach((fill, row) => pixels.push([matX + 1, matY + 1 + row, doorWidth - 6, 1, fill]));
+  return [[0, top, WIDTH, 1, WALL.lip], [0, top + 1, WIDTH, 7, WALL.cap], [0, top + 8, WIDTH, TILE - 8, INK]];
+}
+
+// 현관 매트: 평평하게 짠 천(가로 줄무늬), 앞 가장자리 1픽셀 두께.
+function doormat(): Pixel[] {
+  const [x, y, width] = px(FIXTURES.mat);
+  const matX = x + 2;
+  const matY = y + 5;
+  const pixels: Pixel[] = [[matX, matY, width - 4, 9, WICKER.dark], [matX, matY + 9, width - 4, 1, WICKER.deep]];
+  [WICKER.hi, WICKER.mid, WICKER.light, WICKER.dark, WICKER.light, WICKER.mid, WICKER.mid].forEach((fill, row) => pixels.push([matX + 1, matY + 1 + row, width - 6, 1, fill]));
   return pixels;
 }
 
@@ -671,7 +648,7 @@ function logs(): Pixel[] {
 }
 
 export const BACKDROP: readonly Pixel[] = [
-  ...floor(), ...rug(), ...giftCloth(), ...backWall(), ...windowPixels(), ...photoPixels(), ...fireplacePixels(), ...frontWall(),
+  ...floor(), ...rug(), ...doormat(), ...giftCloth(), ...backWall(), ...windowPixels(), ...photoPixels(), ...fireplacePixels(), ...frontWall(),
 ];
 
 // 키가 있는 바닥 물건. 앞뒤(depth)는 물건이 차지한 맨 아래 줄로 정해, 캐릭터가 위 줄에 서면 물건 뒤로, 아래 줄에 서면 앞으로 간다.
