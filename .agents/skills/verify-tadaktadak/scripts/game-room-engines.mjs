@@ -802,6 +802,248 @@ async function keyboardJourney(engineName, browser, viewport, room, tag) {
   }
 }
 
+// 물건으로 가기(방장, 터치): 목록을 탭으로 열고 닫고, 내 양말·친구 양말·밖으로를 골라 한 칸씩 걸어간 뒤 A로 연다.
+// 걷는 중 패드를 누르거나 창을 열면 멈추고, 막힌 쪽을 누르면 한 번만 "막혔어요"를 알린다. 동작 줄이기는 바로 옮기고 키보드로 고른다.
+const GOTO = "물건으로 가기";
+const LIVE = "[aria-live='polite']";
+const liveText = (page) => page.locator(LIVE).textContent().then((t) => t.replaceAll("​", ""));
+
+// 고른 뒤 도착 알림이 올 때까지 캐릭터가 거친 칸들. 고르기(choose) 전에 지켜보기를 건다.
+async function trailWhile(page, choose) {
+  const watching = page.evaluate(() => new Promise((resolve) => {
+    const hero = document.querySelector(".winter-room__hero");
+    const live = document.querySelector("[aria-live='polite']");
+    const tiles = [hero.dataset.tile];
+    const done = (timeout) => { observer.disconnect(); resolve({ tiles, timeout }); };
+    const observer = new MutationObserver(() => {
+      if (tiles.at(-1) !== hero.dataset.tile) tiles.push(hero.dataset.tile);
+      if (live.textContent.includes("앞에 도착")) done(false);
+    });
+    observer.observe(hero, { attributes: true });
+    observer.observe(live, { childList: true, subtree: true, characterData: true });
+    setTimeout(() => done(true), 9000);
+  }));
+  await choose();
+  const { tiles, timeout } = await watching;
+  const points = tiles.map((t) => t.split(",").map(Number));
+  const adjacent = points.every(([x, y], i) => i === 0 || Math.abs(x - points[i - 1][0]) + Math.abs(y - points[i - 1][1]) === 1);
+  return { tiles, timeout, adjacent };
+}
+
+// 캐릭터가 그 물건(spotOf와 같은 target)을 살펴보는 자리 가운데 하나에 서서 바라보는지. 목록은 가장 가까운 자리로 간다.
+function standsAt(map, target, hero) {
+  const wanted = JSON.stringify(spotOf(map, target).target);
+  return map.spots.some((spot) => JSON.stringify(spot.target) === wanted && spot.x === hero.x && spot.y === hero.y && spot.facing === hero.facing);
+}
+
+function gotoNames(room, me) {
+  const stocking = (name) => `${name}의 양말${name === me ? " (나)" : ""}`;
+  return [
+    stocking(me), "창문", "액자", "벽난로", ...room.shelf.filter((n) => n !== me).map(stocking),
+    "트리", /^선물( \d+개)?$/, "화분", "안락의자", "소파", "스탠드", "장작 바구니", "밖으로",
+  ];
+}
+
+async function gotoJourney(engineName, browser, viewport, room, tag) {
+  const context = await browser.newContext({
+    viewport, deviceScaleFactor: 2, hasTouch: true, isMobile: engineName === "chromium" ? true : undefined, storageState: room.states[0],
+  });
+  context.setDefaultTimeout(10_000);
+  await context.addInitScript(() => localStorage.setItem("tadaktadak:living-room-guide", "seen"));
+  const page = await context.newPage();
+  const map = createRoomMap(room.count);
+  const me = NAMES[0];
+  const friend = room.shelf.find((n) => n !== me);
+  const opener = page.getByRole("button", { name: GOTO, exact: true });
+  const list = page.getByRole("dialog", { name: GOTO, exact: true });
+  const item = (name) => list.getByRole("button", { name, exact: true });
+  const arrivedAt = async (target) => standsAt(map, target, await heroOf(page));
+  try {
+    await page.goto(`${base}/rooms/${room.id}`);
+    await page.locator(".winter-room__viewport").waitFor();
+
+    // 여는 버튼과 목록: 이름·역할·크기·순서, 처음 초점, 닫기와 Esc 뒤 초점.
+    {
+      const view = await page.locator(".winter-room__viewport").boundingBox();
+      const box = await opener.boundingBox();
+      const popup = await opener.getAttribute("aria-haspopup");
+      await opener.tap();
+      await list.waitFor();
+      const lists = await list.getByRole("list").count();
+      const labels = await list.getByRole("listitem").getByRole("button").allTextContents();
+      const expected = gotoNames(room, me);
+      const order = labels.length === expected.length && labels.every((l, i) => (typeof expected[i] === "string" ? l === expected[i] : expected[i].test(l)));
+      const sizes = await list.getByRole("button").evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect()).map((r) => [r.width, r.height]));
+      const initial = await focused(page);
+      const onTop = await dialogOnTop(page, list);
+      await list.evaluate((d) => { d.scrollTop = 0; });
+      await page.screenshot({ path: join(shots, `${tag}-goto-list.png`) });
+      await list.getByRole("button", { name: "닫기", exact: true }).tap();
+      await noDialog(page);
+      const afterClose = await focused(page);
+      await opener.tap();
+      await list.waitFor();
+      await page.keyboard.press("Escape");
+      await noDialog(page);
+      const afterEsc = await focused(page);
+      const still = await heroOf(page);
+      check(`${tag} 물건으로 가기: 여는 버튼(aria-haspopup=dialog) 44px·지도와 안 겹침, 목록 창 '${GOTO}'·목록 역할, 항목 ${expected.length}개(내 양말 먼저, 친구 양말 이름, 나가는 곳까지) 44px, 처음 초점은 내 양말, 버튼을 패드가 가리지 않음, 닫기·Esc 뒤 초점은 여는 버튼, 캐릭터 그대로`,
+        box.width >= 44 && box.height >= 44 && !intersects(box, view) && popup === "dialog" && lists === 1 && order
+          && sizes.every(([w, h]) => w >= 44 && h >= 44) && initial === `BUTTON:${expected[0]}` && onTop
+          && afterClose === `BUTTON:${GOTO}` && afterEsc === `BUTTON:${GOTO}` && JSON.stringify(still) === JSON.stringify(SPAWN),
+        { box, popup, lists, labels, sizes: sizes.filter(([w, h]) => w < 44 || h < 44), initial, onTop, afterClose, afterEsc, still });
+    }
+
+    // 내 양말: 한 칸씩 걸어가 바라보고, 초점은 A, 도착 알림, A 탭으로 내 양말 창.
+    {
+      const name = `${me}의 양말 (나)`;
+      const target = { stocking: room.shelf.indexOf(me) };
+      await opener.tap();
+      const trail = await trailWhile(page, () => item(name).tap());
+      const focus = await focused(page);
+      const arrived = await arrivedAt(target);
+      const live = await liveText(page);
+      const aNamed = await page.getByRole("button", { name: examineName(name), exact: true }).count();
+      await page.screenshot({ path: join(shots, `${tag}-goto-arrived.png`) });
+      await page.locator(".winter-room__examine").tap();
+      const opened = await page.getByRole("dialog", { name: `내 양말 · ${me}`, exact: true }).waitFor().then(() => true, () => false);
+      await page.getByRole("dialog", { name: `내 양말 · ${me}`, exact: true }).getByRole("button", { name: "닫기", exact: true }).tap();
+      await noDialog(page);
+      check(`${tag} 물건으로 가기: 내 양말을 고르면 목록이 닫히고 초점은 A, ${trail.tiles.length - 1}칸을 한 칸씩 걸어(순간이동 없음) 그 양말을 바라보고, 알림 '${name} 앞에 도착', A 탭으로 내 양말 창`,
+        !trail.timeout && trail.adjacent && trail.tiles.length > 3 && focus.startsWith("BUTTON:A살펴보기") && arrived
+          && live === `${name} 앞에 도착` && aNamed === 1 && opened,
+        { trail, focus, arrived, live, aNamed, opened });
+    }
+
+    // 친구 양말: A 탭으로 카드 쓰기 창.
+    {
+      const name = `${friend}의 양말`;
+      const target = { stocking: room.shelf.indexOf(friend) };
+      await opener.tap();
+      const trail = await trailWhile(page, () => item(name).tap());
+      const arrived = await arrivedAt(target);
+      const live = await liveText(page);
+      await page.locator(".winter-room__examine").tap();
+      const composer = page.locator("dialog.card-composer[open]", { hasText: friend });
+      const opened = await composer.waitFor().then(() => true, () => false);
+      await composer.getByRole("button", { name: "닫기", exact: true }).tap();
+      await noDialog(page);
+      check(`${tag} 물건으로 가기: 친구 양말(${friend})을 고르면 걸어가 바라보고 알림 '${name} 앞에 도착', A 탭으로 카드 쓰기 창`,
+        !trail.timeout && trail.adjacent && arrived && live === `${name} 앞에 도착` && opened, { trail, arrived, live, opened });
+    }
+
+    // 걷는 중 끊기: 패드 탭, 그리고 목록을 다시 열기(창 열기). 둘 다 그 자리에서 멈추고 도착하지 않는다.
+    {
+      const stops = {};
+      for (const how of ["pad", "dialog"]) {
+        await opener.tap();
+        await item("장작 바구니").tap();
+        await page.waitForTimeout(450);
+        if (how === "pad") await touchDriver(page).press("up");
+        else {
+          await opener.tap();
+          await list.waitFor();
+        }
+        await page.waitForTimeout(200);
+        const cut = await heroOf(page);
+        await page.waitForTimeout(900);
+        const later = await heroOf(page);
+        if (how === "dialog") {
+          await list.getByRole("button", { name: "닫기", exact: true }).tap();
+          await noDialog(page);
+          await page.waitForTimeout(450);
+        }
+        const after = await heroOf(page);
+        stops[how] = { cut, later, after, arrived: await arrivedAt("logs"), live: await liveText(page) };
+      }
+      const held = (s) => JSON.stringify(s.cut) === JSON.stringify(s.later) && JSON.stringify(s.later) === JSON.stringify(s.after)
+        && !s.arrived && !s.live.includes("도착");
+      check(`${tag} 물건으로 가기: 걷는 중 패드를 탭하거나 창(목록)을 열면 그 자리에서 멈추고 다시 걷지 않음`, held(stops.pad) && held(stops.dialog), stops);
+    }
+
+    // 밖으로: 걸어가 아래를 보고, A 탭으로 나갈지 묻는 창(처음 초점 닫기).
+    {
+      await opener.tap();
+      const trail = await trailWhile(page, () => item("밖으로").tap());
+      const arrived = await arrivedAt("exit");
+      const live = await liveText(page);
+      await page.locator(".winter-room__examine").tap();
+      const exit = page.getByRole("dialog", { name: "밖으로", exact: true });
+      const opened = await exit.waitFor().then(() => true, () => false);
+      const initial = await focused(page);
+      await exit.getByRole("button", { name: "닫기", exact: true }).tap();
+      await noDialog(page);
+      check(`${tag} 물건으로 가기: 밖으로를 고르면 매트까지 걸어가 아래를 보고 알림 '밖으로 앞에 도착', A 탭으로 나가기 창(처음 초점 닫기)`,
+        !trail.timeout && trail.adjacent && arrived && live === "밖으로 앞에 도착" && opened && initial === "BUTTON:닫기",
+        { trail, arrived, live, opened, initial });
+    }
+
+    // 막혔어요: 매트에서 아래(앞쪽 벽)를 탭할 때마다 한 번씩 알리고(같은 문장도 다시 읽게 바뀜), 누르고 있어도 한 번만 알린다.
+    {
+      const changes = () => page.evaluate(() => {
+        const live = document.querySelector("[aria-live='polite']");
+        window.__liveChanges = 0;
+        new MutationObserver(() => window.__liveChanges++).observe(live, { childList: true, subtree: true, characterData: true });
+      });
+      await touchDriver(page).press("down");
+      await page.waitForTimeout(150);
+      const first = await page.locator(LIVE).textContent();
+      await touchDriver(page).press("down");
+      await page.waitForTimeout(150);
+      const second = await page.locator(LIVE).textContent();
+      await changes();
+      await page.keyboard.down(KEYS.down);
+      await page.waitForTimeout(800);
+      await page.keyboard.up(KEYS.down);
+      await page.waitForTimeout(150);
+      const heldChanges = await page.evaluate(() => window.__liveChanges);
+      const heldText = await liveText(page);
+      await touchDriver(page).press("up");
+      await page.waitForTimeout(250);
+      const moved = await liveText(page);
+      check(`${tag} 물건으로 가기: 막힌 쪽을 탭하면 '막혔어요'를 누를 때마다 다시 알리고, 1초 가까이 누르고 있으면 한 번만 알림, 걸으면 알림이 사라짐`,
+        first.replaceAll("​", "") === "막혔어요" && second.replaceAll("​", "") === "막혔어요" && first !== second
+          && heldChanges === 1 && heldText === "막혔어요" && moved === "",
+        { first, second, heldChanges, heldText, moved });
+    }
+  } finally {
+    await context.close();
+  }
+
+  // 동작 줄이기와 키보드: 여는 버튼을 Enter로 열고 Esc로 닫은 뒤, 트리를 Enter로 고르면 걷기 없이 바로 옮겨지고 Enter(A)로 트리 창.
+  const reduced = await browser.newContext({ viewport, deviceScaleFactor: 2, reducedMotion: "reduce", storageState: room.states[0] });
+  await reduced.addInitScript(() => localStorage.setItem("tadaktadak:living-room-guide", "seen"));
+  const rpage = await reduced.newPage();
+  try {
+    await rpage.goto(`${base}/rooms/${room.id}`);
+    await rpage.locator(".winter-room__viewport").waitFor();
+    const ropener = rpage.getByRole("button", { name: GOTO, exact: true });
+    const rlist = rpage.getByRole("dialog", { name: GOTO, exact: true });
+    await ropener.focus();
+    await rpage.keyboard.press("Enter");
+    await rlist.waitFor();
+    await rpage.keyboard.press("Escape");
+    await noDialog(rpage);
+    const afterEsc = await focused(rpage);
+    await rpage.keyboard.press("Enter");
+    await rlist.waitFor();
+    await rlist.getByRole("button", { name: "트리", exact: true }).focus();
+    const trail = await trailWhile(rpage, () => rpage.keyboard.press("Enter"));
+    const hero = await heroOf(rpage);
+    const focus = await focused(rpage);
+    const live = await liveText(rpage);
+    await rpage.keyboard.press("Enter");
+    const opened = await rpage.getByRole("dialog", { name: "트리", exact: true }).waitFor().then(() => true, () => false);
+    const dialogs = await rpage.locator("dialog[open]").count();
+    check(`${tag} 물건으로 가기(동작 줄이기·키보드): Enter로 열고 Esc로 닫으면 초점은 여는 버튼, 트리를 Enter로 고르면 걷지 않고 바로 트리 앞(${trail.tiles.length}칸 기록), 초점은 A, 알림 '트리 앞에 도착', Enter로 트리 창 하나`,
+      afterEsc === `BUTTON:${GOTO}` && !trail.timeout && trail.tiles.length <= 2 && standsAt(map, "tree", hero)
+        && focus.startsWith("BUTTON:A살펴보기") && live === "트리 앞에 도착" && opened && dialogs === 1,
+      { afterEsc, trail, hero, focus, live, opened, dialogs });
+  } finally {
+    await reduced.close();
+  }
+}
+
 // 동작 줄이기: 걷기 장면 없이 한 칸씩 옮긴다(캐릭터 그림이 서 있는 그림 그대로, 옮김 애니메이션 없음). 비교로 줄이지 않은 화면은 걷는 장면을 쓴다.
 async function motionJourney(engineName, browser, viewport, room, tag) {
   const frames = {};
@@ -866,7 +1108,7 @@ try {
       for (const room of rooms) {
         const tag = `${engineName}-${viewport.width}x${viewport.height}-${room.count}p`;
         if (process.env.GAME_ROOM_ONLY && !new RegExp(process.env.GAME_ROOM_ONLY).test(tag)) continue;
-        for (const journey of [touchJourney, keyboardJourney, motionJourney, blockedStorageJourney]) {
+        for (const journey of [touchJourney, gotoJourney, keyboardJourney, motionJourney, blockedStorageJourney]) {
           try {
             await journey(engineName, browser, viewport, room, tag);
           } catch (error) {
