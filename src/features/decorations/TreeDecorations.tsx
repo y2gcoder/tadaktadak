@@ -178,7 +178,7 @@ function TreeEditor({
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
-  const nudge = useRef<{ id: string; timer: ReturnType<typeof setTimeout>; save: () => void } | null>(null);
+  const nudge = useRef<{ id: string; at: Position; timer: ReturnType<typeof setTimeout> } | null>(null);
   const [tool, setTool] = useState<DecorationKind | null>("ball");
   const [placingNext, setPlacingNext] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -206,15 +206,27 @@ function TreeEditor({
     if (selectedId && !selected) setSelectedId(null);
   }, [selectedId, selected]);
 
-  // 방향키로 옮긴 자리는 멈춘 뒤 저장한다. 그 전에 창을 닫거나(창이 떼어진다) 다른 장식을 옮기면 기다리지 않고 바로 저장한다.
-  function saveNudge() {
+  // 방향키로 옮긴 자리는 멈춘 뒤 저장한다. 그 전에 같은 장식을 다시 옮기거나 떼면(superseding) 그 동작이 대신하고,
+  // 창을 닫거나(창이 떼어진다) 다른 장식을 만지면 기다리지 않고 바로 저장한다.
+  function endNudge(superseding?: string) {
     const pending = nudge.current;
     if (!pending) return;
     nudge.current = null;
     clearTimeout(pending.timer);
-    pending.save();
+    setDrag((current) => (current?.id === pending.id && current.pointerId === null ? null : current));
+    if (pending.id !== superseding) onMove(pending.id, pending.at.x, pending.at.y);
   }
-  useEffect(() => saveNudge, []);
+  useEffect(() => () => endNudge(), []);
+
+  function move(id: string, x: number, y: number) {
+    endNudge(id);
+    onMove(id, x, y);
+  }
+
+  function remove(id: string) {
+    endNudge(id);
+    onRemove(id);
+  }
 
   function toScene(clientX: number, clientY: number) {
     const rect = canvas.current!.getBoundingClientRect();
@@ -236,7 +248,7 @@ function TreeEditor({
       return;
     }
     if (selected) {
-      onMove(selected.id, point.x, point.y);
+      move(selected.id, point.x, point.y);
       say(`${withObject(KIND_LABELS[selected.kind])} 옮겼어요.`);
       return;
     }
@@ -285,10 +297,15 @@ function TreeEditor({
     if (!d) return;
     event.preventDefault();
     button.focus({ preventScroll: true });
+    // 방향키로 옮기던 장식을 잡으면 옮긴 자리에서 끌기 시작하고, 저장은 손을 뗄 때 정한다.
+    const pending = nudge.current;
+    if (pending?.id === d.id) clearTimeout(pending.timer);
+    else endNudge();
+    const from = pending?.id === d.id ? pending.at : d;
     const press = toScene(event.clientX, event.clientY);
-    const offset = { x: d.x - press.x, y: d.y - press.y };
+    const offset = { x: from.x - press.x, y: from.y - press.y };
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDrag({ id: d.id, x: d.x, y: d.y, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, offset, moved: false });
+    setDrag({ id: d.id, ...from, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, offset, moved: false });
   }
 
   function onItemPointerMove(event: PointerEvent<HTMLButtonElement>) {
@@ -303,11 +320,12 @@ function TreeEditor({
     if (!drag || drag.pointerId !== event.pointerId) return;
     setDrag(null);
     if (drag.moved) {
-      onMove(drag.id, drag.x, drag.y);
+      move(drag.id, drag.x, drag.y);
       setSelectedId(drag.id);
       setTool(null);
       say("옮겼어요.");
     } else {
+      endNudge();
       select(selectedId === drag.id ? null : drag.id);
     }
   }
@@ -317,29 +335,23 @@ function TreeEditor({
     const step: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
-      onRemove(d.id);
+      remove(d.id);
       select(null);
       return;
     }
     const delta = step[event.key];
     if (!delta) return;
     event.preventDefault();
-    const from = drag?.id === d.id ? drag : d;
+    const pending = nudge.current;
+    if (pending?.id === d.id) clearTimeout(pending.timer);
+    else endNudge();
+    const from = pending?.id === d.id ? pending.at : d;
     const next = clampToTree(from.x + delta[0], from.y + delta[1]);
     setDrag({ id: d.id, ...next, pointerId: null, startX: 0, startY: 0, offset: { x: 0, y: 0 }, moved: true });
     setSelectedId(d.id);
     setTool(null);
     setPlacingNext(false);
-    if (nudge.current?.id !== d.id) saveNudge();
-    else clearTimeout(nudge.current.timer);
-    nudge.current = {
-      id: d.id,
-      timer: setTimeout(() => {
-        setDrag(null);
-        saveNudge();
-      }, NUDGE_SAVE_MS),
-      save: () => onMove(d.id, next.x, next.y),
-    };
+    nudge.current = { id: d.id, at: next, timer: setTimeout(() => endNudge(), NUDGE_SAVE_MS) };
   }
 
   const message = snapshot.notice ? NOTICE_TEXT[snapshot.notice.kind] : hint;
@@ -424,7 +436,10 @@ function TreeEditor({
               onPointerDown={onItemPointerDown}
               onPointerMove={onItemPointerMove}
               onPointerUp={onItemPointerUp}
-              onPointerCancel={() => setDrag(null)}
+              onPointerCancel={() => {
+                endNudge();
+                setDrag(null);
+              }}
               onKeyDown={(event) => onItemKeyDown(event, d)}
             >
               {sprite}
@@ -464,7 +479,7 @@ function TreeEditor({
             className="tree-editor__danger"
             disabled={disabled}
             onClick={() => {
-              onRemove(selected.id);
+              remove(selected.id);
               select(null);
               setHint(`${withObject(KIND_LABELS[selected.kind])} 뗐어요.`);
             }}
