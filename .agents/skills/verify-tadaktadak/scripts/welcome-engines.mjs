@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { dismissWelcome } from "./dismiss-welcome.mjs";
+import { createRoomMap, dismissControlsGuide, examine, GUIDE_TITLE, heroOf, SPAWN, standAtOwnStocking } from "./game-room.mjs";
 
 const [base, evidence] = process.argv.slice(2);
 assert.ok(base && evidence && process.env.PLAYWRIGHT_CORE,
@@ -16,7 +17,9 @@ const copiedMessage = "복사했어요. 나만 보는 곳에 붙여넣어 두세
 const loadingMessage = "개인 코드를 불러오는 중…";
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const welcome = (page) => page.getByRole("dialog", { name: welcomeTitle, exact: true });
-const ownStocking = (page, name) => button(page, name + "의 양말 (나)");
+const guide = (page) => page.getByRole("dialog", { name: GUIDE_TITLE, exact: true });
+const guideCount = (page) => page.locator(".winter-room__guide").count();
+const map = createRoomMap(1);
 const nameField = (page, section) => page.locator(section).getByLabel("방에서 쓸 이름");
 const joinCodeField = (page) => page.getByLabel("방 입장 코드 (숫자 8자리)");
 const roomHeading = (page) => page.getByRole("heading", { name: "겨울 거실", exact: true });
@@ -66,9 +69,29 @@ async function verify(browser, engine, width, height) {
   };
   let pageErrors = 0;
 
+  // 그 참여자로 거실이 열렸고 환영창도 조작 안내도 없다. 둘 다 거실과 같은 렌더에 그려지므로 캐릭터가 보일 때 바로 센다.
   async function roomWithoutWelcome(page, name) {
-    await ownStocking(page, name).waitFor();
+    await page.locator(".winter-room__hero").waitFor();
     assert.equal(await page.locator(".room-panel--welcome").count(), 0);
+    assert.equal(await guideCount(page), 0);
+    assert.equal(await page.evaluate(async () => (await (await fetch("/api" + location.pathname)).json()).me.name), name);
+  }
+
+  // 모달(환영창·조작 안내)이 열린 동안에는 패드도 방향키도 캐릭터를 움직이지도 돌리지도 못한다. 패드는 모달 뒤에 있어
+  // 대화창 상자에 가리지 않은 패드만 그 자리를 손가락으로 탭하고(가린 자리를 탭하면 대화창 버튼이 눌린다), 네 패드 모두에
+  // 화면 읽기 프로그램의 두 번 탭과 같은 click을 보낸다.
+  async function cannotWalk(page) {
+    const open = await page.locator("dialog[open]").last().boundingBox();
+    const inside = (x, y) => x >= open.x && x <= open.x + open.width && y >= open.y && y <= open.y + open.height;
+    for (const direction of ["up", "down", "left", "right"]) {
+      const pad = page.locator(`.winter-room__pad-button--${direction}`);
+      const box = await pad.boundingBox();
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      if (!inside(x, y)) await page.touchscreen.tap(x, y);
+      await pad.dispatchEvent("click");
+    }
+    await page.keyboard.press("ArrowLeft");
+    assert.deepEqual(await heroOf(page), SPAWN);
   }
 
   async function evidenceFor(page, label, scope) {
@@ -100,7 +123,8 @@ async function verify(browser, engine, width, height) {
     const roomApi = new URL("/api" + new URL(roomUrl).pathname, base).href;
     assert.ok(await dialog.evaluate((node) => node.matches(":modal")));
     assert.ok(await focusIsOn(dialog.getByRole("heading", { name: welcomeTitle })));
-    await owner.locator(".winter-room__object--tree").evaluate((node) => node.focus());
+    assert.equal(await guideCount(owner), 0);
+    await owner.locator(".winter-room__examine").evaluate((node) => node.focus());
     assert.ok(await focusIsOn(dialog.getByRole("heading", { name: welcomeTitle })));
     const door = await owner.locator(".room-door").boundingBox();
     await owner.touchscreen.tap(door.x + door.width / 2, door.y + door.height / 2);
@@ -120,7 +144,8 @@ async function verify(browser, engine, width, height) {
       assert.ok(await dialog.evaluate((node) => node.contains(document.activeElement) || document.activeElement === document.body));
     }
     assert.equal(await owner.locator(".room-menu__notice, [data-fresh]").count(), 0);
-    setStage("방 만들기와 느린 거실 로드, 모달 제목 초점, 배경 차단, 44px 버튼");
+    await cannotWalk(owner);
+    setStage("방 만들기와 느린 거실 로드, 모달 제목 초점, 배경 차단(걷기 없음), 환영창 중 조작 안내 없음, 44px 버튼");
     ok();
 
     setStage("보기·가리기, 정상·권한 거부·Clipboard API 없는 복사와 실제 붙여넣기");
@@ -154,11 +179,21 @@ async function verify(browser, engine, width, height) {
     await evidenceFor(owner, "03-copy-failed", dialog);
     ok();
 
-    setStage("둘러보기·거실 제목 초점, 초대·수동 개인 코드와 트리 조작");
+    setStage("둘러보기 뒤 조작 안내(모달, 알겠어요 초점, 걷기 없음), 알겠어요 탭으로 닫으면 거실 제목 초점");
     await dismissWelcome(owner, activate);
+    const ownerGuide = guide(owner);
+    await ownerGuide.waitFor();
+    assert.ok(await ownerGuide.evaluate((node) => node.matches(":modal")));
+    assert.ok(await focusIsOn(button(ownerGuide, "알겠어요")));
+    await cannotWalk(owner);
+    await evidenceFor(owner, "03b-controls-guide", ownerGuide);
+    await dismissControlsGuide(owner);
     assert.ok(await focusIsOn(roomHeading(owner)));
-    await owner.getByText("트리를 눌러 장식을 달아보세요.", { exact: true }).waitFor();
-    await activate(button(owner, "트리"));
+    ok();
+
+    setStage("트리 안내 한 줄, 패드로 트리 앞까지 걸어 A 탭, 초대·수동 개인 코드");
+    await owner.getByText("트리 앞에 서서 A를 눌러 장식을 달아보세요.", { exact: true }).waitFor();
+    await examine(owner, map, "tree", { name: "트리" });
     const tree = owner.getByRole("dialog", { name: "트리", exact: true });
     await activate(button(tree, "장식 달기"));
     const editor = owner.getByRole("dialog", { name: "트리 꾸미기", exact: true });
@@ -195,10 +230,11 @@ async function verify(browser, engine, width, height) {
     assert.equal(await button(friendDialog, "개인 코드 복사").count(), 0);
     await evidenceFor(friend, "04-fetch-failed", friendDialog);
     await dismissWelcome(friend, activate);
+    await dismissControlsGuide(friend, activate);
     await roomWithoutWelcome(friend, "테스트친구");
     ok();
 
-    setStage("초대 링크 자동 채움과 명시적 입장, 코드 로딩 중 Escape");
+    setStage("초대 링크 자동 채움과 명시적 입장, 코드 로딩 중 Escape, 조작 안내를 Esc로 닫으면 거실 제목 초점·걷기 가능");
     const invited = await pageFor();
     const codeResponse = Promise.withResolvers();
     await invited.route(roomApi + "/personal-code", async (route) => {
@@ -215,8 +251,16 @@ async function verify(browser, engine, width, height) {
     await invited.keyboard.press("Escape");
     await invited.locator(".room-panel--welcome").waitFor({ state: "detached" });
     codeResponse.resolve();
+    const invitedGuide = guide(invited);
+    await invitedGuide.waitFor();
+    assert.ok(await focusIsOn(button(invitedGuide, "알겠어요")));
+    await cannotWalk(invited);
+    await invited.keyboard.press("Escape");
+    await invited.locator(".winter-room__guide").waitFor({ state: "detached" });
     await roomWithoutWelcome(invited, "테스트초대");
     assert.ok(await focusIsOn(roomHeading(invited)));
+    await invited.keyboard.press("ArrowUp");
+    assert.deepEqual(await heroOf(invited), { ...SPAWN, y: SPAWN.y - 1 });
     ok();
 
     setStage("복사한 값으로 새 브라우저에서 동일 양말, 주소·history·저장소에 코드 없음");
@@ -225,7 +269,12 @@ async function verify(browser, engine, width, height) {
     assert.equal(await otherDevice.locator("#entry-my-rooms").count(), 0);
     await personalCodeField(otherDevice).fill(pasted);
     await activate(button(otherDevice, "내 양말 찾기"));
+    // 새 브라우저라 환영창 없이 조작 안내만 뜬다.
+    await guide(otherDevice).waitFor();
+    assert.equal(await otherDevice.locator(".room-panel--welcome").count(), 0);
+    await dismissControlsGuide(otherDevice, activate);
     await roomWithoutWelcome(otherDevice, "테스트방장");
+    await standAtOwnStocking(otherDevice, "테스트방장");
     await button(otherDevice, "참여자 3명").waitFor();
     for (const page of [owner, friend, invited, otherDevice]) {
       assert.ok(await page.evaluate((codes) => {
@@ -235,7 +284,7 @@ async function verify(browser, engine, width, height) {
     }
     ok();
 
-    setStage("새로고침·뒤로/앞으로·이어서 들어가기·같은 참여자의 입장 코드 접속·옛 history state에서 환영창 없음");
+    setStage("새로고침·뒤로/앞으로·이어서 들어가기·같은 참여자의 입장 코드 접속·옛 history state에서 환영창과 조작 안내 없음");
     await owner.reload();
     await roomWithoutWelcome(owner, "테스트방장");
     await owner.goBack();
@@ -276,6 +325,9 @@ async function verify(browser, engine, width, height) {
     await earlyExit.unroute(roomApi);
     firstRead.resolve();
     await earlyExit.goForward();
+    await guide(earlyExit).waitFor();
+    assert.equal(await earlyExit.locator(".room-panel--welcome").count(), 0);
+    await dismissControlsGuide(earlyExit, activate);
     await roomWithoutWelcome(earlyExit, "테스트이동");
     assert.equal(pageErrors, 0);
     ok();

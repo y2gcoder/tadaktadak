@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dismissWelcome } from "./dismiss-welcome.mjs";
+import { dismissControlsGuide } from "./game-room.mjs";
 
 const [run] = process.argv.slice(2);
 const core = process.env.PLAYWRIGHT_CORE;
@@ -56,6 +57,8 @@ try {
   await owner.locator("#entry-create").getByLabel("방에서 쓸 이름").fill("방장");
   await button(owner, "방 만들기").click();
   await dismissWelcome(owner);
+  // 집계 여정이라 터치가 없는 창에서 마우스로 누른다. 환영창 뒤에 뜨는 조작 안내도 같은 방법으로 닫는다.
+  await dismissControlsGuide(owner, (target) => target.click());
   await button(owner, "초대하기").click();
   const code = (await owner.locator(".room-panel--invite .room-code").innerText()).replaceAll(" ", "");
   await button(owner, "닫기").click();
@@ -64,6 +67,7 @@ try {
   await friend.locator("#entry-join").getByLabel("방에서 쓸 이름").fill("친구");
   await button(friend, "들어가기").click();
   await dismissWelcome(friend);
+  await dismissControlsGuide(friend, (target) => target.click());
   await owner.bringToFront();
   await owner.reload();
   await button(owner, "초대하기").waitFor();

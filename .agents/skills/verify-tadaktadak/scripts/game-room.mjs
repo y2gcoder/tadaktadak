@@ -23,6 +23,20 @@ export function spotOf(map, target, facing) {
   return spot;
 }
 
+// 이름이 name인 참여자의 양말 칸. 선반은 방 상태(GET /api/rooms/<id>)의 participants 순서(들어온 시각, 같으면 ID)대로 채운다.
+// 시각 고정 서버에서는 모두 같은 시각에 들어오므로 칸이 실행마다 바뀐다. 칸 번호를 박아 두지 말고 이것으로 찾는다.
+export function stockingOf(participants, name) {
+  const stocking = participants.findIndex((participant) => participant.name === name);
+  if (stocking < 0) throw new Error(`참여자 없음: ${name}`);
+  return { stocking };
+}
+
+// Playwright 페이지에서 지금 방의 참여자 순서를 읽어 stockingOf로 칸을 찾는다.
+export async function stockingIn(page, name) {
+  const { participants } = await page.evaluate(() => fetch(`/api${location.pathname}`, { cache: "no-store" }).then((r) => r.json()));
+  return stockingOf(participants, name);
+}
+
 // 지금 자리에서 그 칸까지 걸을 방향들(너비 우선, 가장 짧은 길).
 function route(map, from, to) {
   const key = (x, y) => `${x},${y}`;
@@ -96,6 +110,15 @@ export async function examine(page, map, target, { input = "touch", facing, name
   if (input === "touch") await button.tap();
   else await page.keyboard.press(" ");
   return spot;
+}
+
+// 이 브라우저의 참여자 name이 자기 양말 앞까지 걸어가 A 버튼 이름이 `<name>의 양말 (나)`인지 본다(A는 누르지 않는다).
+// 선반에 내 양말이 걸린 거실에 그 참여자로 들어왔다는 화면 증거다.
+export async function standAtOwnStocking(page, name, driver = touchDriver(page)) {
+  await page.locator(".winter-room__hero").waitFor();
+  const map = createRoomMap(6);
+  await walkTo(driver, map, spotOf(map, await stockingIn(page, name)));
+  await page.getByRole("button", { name: examineName(`${name}의 양말 (나)`), exact: true }).waitFor();
 }
 
 // 이 브라우저에서 거실을 처음 열면 뜨는 조작 안내를 닫는다. 닫은 기억이 저장된 뒤(대화창이 사라진 뒤) 돌아온다.

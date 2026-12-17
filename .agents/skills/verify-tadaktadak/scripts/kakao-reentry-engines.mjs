@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { dismissWelcome } from "./dismiss-welcome.mjs";
+import { dismissControlsGuide, standAtOwnStocking } from "./game-room.mjs";
 
 const [base, shots, serverLog] = process.argv.slice(2);
 if (!base || !shots || !serverLog || !process.env.PLAYWRIGHT_CORE) {
@@ -112,6 +113,7 @@ async function verify(browser, engine, width, height, platform) {
     await nameField(owner, "#entry-create").fill("테스트방장");
     await activate(button(owner, "방 만들기"));
     await dismissWelcome(owner, activate);
+    await dismissControlsGuide(owner, activate);
     const roomUrl = owner.url();
     const roomId = new URL(roomUrl).pathname.split("/").pop();
     await activate(button(owner, "초대하기"));
@@ -158,6 +160,7 @@ async function verify(browser, engine, width, height, platform) {
     await nameField(safariA, "#entry-join").fill("링크친구");
     await activate(button(safariA, "들어가기"));
     await dismissWelcome(safariA, activate);
+    await dismissControlsGuide(safariA, activate);
     const afterA = await roomState(safariA, roomId);
     check("① 기본 브라우저에서 새 참여자로 들어가고 카카오톡 쪽은 참여자가 아니다",
       afterA.count === 2 && (await roomState(kakaoA, roomId)).status === 404);
@@ -187,6 +190,7 @@ async function verify(browser, engine, width, height, platform) {
     check("② 개인 코드를 복사했다(12자리)", personal.replaceAll("-", "").length === 12);
     await snap(kakaoB, "02-kakao-welcome-masked", [kakaoB.locator(".personal-code-value")]);
     await dismissWelcome(kakaoB, activate);
+    await dismissControlsGuide(kakaoB, activate);
     const kakaoMe = await roomState(kakaoB, roomId);
     check("② 카카오톡 쪽이 새 참여자다(3명)", kakaoMe.count === 3);
 
@@ -216,9 +220,11 @@ async function verify(browser, engine, width, height, platform) {
     await personalField(safariB).focus();
     await safariB.keyboard.press("ControlOrMeta+V");
     await activate(button(safariB, "내 양말 찾기"));
-    await safariB.getByRole("button", { name: "카톡친구의 양말 (나)", exact: true }).waitFor();
+    // 새 브라우저라 거실을 처음 열어 조작 안내가 뜬다. 닫고 선반의 내 양말 앞까지 패드로 걷는다.
+    await dismissControlsGuide(safariB, activate);
+    await standAtOwnStocking(safariB, "카톡친구");
     const moved = await roomState(safariB, roomId);
-    check("② 붙여넣은 개인 코드로 같은 참여자·같은 방에 들어간다(참여자 수 그대로, 주소 그대로)",
+    check("② 붙여넣은 개인 코드로 같은 참여자·같은 방에 들어간다(선반에 내 양말, 참여자 수 그대로, 주소 그대로)",
       moved.me === kakaoMe.me && moved.count === 3 && safariB.url() === roomUrl);
     check("② 재입장에는 환영창이 열리지 않는다",
       (await safariB.getByRole("dialog", { name: "겨울 거실에 온 걸 환영해요" }).count()) === 0);
@@ -271,6 +277,7 @@ async function verify(browser, engine, width, height, platform) {
     await nameField(lost, "#entry-join").fill("카톡친구");
     await activate(button(lost, "들어가기"));
     await dismissWelcome(lost, activate);
+    await dismissControlsGuide(lost, activate);
     const lostState = await roomState(lost, roomId);
     check("③ 같은 이름과 방 입장 코드는 기존 양말이 아니라 새 참여자가 된다", lostState.me !== kakaoMe.me && lostState.count === 4);
 
