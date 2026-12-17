@@ -219,9 +219,11 @@ export function LivingRoom({
     const previous = facedRef.current;
     facedRef.current = { x: hero.x, y: hero.y, facing: hero.facing, owner: facedOwner };
     const samePlace = previous.x === hero.x && previous.y === hero.y && previous.facing === hero.facing;
-    if (samePlace && previous.owner && previous.owner !== facedOwner && moving.current?.kind !== "auto") {
-      announce(targetName ? `양말 주인이 바뀌었어요. 지금 앞은 ${targetName}` : "앞에 있던 양말이 없어졌어요");
-    }
+    if (!samePlace || previous.owner === facedOwner || moving.current?.kind === "auto") return;
+    if (!facedOwner) announce("앞에 있던 양말이 없어졌어요");
+    else if (previous.owner) announce(`양말 주인이 바뀌었어요. 지금 앞은 ${targetName}`);
+    // 빈 칸이 다음 새로고침에 다른 사람의 양말로 채워지면 "없어졌어요"가 남지 않게 지금 앞의 양말을 알린다.
+    else if (target?.kind === "stocking") announce(`지금 앞은 ${targetName}`);
   }, [hero.x, hero.y, hero.facing, facedOwner]);
 
   useLayoutEffect(() => {
