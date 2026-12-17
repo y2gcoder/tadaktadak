@@ -523,27 +523,45 @@ function plant(): Pixel[] {
   ];
 }
 
-// 안락의자: 이쪽(아래)을 보고 앉는 의자. 등받이 윗면과 앞면, 양 팔걸이, 방석 윗면·앞면, 아래 받침과 다리.
+// 안락의자(32×26): 이쪽(아래)을 보고 앉는 의자. 위가 둥근 등받이(누빔 단추), 기대 놓인 장미색 쿠션,
+// 둥글게 말린 양 팔걸이(앞면에 소용돌이), 도톰한 방석(윗면·앞면), 받침과 다리.
+// o: 윤곽, H·L·M·D·E: 천(밝은 쪽부터), p·q·Q·R: 쿠션.
+const ARMCHAIR = [
+  "........oooHHHHHHHHHHooo........",
+  ".......oHHHHHHHHHHHHHHHHo.......",
+  "......oHLLHLLLLLLLLLLHMMHo......",
+  ".....oHLLLMHLLLMHLLLMHLMMHo.....",
+  "....oHLLLLMHLLLMHLLLMHLLMMHo....",
+  "....oLLLLLMHLLLMHLLLMHLLMMMo....",
+  "....oLLLLLMHLLLMHLLLMHLLMMMo....",
+  "...oHLLLLLMHLLLMHLLLMHLLLMMHo...",
+  "..ooHELLLLMHLLLMHLLLMHLLMMELoo..",
+  ".oHHHHHELLMHLLLMHLLLMHLLELLLLLo.",
+  ".oLLLLLELLMHLLLMHLLLMHLLEMMMMMo.",
+  "oLLLLLLLELMHLLLMHLLLMHLEMMMMMMMo",
+  "oMMDDDMMEDDDDDDDDDDDDDDEDDEEEDDo",
+  "oMDHLLDMEHHHHHHHHHHHHHHEDELMMEDo",
+  "oMDLDLDMELLLLLLLLLLLLLLEDEMEMEDo",
+  "oMDLLLDMELLLLLLLLLLLLLLEDEMMMEDo",
+  "oMMDDDMMELLLLLLLLLLLLLLEDDEEEDDo",
+  "oMMMMMMMEDDDDDDDDDDDDDDEDDDDDDDo",
+  "oDMMMMMDEMMMMMMMMMMMMMMEEDDDDDEo",
+  ".oMMMMMEMMMMMMMMMMMMMMDDEDDDDDo.",
+  ".oDDMDDEEMMMMMMMMMMMMDDEEEEDEEo.",
+  ".oEEDEEDDEEEEEEEEEEEEEEDDEEEEEo.",
+  "..oEEEEEEEEEEEEEEEEEEEEEEEEEEo..",
+  "...oooooooooooooooooooooooooo...",
+  "................................",
+  "................................",
+];
 function armchair(): Pixel[] {
   const [x, y] = px(FIXTURES.armchair);
-  const back = { x: x + 5, y: y - 6, width: 22, height: 12 };
   return [
     castShadow(x + 1, y + 2, 30, 13),
-    ...outline(back.x, back.y, back.width, back.height),
-    ...outline(x + 2, y, 6, 13), ...outline(x + 24, y, 6, 13), ...outline(x + 6, y + 3, 20, 10),
-    [back.x, back.y, back.width, 1, TEAL.hi], [back.x, back.y + 1, back.width, 2, TEAL.light],
-    [back.x, back.y + 3, back.width, 9, TEAL.mid],
-    [back.x + 6, back.y + 6, 1, 1, TEAL.dark], [back.x + 11, back.y + 6, 1, 1, TEAL.dark], [back.x + 16, back.y + 6, 1, 1, TEAL.dark],
-    // 쿠션 하나
-    [x + 11, y - 2, 9, 6, ROSE.light], [x + 11, y - 2, 9, 1, ROSE.hi], [x + 19, y - 1, 1, 5, ROSE.mid], [x + 11, y + 3, 9, 1, ROSE.dark],
-    // 방석
-    [x + 8, y + 3, 16, 1, TEAL.hi], [x + 8, y + 4, 16, 3, TEAL.light], [x + 8, y + 7, 16, 3, TEAL.mid], [x + 8, y + 9, 16, 1, TEAL.dark],
-    [x + 6, y + 10, 20, 3, TEAL.dark],
-    // 팔걸이: 윗면(밝음)과 앞면
-    [x + 2, y, 6, 1, TEAL.hi], [x + 2, y + 1, 6, 2, TEAL.light], [x + 2, y + 3, 6, 10, TEAL.mid], [x + 7, y + 3, 1, 10, TEAL.dark],
-    [x + 24, y, 6, 1, TEAL.hi], [x + 24, y + 1, 6, 2, TEAL.light], [x + 24, y + 3, 6, 10, TEAL.mid], [x + 29, y + 3, 1, 10, TEAL.dark],
-    [x + 2, y + 12, 6, 1, TEAL.dark], [x + 24, y + 12, 6, 1, TEAL.deep],
-    [x + 3, y + 14, 2, 1, INK], [x + 27, y + 14, 2, 1, INK],
+    ...sprite(ARMCHAIR, {
+      o: INK, H: TEAL.hi, L: TEAL.light, M: TEAL.mid, D: TEAL.dark, E: TEAL.deep,
+      p: ROSE.hi, q: ROSE.light, Q: ROSE.mid, R: ROSE.dark,
+    }, x, y - 10),
   ];
 }
 
