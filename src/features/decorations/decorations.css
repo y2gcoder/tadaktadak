@@ -3,17 +3,15 @@
 .tree-decorations {
   position: absolute;
   inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
   pointer-events: none;
-}
-
-.tree-decorations__item {
-  position: absolute;
-  display: block;
 }
 
 .tree-decorations__status {
   position: absolute;
-  inset: 0.375rem 0.375rem auto auto;
+  inset: 0 0 auto auto;
+  white-space: nowrap;
   padding: 0.125rem 0.375rem;
   background: #2c222c;
   box-shadow: 0 2px #1b141e;

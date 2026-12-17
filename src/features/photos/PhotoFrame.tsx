@@ -41,7 +41,6 @@ export function PhotoFrame({
         <span className="photo-frame__picture">
           {newest.image ? <PixelPhoto image={newest.image} /> : newestId ? null : "+"}
         </span>
-        <span className="winter-room__object-label">액자</span>
       </span>
       {open && (
         <PhotoGallery

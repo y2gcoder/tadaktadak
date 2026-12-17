@@ -14,6 +14,7 @@ import {
   DECORATION_KINDS,
   DECORATIONS_PER_PARTICIPANT,
   isOnTree,
+  TREE_AREA,
   TREE_BOUNDS,
   type Decoration,
   type DecorationKind,
@@ -72,27 +73,29 @@ export function useTreeDecorations({
   };
 }
 
-// 거실 그림 위에 장식을 그린다. 누르는 것은 트리 버튼이 받는다.
+// 거실 지도의 트리 위에 장식을 작은 점(가운데 한 칸 둘레 다섯 칸, 단 사람의 양말 색)으로 그린다. LivingRoom이 트리 자리(TREE_AREA)에 얹는다.
 function SceneLayer({ snapshot, participantIds }: { snapshot: SyncSnapshot; participantIds: readonly string[] }) {
   return (
     <>
-      <div
+      <svg
         className="tree-decorations"
+        viewBox={`${TREE_AREA.x} ${TREE_AREA.y} ${TREE_AREA.width} ${TREE_AREA.height}`}
+        shapeRendering="crispEdges"
         aria-hidden="true"
+        focusable="false"
         data-count={snapshot.decorations.length}
         data-synced-at={snapshot.lastSyncedAt ?? undefined}
       >
-        {snapshot.decorations.map((d) => (
-          <DecorationSprite
-            key={d.id}
-            kind={d.kind}
-            palette={paletteFor(d.participantId, participantIds)}
-            className="tree-decorations__item"
-            style={placeStyle(d, { x: 0, y: 0, ...SCENE })}
-            decorationId={d.id}
-          />
-        ))}
-      </div>
+        {snapshot.decorations.map((d) => {
+          const { fill, shade } = paletteFor(d.participantId, participantIds);
+          return (
+            <g key={d.id} className="tree-decorations__item" data-decoration-id={d.id} data-kind={d.kind}>
+              <path d={`M${d.x} ${d.y - 1}h1v3h-1zM${d.x - 1} ${d.y}h3v1h-3z`} fill={fill} />
+              <path d={`M${d.x} ${d.y + 1}h1v1h-1z`} fill={shade} />
+            </g>
+          );
+        })}
+      </svg>
       {snapshot.connection === "retrying" && (
         <p className="tree-decorations__status" role="status">
           장식을 다시 불러오는 중…
