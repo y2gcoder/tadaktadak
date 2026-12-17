@@ -157,9 +157,10 @@ class Page {
     await this.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     await this.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
-  async drag(from, to, steps = 8) {
+  async drag(from, to, steps = 8, stepMs = 0) {
     await this.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
     for (let i = 1; i <= steps; i++) {
+      if (stepMs) await sleep(stepMs);
       const p = { x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps };
       await this.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [p] });
     }
@@ -808,6 +809,33 @@ async function main() {
     return Date.now() - nudged;
   });
   check("방향키로 옮기자마자(0.5초 저장 대기 중) Esc로 닫아도 (95,74)가 한 번 저장되고 새로 고친 뒤에도 그 자리", nudgeClose.escAfterMs < 100 && nudgeClose.patches.join() === "200" && nudgeClose.at.join() === "95,74", nudgeClose);
+
+  // 11. 방향키 옮기기를 기다리는 동안 같은 장식을 다시 옮기면 마지막 옮기기만 저장한다: 트리 누르기, 빠르게 끌기, 0.5초를 넘겨 천천히 끌기
+  const nudgeThen = async (move) => {
+    await openEditorByTouch(A);
+    return closeRightAway(async () => {
+      await A.eval(`document.querySelector('.tree-editor__item--own[data-decoration-id="${aIds[0]}"]').focus()`);
+      await A.press("ArrowLeft");
+      await move(await A.rect(`.tree-editor__item--own[data-decoration-id="${aIds[0]}"]`));
+      const moved = Date.now();
+      await A.press("Escape");
+      return Date.now() - moved;
+    });
+  };
+  const nudgeTap = await nudgeThen(async () => {
+    const to = await canvasPoint(A, 100, 70);
+    await A.tap(to.x, to.y);
+  });
+  check("방향키로 옮긴 뒤 0.5초 안에 트리를 눌러 옮기고 바로 Esc로 닫으면 누른 자리 (100,70)만 저장되고 새로 고친 뒤에도 그 자리", nudgeTap.escAfterMs < 50 && nudgeTap.patches.join() === "200" && nudgeTap.at.join() === "100,70", nudgeTap);
+  const nudgeQuickDrag = await nudgeThen(async (from) => {
+    await A.drag(from, await canvasPoint(A, 104, 88));
+    await sleep(800);
+  });
+  check("방향키로 옮긴 뒤 0.5초 안에 끌어 놓으면 저장 대기가 지난 뒤에도 끌어 놓은 자리 (104,88)만 저장된다", nudgeQuickDrag.patches.join() === "200" && nudgeQuickDrag.at.join() === "104,88", nudgeQuickDrag);
+  const nudgeSlowDrag = await nudgeThen(async (from) => {
+    await A.drag(from, await canvasPoint(A, 96, 96), 10, 90);
+  });
+  check("방향키로 옮긴 뒤 0.5초 안에 시작해 0.5초 넘게 끌어도 끌기가 끊기지 않고 끌어 놓은 자리 (96,96)만 저장된다", nudgeSlowDrag.patches.join() === "200" && nudgeSlowDrag.at.join() === "96,96", nudgeSlowDrag);
   await A.shot("07-a-room.png");
 }
 
