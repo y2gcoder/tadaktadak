@@ -29,8 +29,12 @@ type Selection = { object: RoomObject } | { participantId: string };
 // 물건으로 가기 목록에서 내 양말 다음에 오는 물건 순서. 친구 양말은 벽난로 뒤에 온다.
 const WALL_OBJECTS = ["window", "photo", "fireplace"] as const satisfies readonly MapObject[];
 const FLOOR_OBJECTS = ["tree", "gifts", "plant", "armchair", "sofa", "sideTable", "logs", "exit"] as const satisfies readonly MapObject[];
+// 물건으로 가기의 목적지. 양말은 선반 칸이 아니라 사람으로 기억해, 걷는 중 참여자가 바뀌어도 같은 사람의 양말로 간다.
+type Destination = { kind: "object"; object: MapObject } | { kind: "stocking"; participantId: string };
 // 캐릭터를 움직이는 것: 패드나 방향키를 누르고 있거나, 물건으로 가기로 고른 물건까지 저절로 걷는 중이다.
 type Motion = { kind: "held"; direction: Direction; timer: number } | { kind: "auto"; timer: number };
+// 저절로 걷는 동안 A가 대신 보이는 글. 지나가는 물건은 열지 않는다.
+const EN_ROUTE = "이동 중…";
 
 export type LivingRoomParticipant = {
   id: string;
@@ -155,10 +159,12 @@ export function LivingRoom({
   );
   const map = useMemo(() => createRoomMap(stockingCount), [stockingCount]);
   const [walker, setWalker] = useState({ hero: SPAWN, stride: 0 });
-  const latest = useRef({ map, walker, reduced: motion.reduced });
+  const latest = useRef({ map, walker, reduced: motion.reduced, mantel: mantelParticipants });
   const [walking, setWalking] = useState(false);
   const walkTimer = useRef(0);
   const moving = useRef<Motion | null>(null);
+  // 화면에 그리는 저절로 걷기 여부. moving과 함께 setMotion으로만 바꾼다.
+  const [enRoute, setEnRoute] = useState(false);
   // 화면 읽기 알림. text가 null이면 마주 본 물건(`<이름> 앞`)을 읽는다. count는 같은 문장을 다시 읽게 하는 데 쓴다.
   const [notice, setNotice] = useState<{ text: string | null; count: number }>({ text: null, count: 0 });
   // 이번 누르기에서 이미 "막혔어요"를 알렸는지. 누르고 있는 동안 막힌 벽에 대고 계속 알리지 않는다.
@@ -171,7 +177,7 @@ export function LivingRoom({
   const { hero } = walker;
   const view = camera(hero);
   const target = facingTarget(hero, map);
-  latest.current = { map, walker, reduced: motion.reduced };
+  latest.current = { map, walker, reduced: motion.reduced, mantel: mantelParticipants };
   const targetName = target ? nameOf(target) : null;
   const selectedParticipant = selection && "participantId" in selection
     ? participants.find(({ id }) => id === selection.participantId)
@@ -262,7 +268,7 @@ export function LivingRoom({
       // 화면을 다시 그리기 전에 걸은 걸음까지 반영하도록, 그린 값이 아니라 지금 자리에서 마주 본 물건을 고른다.
       const { map, walker } = latest.current;
       const target = facingTarget(walker.hero, map);
-      if (event.repeat || !target) return;
+      if (event.repeat || !target || moving.current?.kind === "auto") return;
       // A 버튼을 누른 것과 같이 초점을 A에 두어, 연 대화창이나 화면이 닫히면 A로 돌아온다.
       examineButton.current?.focus({ preventScroll: true });
       interactRef.current(target);
@@ -354,14 +360,17 @@ export function LivingRoom({
   }
 
   // 물건으로 가기 목록 순서: 내 양말, 벽의 물건, 친구 양말, 바닥의 물건과 나가는 곳.
-  function destinations(): Target[] {
-    const slots = mantelParticipants.map((_, slot) => slot);
-    const stocking = (slot: number): Target => ({ kind: "stocking", slot });
-    const object = (object: MapObject): Target => ({ kind: "object", object });
+  function destinations(): Array<{ destination: Destination; name: string; own?: true }> {
+    const stocking = (participant: LivingRoomParticipant) => ({
+      destination: { kind: "stocking", participantId: participant.id } as const,
+      name: stockingName(participant),
+      own: participant.id === currentParticipantId || undefined,
+    });
+    const object = (object: MapObject) => ({ destination: { kind: "object", object } as const, name: nameOf({ kind: "object", object }) });
     return [
-      ...slots.filter((slot) => slot === myIndex).map(stocking),
+      ...mantelParticipants.filter(({ id }) => id === currentParticipantId).map(stocking),
       ...WALL_OBJECTS.map(object),
-      ...slots.filter((slot) => slot !== myIndex).map(stocking),
+      ...mantelParticipants.filter(({ id }) => id !== currentParticipantId).map(stocking),
       ...FLOOR_OBJECTS.map(object),
     ];
   }
@@ -373,33 +382,43 @@ export function LivingRoom({
   }
 
   // 고른 물건 앞까지 한 칸씩 걷고 그 물건을 바라본다(동작 줄이기면 바로 옮긴다). 열지는 않는다. 여는 것은 A다.
-  function goTo(target: Target) {
+  // 걸음마다 지금 지도와 참여자로 길을 새로 잡으므로, 걷는 중 양말 칸이 바뀌면 바뀐 칸으로 가고 그 사람이 나가면 멈춘다.
+  function goTo(destination: Destination, name: string) {
     gotoReturn.current = false;
     for (const key of aKeys.current.held) aKeys.current.opened.add(key);
     gotoDialog.current?.close();
     examineButton.current?.focus({ preventScroll: true });
     release();
-    const { map, walker, reduced } = latest.current;
-    const presses = pathTo(map, walker.hero, target);
-    if (!presses) return;
-    const arrived = `${nameOf(target)} 앞에 도착`;
-    if (reduced) {
-      for (const direction of presses) walk(direction);
-      announce(arrived);
+    const arrived = `${name} 앞에 도착`;
+    const plan = (): Direction[] | null => {
+      const { map, walker, mantel } = latest.current;
+      const slot = destination.kind === "stocking" ? mantel.findIndex(({ id }) => id === destination.participantId) : -1;
+      const target: Target | null = destination.kind === "object" ? destination : slot < 0 ? null : { kind: "stocking", slot };
+      return target && pathTo(map, walker.hero, target);
+    };
+    const finish = (presses: Direction[] | null) => {
+      release();
+      announce(presses ? arrived : `${name}을 찾을 수 없어요`);
+    };
+    if (latest.current.reduced) {
+      const presses = plan();
+      for (const direction of presses ?? []) walk(direction);
+      finish(presses);
       return;
     }
-    announce("");
     const advance = () => {
-      const direction = presses.shift();
-      if (direction) {
-        walk(direction);
-        return;
-      }
-      release();
-      announce(arrived);
+      const presses = plan();
+      if (presses?.length) walk(presses[0]!);
+      else finish(presses);
     };
-    moving.current = { kind: "auto", timer: window.setInterval(advance, STEP_MS) };
+    announce("");
+    setMotion({ kind: "auto", timer: window.setInterval(advance, STEP_MS) });
     advance();
+  }
+
+  function setMotion(next: Motion | null) {
+    moving.current = next;
+    setEnRoute(next?.kind === "auto");
   }
 
   function walk(direction: Direction) {
@@ -430,7 +449,7 @@ export function LivingRoom({
     release();
     blockedSaid.current = false;
     walk(direction);
-    moving.current = { kind: "held", direction, timer: window.setInterval(() => walk(direction), STEP_MS) };
+    setMotion({ kind: "held", direction, timer: window.setInterval(() => walk(direction), STEP_MS) });
   }
 
   // direction을 주면 그 방향을 누르고 있을 때만 멈춘다(그 키나 패드를 뗐을 때). 주지 않으면 저절로 걷기까지 무엇이든 멈춘다.
@@ -438,7 +457,7 @@ export function LivingRoom({
     const current = moving.current;
     if (!current || (direction && (current.kind !== "held" || current.direction !== direction))) return;
     window.clearInterval(current.timer);
-    moving.current = null;
+    setMotion(null);
   }
 
   return (
@@ -480,7 +499,7 @@ export function LivingRoom({
               <Hero facing={hero.facing} walking={walking} stride={walker.stride} tint={STOCKING_TINTS[Math.max(0, myIndex)]!} />
             </div>
           </div>
-          {targetName && (
+          {targetName && !enRoute && (
             // 캐릭터가 화면 아래쪽 절반에 있으면 글상자를 위로 올려 캐릭터를 가리지 않는다.
             <p className="winter-room__textbox" data-place={hero.y * TILE + TILE / 2 - view.y > VIEW.height / 2 ? "top" : undefined} aria-hidden="true">
               <span className="winter-room__textbox-name">{targetName}</span>
@@ -529,15 +548,18 @@ export function LivingRoom({
               ref={examineButton}
               type="button"
               className="winter-room__examine"
+              aria-disabled={enRoute || undefined}
               onContextMenu={(event) => event.preventDefault()}
               onClick={(event) => {
                 // 터치로 눌러도 초점을 여기에 두어, 연 대화창과 화면이 닫히면 이 버튼으로 돌아온다.
                 event.currentTarget.focus({ preventScroll: true });
-                if (target) interact(target);
+                if (target && moving.current?.kind !== "auto") interact(target);
               }}
             >
               <span className="winter-room__examine-key">A</span>
-              <span className="winter-room__examine-caption">살펴보기{targetName ? ` · ${targetName}` : ""}</span>
+              <span className="winter-room__examine-caption">
+                {enRoute ? EN_ROUTE : `살펴보기${targetName ? ` · ${targetName}` : ""}`}
+              </span>
             </button>
             <button ref={gotoButton} type="button" className="winter-room__goto" aria-haspopup="dialog" onClick={openGoto}>
               물건으로 가기
@@ -627,14 +649,10 @@ export function LivingRoom({
         <h2 id={gotoTitleId}>물건으로 가기</h2>
         {/* list-style을 없앤 목록은 WebKit(VoiceOver)이 목록으로 읽지 않으므로 역할을 적는다. */}
         <ul className="winter-room__goto-list" role="list">
-          {destinations().map((destination) => (
+          {destinations().map(({ destination, name, own }) => (
             <li key={JSON.stringify(destination)}>
-              <button
-                type="button"
-                data-own={(destination.kind === "stocking" && destination.slot === myIndex) || undefined}
-                onClick={() => goTo(destination)}
-              >
-                {nameOf(destination)}
+              <button type="button" data-own={own} onClick={() => goTo(destination, name)}>
+                {name}
               </button>
             </li>
           ))}
