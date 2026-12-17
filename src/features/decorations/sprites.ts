@@ -1,4 +1,4 @@
-// 장식 픽셀 그림. 꾸미기 창은 5×5 마스크에 둘레 1px 테두리를 붙인 7×7, 거실 지도의 트리는 3×3 마스크에 테두리를 붙인 5×5다.
+// 장식 픽셀 그림. 꾸미기 창은 5×5 마스크에 둘레 1px 테두리를 붙인 7×7, 거실 지도의 트리는 테두리까지 그린 5×5다.
 // 색은 단 사람의 양말 색(거실 stockings.png와 같은 값)이라 누가 단 장식인지 알 수 있다.
 import type { DecorationKind } from "../../../shared/decorations.ts";
 
@@ -54,20 +54,25 @@ export const SPRITES: Record<DecorationKind, Pixel[]> = {
   heart: buildPixels(masks.heart),
 };
 
-// 거실 지도의 트리에 다는 작은 그림. 지도 1픽셀이 장식 좌표 1이라, 촘촘히 달려도 종류마다 실루엣이 다르게 3×3에 줄였다.
-// 방울은 둥글게 꽉 차고, 별은 위 꼭짓점과 두 다리, 종은 위 고리에서 아래로 퍼지고, 하트는 위가 패고 아래가 뾰족하다.
+// 거실 지도의 트리에 다는 작은 그림(테두리까지 그린 5×5). 지도 1픽셀이 장식 좌표 1이라 휴대폰에서 한 그림이 12px쯤이다.
+// 촘촘히 달려도 실루엣만으로 갈리게 했다. 방울은 둥글게 꽉 차고, 별은 마름모 꼴 네 갈래에 가운데가 반짝이고,
+// 종은 위가 뾰족하고 아래 테두리가 넓게 퍼지며 그 가운데로 추(그늘색)가 나오고, 하트는 위가 패고 아래가 뾰족하다.
+// o: 테두리, F: 바탕, S: 그늘, H: 반짝임
 export const MAP_SPRITE_SIZE = 5;
-const mapMasks: Record<DecorationKind, string[]> = {
-  ball: ["HFF", "FFF", "FFS"],
-  star: [".H.", "FFF", "F.S"],
-  bell: [".F.", "HFF", "FFS"],
-  heart: ["H.F", "FFF", ".S."],
+const mapGrids: Record<DecorationKind, string[]> = {
+  ball: [".ooo.", "oHFFo", "oFFFo", "oFSSo", ".ooo."],
+  star: ["..o..", ".oFo.", "oFHFo", ".oFo.", "..o.."],
+  bell: ["..o..", ".oHo.", "oFFFo", "oFFSo", "ooSoo"],
+  heart: [".o.o.", "oHoFo", "oFFFo", ".oSo.", "..o.."],
 };
+const GRID_TONES: Record<string, Pixel["tone"]> = { o: "outline", F: "fill", S: "shade", H: "highlight" };
+const gridPixels = (rows: string[]): Pixel[] =>
+  rows.flatMap((row, y) => [...row].flatMap((cell, x) => (cell === "." ? [] : [{ x, y, tone: GRID_TONES[cell]! }])));
 export const MAP_SPRITES: Record<DecorationKind, Pixel[]> = {
-  ball: buildPixels(mapMasks.ball),
-  star: buildPixels(mapMasks.star),
-  bell: buildPixels(mapMasks.bell),
-  heart: buildPixels(mapMasks.heart),
+  ball: gridPixels(mapGrids.ball),
+  star: gridPixels(mapGrids.star),
+  bell: gridPixels(mapGrids.bell),
+  heart: gridPixels(mapGrids.heart),
 };
 
 const TONES: Pixel["tone"][] = ["outline", "fill", "shade", "highlight"];

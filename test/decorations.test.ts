@@ -67,17 +67,28 @@ test("장식 그림은 7×7 안에 있고 테두리로 둘러싸인다", () => {
   }
 });
 
-test("지도 장식 그림은 5×5 안에 있고, 테두리로 둘러싸이며, 네 종류의 실루엣이 모두 다르다", () => {
-  const silhouettes = new Set<string>();
+test("지도 장식 그림은 5×5 안에 있고, 안쪽 칸은 테두리로 둘러싸이며, 네 종류의 실루엣이 모서리 말고도 서로 다르다", () => {
+  const inBox = (x: number, y: number) => x >= 0 && x < MAP_SPRITE_SIZE && y >= 0 && y < MAP_SPRITE_SIZE;
+  const silhouettes = new Map<string, Set<string>>();
   for (const [kind, pixels] of Object.entries(MAP_SPRITES)) {
-    assert.ok(pixels.every((p) => p.x >= 0 && p.x < MAP_SPRITE_SIZE && p.y >= 0 && p.y < MAP_SPRITE_SIZE), kind);
+    assert.ok(pixels.every((p) => inBox(p.x, p.y)), kind);
     const at = new Map(pixels.map((p) => [`${p.x},${p.y}`, p.tone]));
     for (const p of pixels.filter((p) => p.tone !== "outline")) {
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) assert.ok(at.has(`${p.x + dx},${p.y + dy}`), `${kind} ${p.x},${p.y}`);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        if (inBox(p.x + dx, p.y + dy)) assert.ok(at.has(`${p.x + dx},${p.y + dy}`), `${kind} ${p.x},${p.y}`);
+      }
     }
-    silhouettes.add(pixels.filter((p) => p.tone !== "outline").map((p) => `${p.x},${p.y}`).sort().join(" "));
+    silhouettes.set(kind, new Set(at.keys()));
   }
-  assert.equal(silhouettes.size, Object.keys(MAP_SPRITES).length);
+  // 휴대폰에서 한 그림이 12px쯤이라, 모서리 두 칸만 다르면 같은 그림으로 보인다. 어느 두 종류든 다섯 칸 이상 다르다.
+  const kinds = [...silhouettes.keys()];
+  for (const [i, a] of kinds.entries()) {
+    for (const b of kinds.slice(i + 1)) {
+      const one = silhouettes.get(a)!, other = silhouettes.get(b)!;
+      const differ = [...one].filter((c) => !other.has(c)).length + [...other].filter((c) => !one.has(c)).length;
+      assert.ok(differ >= 5, `${a}·${b} ${differ}칸`);
+    }
+  }
 });
 
 test("지도 트리의 어느 장식 자리에 어느 종류를 달아도, 지도 안에 보이는 그림 칸은 모두 트리 그림 위다", () => {
