@@ -132,8 +132,9 @@ export function LivingRoom({
   const guideOpen = !guide.seen && !guideOnHold;
   const [selection, setSelection] = useState<Selection | null>(null);
   const motion = useRoomMotion();
-  // 방 정원이 6명이라 모든 참여자의 양말이 선반에 걸린다.
+  // 선반에는 양말을 6개까지 건다. 정원이 생기기 전에 6명을 넘은 방의 나머지 양말은 벽난로 대화창에서 고른다.
   const mantelParticipants = participants.slice(0, ROOM_PARTICIPANT_LIMIT);
+  const extraParticipants = participants.slice(ROOM_PARTICIPANT_LIMIT);
   const stockingCount = mantelParticipants.length;
   const myIndex = mantelParticipants.findIndex(({ id }) => id === currentParticipantId);
   const stockings = useMemo(
@@ -165,14 +166,22 @@ export function LivingRoom({
           : "이 양말에 카드를 넣어 마음을 전할 수 있다.",
       }
     : selection && "object" in selection
-      ? selection.object === "gifts" && gifts ? { title: objects.gifts.title, description: gifts.description } : objects[selection.object]
+      ? selection.object === "gifts" && gifts
+        ? { title: objects.gifts.title, description: gifts.description }
+        : selection.object === "fireplace" && extraParticipants.length
+          ? { title: objects.fireplace.title, description: `${objects.fireplace.description} 선반에 다 걸지 못한 양말 ${extraParticipants.length}개가 벽난로 옆에 놓여 있다.` }
+          : objects[selection.object]
       : undefined;
   const hasDetails = Boolean(details);
   const treeAction = selection && "object" in selection && selection.object === "tree" ? onDecorateTree : undefined;
   const selectedObject = selection && "object" in selection ? selection.object : undefined;
   const objectActions: readonly RoomAction[] = selectedObject === "gifts"
     ? gifts?.actions ?? []
-    : selectedObject === "exit" && onLeave ? [{ label: "나가기", onSelect: onLeave }] : [];
+    : selectedObject === "exit" && onLeave
+      ? [{ label: "나가기", onSelect: onLeave }]
+      : selectedObject === "fireplace"
+        ? extraParticipants.map((participant) => ({ label: stockingName(participant), onSelect: () => openStocking(participant) }))
+        : [];
   const interactRef = useRef(interact);
   interactRef.current = interact;
 
@@ -246,14 +255,18 @@ export function LivingRoom({
     return objects[target.object].title;
   }
 
+  // 친구 양말은 카드 쓰기를 바로 열고, 내 양말은 받은 카드로 가는 대화창을 연다.
+  function openStocking(participant: LivingRoomParticipant) {
+    if (participant.id !== currentParticipantId && onWriteCard) onWriteCard(participant.id);
+    else setSelection({ participantId: participant.id });
+  }
+
   // 캐릭터가 마주 본 물건의 대화창이나 화면을 연다.
   function interact(target: Target) {
     release();
     if (target.kind === "stocking") {
       const participant = mantelParticipants[target.slot];
-      if (!participant) return;
-      if (participant.id !== currentParticipantId && onWriteCard) onWriteCard(participant.id);
-      else setSelection({ participantId: participant.id });
+      if (participant) openStocking(participant);
       return;
     }
     if (target.object === "photo") onOpenPhoto?.();
