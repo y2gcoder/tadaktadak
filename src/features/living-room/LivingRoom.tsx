@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { ROOM_PARTICIPANT_LIMIT } from "../../../shared/rooms";
 import { Hero, STOCKING_TINTS } from "./game/Hero";
 import {
-  camera, createRoomMap, facingTarget, FIXTURES, fixtureDepth, heroDepth, MAP_SIZE, SPAWN, step, TILE, VIEW,
+  camera, createRoomMap, facingTarget, FIXTURES, fixtureDepth, heroDepth, MAP_SIZE, pathTo, SPAWN, step, TILE, VIEW,
   type Direction, type Rect, type RoomObject as MapObject, type Target,
 } from "./game/room-map";
 import { RoomTiles, SLOTS, type MapStocking } from "./game/RoomTiles";
@@ -26,6 +26,11 @@ const objects = {
 
 type RoomObject = keyof typeof objects;
 type Selection = { object: RoomObject } | { participantId: string };
+// 물건으로 가기 목록에서 내 양말 다음에 오는 물건 순서. 친구 양말은 벽난로 뒤에 온다.
+const WALL_OBJECTS = ["window", "photo", "fireplace"] as const satisfies readonly MapObject[];
+const FLOOR_OBJECTS = ["tree", "gifts", "plant", "armchair", "sofa", "sideTable", "logs", "exit"] as const satisfies readonly MapObject[];
+// 캐릭터를 움직이는 것: 패드나 방향키를 누르고 있거나, 물건으로 가기로 고른 물건까지 저절로 걷는 중이다.
+type Motion = { kind: "held"; direction: Direction; timer: number } | { kind: "auto"; timer: number };
 
 export type LivingRoomParticipant = {
   id: string;
@@ -128,6 +133,11 @@ export function LivingRoom({
   const closeButton = useRef<HTMLButtonElement>(null);
   const examineButton = useRef<HTMLButtonElement>(null);
   const guideDialog = useRef<HTMLDialogElement>(null);
+  const gotoDialog = useRef<HTMLDialogElement>(null);
+  const gotoButton = useRef<HTMLButtonElement>(null);
+  const gotoTitleId = useId();
+  // 물건을 고르지 않고 닫은 목록은 초점을 여는 버튼으로 돌려준다. 고르면 초점은 A로 간다.
+  const gotoReturn = useRef(true);
   const guideTitleId = useId();
   const guideDescriptionId = useId();
   const guide = useControlsGuide();
@@ -148,7 +158,11 @@ export function LivingRoom({
   const latest = useRef({ map, walker, reduced: motion.reduced });
   const [walking, setWalking] = useState(false);
   const walkTimer = useRef(0);
-  const held = useRef<{ direction: Direction; timer: number } | null>(null);
+  const moving = useRef<Motion | null>(null);
+  // 화면 읽기 알림. text가 null이면 마주 본 물건(`<이름> 앞`)을 읽는다. count는 같은 문장을 다시 읽게 하는 데 쓴다.
+  const [notice, setNotice] = useState<{ text: string | null; count: number }>({ text: null, count: 0 });
+  // 이번 누르기에서 이미 "막혔어요"를 알렸는지. 누르고 있는 동안 막힌 벽에 대고 계속 알리지 않는다.
+  const blockedSaid = useRef(false);
   // 포인터로 누르고 있는 패드 버튼. 그 누르기에 따라오는 click은 더 걷지 않는다.
   const padPress = useRef<{ pointerId: number; button: HTMLElement } | null>(null);
   // 지금 누르고 있는 A 키(Space·Enter)들과, 누르고 있는 동안 A가 창이나 화면을 연 키들. 연 키는 저마다 떼기 전까지 자동 반복과
@@ -335,6 +349,59 @@ export function LivingRoom({
     else setSelection({ object: target.object });
   }
 
+  function announce(text: string) {
+    setNotice(({ count }) => ({ text, count: count + 1 }));
+  }
+
+  // 물건으로 가기 목록 순서: 내 양말, 벽의 물건, 친구 양말, 바닥의 물건과 나가는 곳.
+  function destinations(): Target[] {
+    const slots = mantelParticipants.map((_, slot) => slot);
+    const stocking = (slot: number): Target => ({ kind: "stocking", slot });
+    const object = (object: MapObject): Target => ({ kind: "object", object });
+    return [
+      ...slots.filter((slot) => slot === myIndex).map(stocking),
+      ...WALL_OBJECTS.map(object),
+      ...slots.filter((slot) => slot !== myIndex).map(stocking),
+      ...FLOOR_OBJECTS.map(object),
+    ];
+  }
+
+  function openGoto() {
+    release();
+    gotoReturn.current = true;
+    gotoDialog.current?.showModal();
+  }
+
+  // 고른 물건 앞까지 한 칸씩 걷고 그 물건을 바라본다(동작 줄이기면 바로 옮긴다). 열지는 않는다. 여는 것은 A다.
+  function goTo(target: Target) {
+    gotoReturn.current = false;
+    for (const key of aKeys.current.held) aKeys.current.opened.add(key);
+    gotoDialog.current?.close();
+    examineButton.current?.focus({ preventScroll: true });
+    release();
+    const { map, walker, reduced } = latest.current;
+    const presses = pathTo(map, walker.hero, target);
+    if (!presses) return;
+    const arrived = `${nameOf(target)} 앞에 도착`;
+    if (reduced) {
+      for (const direction of presses) walk(direction);
+      announce(arrived);
+      return;
+    }
+    announce("");
+    const advance = () => {
+      const direction = presses.shift();
+      if (direction) {
+        walk(direction);
+        return;
+      }
+      release();
+      announce(arrived);
+    };
+    moving.current = { kind: "auto", timer: window.setInterval(advance, STEP_MS) };
+    advance();
+  }
+
   function walk(direction: Direction) {
     if (dialogOpen()) {
       release();
@@ -342,7 +409,12 @@ export function LivingRoom({
     }
     const { map, walker, reduced } = latest.current;
     const next = step(walker.hero, direction, map);
-    if (next === walker.hero) return;
+    if (next === walker.hero) {
+      if (!blockedSaid.current) announce("막혔어요");
+      blockedSaid.current = true;
+      return;
+    }
+    if (moving.current?.kind !== "auto") setNotice((current) => (current.text === null ? current : { ...current, text: null }));
     const moved = next.x !== walker.hero.x || next.y !== walker.hero.y;
     const updated = { hero: next, stride: walker.stride + (moved ? 1 : 0) };
     latest.current = { ...latest.current, walker: updated };
@@ -353,16 +425,20 @@ export function LivingRoom({
     walkTimer.current = window.setTimeout(() => setWalking(false), STEP_MS);
   }
 
+  // 패드·방향키를 새로 누를 때마다 부른다. 저절로 걷던 중이면 멈춘다.
   function press(direction: Direction) {
     release();
+    blockedSaid.current = false;
     walk(direction);
-    held.current = { direction, timer: window.setInterval(() => walk(direction), STEP_MS) };
+    moving.current = { kind: "held", direction, timer: window.setInterval(() => walk(direction), STEP_MS) };
   }
 
+  // direction을 주면 그 방향을 누르고 있을 때만 멈춘다(그 키나 패드를 뗐을 때). 주지 않으면 저절로 걷기까지 무엇이든 멈춘다.
   function release(direction?: Direction) {
-    if (!held.current || (direction && held.current.direction !== direction)) return;
-    window.clearInterval(held.current.timer);
-    held.current = null;
+    const current = moving.current;
+    if (!current || (direction && (current.kind !== "held" || current.direction !== direction))) return;
+    window.clearInterval(current.timer);
+    moving.current = null;
   }
 
   return (
@@ -436,7 +512,11 @@ export function LivingRoom({
                 onContextMenu={(event) => event.preventDefault()}
                 onClick={() => {
                   // 화면 읽기 프로그램의 두 번 탭처럼 포인터 없이 온 누르기는 한 번 걷는다.
-                  if (!padPress.current) walk(direction);
+                  if (!padPress.current) {
+                    release();
+                    blockedSaid.current = false;
+                    walk(direction);
+                  }
                   padPress.current = null;
                 }}
               >
@@ -444,21 +524,31 @@ export function LivingRoom({
               </button>
             ))}
           </div>
-          <button
-            ref={examineButton}
-            type="button"
-            className="winter-room__examine"
-            onContextMenu={(event) => event.preventDefault()}
-            onClick={(event) => {
-              // 터치로 눌러도 초점을 여기에 두어, 연 대화창과 화면이 닫히면 이 버튼으로 돌아온다.
-              event.currentTarget.focus({ preventScroll: true });
-              if (target) interact(target);
-            }}
-          >
-            <span className="winter-room__examine-key">A</span>
-            <span className="winter-room__examine-caption">살펴보기{targetName ? ` · ${targetName}` : ""}</span>
-          </button>
-          <p className="visually-hidden" aria-live="polite">{targetName ? `${targetName} 앞` : ""}</p>
+          <div className="winter-room__actions">
+            <button
+              ref={examineButton}
+              type="button"
+              className="winter-room__examine"
+              onContextMenu={(event) => event.preventDefault()}
+              onClick={(event) => {
+                // 터치로 눌러도 초점을 여기에 두어, 연 대화창과 화면이 닫히면 이 버튼으로 돌아온다.
+                event.currentTarget.focus({ preventScroll: true });
+                if (target) interact(target);
+              }}
+            >
+              <span className="winter-room__examine-key">A</span>
+              <span className="winter-room__examine-caption">살펴보기{targetName ? ` · ${targetName}` : ""}</span>
+            </button>
+            <button ref={gotoButton} type="button" className="winter-room__goto" aria-haspopup="dialog" onClick={openGoto}>
+              물건으로 가기
+            </button>
+          </div>
+          {/* 같은 문장을 이어서 알릴 때(막힌 벽에 다시 누르기 등)는 보이지 않는 글자 하나를 번갈아 붙여 다시 읽게 한다. */}
+          <p className="visually-hidden" aria-live="polite">
+            {notice.text === null
+              ? targetName ? `${targetName} 앞` : ""
+              : `${notice.text}${notice.text && notice.count % 2 ? "\u200b" : ""}`}
+          </p>
         </div>
 
         <div className="winter-room__footer">
@@ -526,6 +616,36 @@ export function LivingRoom({
         </div>
       </dialog>
 
+      <dialog
+        ref={gotoDialog}
+        className="winter-room__dialog winter-room__goto-dialog"
+        aria-labelledby={gotoTitleId}
+        onClose={() => {
+          if (gotoReturn.current) gotoButton.current?.focus({ preventScroll: true });
+        }}
+      >
+        <h2 id={gotoTitleId}>물건으로 가기</h2>
+        {/* list-style을 없앤 목록은 WebKit(VoiceOver)이 목록으로 읽지 않으므로 역할을 적는다. */}
+        <ul className="winter-room__goto-list" role="list">
+          {destinations().map((destination) => (
+            <li key={JSON.stringify(destination)}>
+              <button
+                type="button"
+                data-own={(destination.kind === "stocking" && destination.slot === myIndex) || undefined}
+                onClick={() => goTo(destination)}
+              >
+                {nameOf(destination)}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="winter-room__dialog-actions">
+          <form method="dialog">
+            <button type="submit">닫기</button>
+          </form>
+        </div>
+      </dialog>
+
       {/* 처음 안내: 휴대폰에서는 패드와 A만 말하고, 키보드 안내는 마우스·트랙패드가 있는 기기에서만 보인다. */}
       {guideOpen && (
         <dialog
@@ -540,6 +660,7 @@ export function LivingRoom({
             <ul className="winter-room__guide-steps">
               <li>화면 아래 방향 패드를 누르면 걸어요. 누르고 있으면 계속 걸어요.</li>
               <li>물건 앞에 서서 A(살펴보기)를 누르면 살펴볼 수 있어요.</li>
+              <li>물건으로 가기에서 물건을 고르면 그 앞까지 걸어가요.</li>
               <li>열린 창은 닫기를 눌러 닫아요.</li>
             </ul>
             <p className="winter-room__guide-keys">키보드로는 방향키나 WASD로 걷고, Space·Enter로 살펴보고, Esc로 닫아요.</p>

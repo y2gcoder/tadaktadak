@@ -254,13 +254,19 @@
 .winter-room__pad-button--down .winter-room__pad-arrow { rotate: 180deg; }
 .winter-room__pad-button--left .winter-room__pad-arrow { rotate: 270deg; }
 
-.winter-room .winter-room__examine {
+/* A와 물건으로 가기를 패드 옆 한 줄에 쌓는다. 둘을 합친 높이가 패드(3×2.875rem)를 넘지 않는다. */
+.winter-room__actions {
   flex: 1 1 0;
+  display: grid;
+  gap: 0.5rem;
+  min-inline-size: 5rem;
+  max-inline-size: 12rem;
+}
+
+.winter-room .winter-room__examine {
   display: grid;
   justify-items: center;
   gap: 0.125rem;
-  min-inline-size: 5rem;
-  max-inline-size: 12rem;
   min-block-size: 5rem;
   padding: 0.5rem;
   border: 3px solid var(--room-paper);
@@ -284,6 +290,53 @@
   overflow-wrap: anywhere;
   text-align: center;
   font-size: 0.75rem;
+}
+
+.winter-room .winter-room__goto {
+  padding: 0.25rem 0.5rem;
+  border: 2px solid #8e665f;
+  background: var(--room-ink);
+  box-shadow: 0 3px #1b141e;
+  font-size: 0.875rem;
+  line-height: 1.2;
+}
+
+.winter-room .winter-room__goto:active {
+  box-shadow: none;
+  transform: translateY(3px);
+}
+
+/* 물건이 많아 작은 화면에서는 창 안이 스크롤된다. */
+.winter-room__goto-dialog {
+  overflow-y: auto;
+}
+
+.winter-room__goto-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.winter-room__goto-list button {
+  inline-size: 100%;
+  padding: 0.25rem 0.5rem;
+  border: 2px solid #bc9894;
+  background: transparent;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  text-align: start;
+}
+
+.winter-room__goto-list button[data-own] {
+  border-color: var(--room-gold);
+  color: var(--room-gold);
+}
+
+.winter-room__goto-list button:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 /* 눈은 한 칸씩 내려온다(한 칸 약 0.3초·0.22초). */
