@@ -4,6 +4,7 @@ import type { Photo } from "../../../shared/photos";
 import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
 import { matchRoomPath, navigate, roomPath } from "../../lib/router";
+import { useOpening } from "../../lib/useOpening";
 import { CardComposer } from "../cards/CardComposer";
 import { CardInbox } from "../cards/CardInbox";
 import { useTreeDecorations } from "../decorations/TreeDecorations";
@@ -155,16 +156,14 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
   const [codeNotice, setCodeNotice] = useState("");
   const [participantNotice, setParticipantNotice] = useState("");
   const participantsTitle = useRef<HTMLHeadingElement>(null);
-  const [recipientId, setRecipientId] = useState<string | null>(null);
-  // 카드 쓰기 창을 열 때마다 새 창으로 연다. 같은 창을 다시 쓰면, 앞 창의 늦게 도착한 닫기 이벤트가
-  // 방금 연 창을 닫거나(창은 처음 그릴 때만 열린다) 쓰던 글이 다른 받는 사람에게 넘어간다.
-  const [composeKey, setComposeKey] = useState(0);
-  const [readingCards, setReadingCards] = useState(false);
-  const recipient = participants.find(({ id }) => id === recipientId);
+  // A가 여는 화면은 열 때마다 새로 그린다(useOpening). 카드 쓰기 창은 쓰던 글이 다른 받는 사람에게 넘어가지도 않는다.
+  const composer = useOpening<string>();
+  const inbox = useOpening();
+  const recipient = participants.find(({ id }) => id === composer.opened?.value);
   const tree = useTreeDecorations({ roomId: room.id, meId: me.id, participants });
   const gifts = useGifts(room.id);
-  const [giftView, setGiftView] = useState<"compose" | "shelf" | null>(null);
-  const [photoOpen, setPhotoOpen] = useState(false);
+  const giftView = useOpening<"compose" | "shelf">();
+  const photo = useOpening();
   const [panel, setPanel] = useState<RoomPanelKind | null>(null);
   // 첫 렌더부터 환영창 여부를 알아야 거실 조작 안내가 환영창보다 먼저 뜨지 않는다.
   const [welcome, setWelcome] = useState<"open" | "dismissed" | null>(() => (isFreshEntry(room.id, me.id) ? "open" : null));
@@ -231,39 +230,43 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
             photos={state.photos ?? []}
             me={me}
             participants={participants}
-            open={photoOpen}
+            opening={photo.opened?.key ?? null}
             onChange={onPhotosChange}
-            onClose={() => setPhotoOpen(false)}
+            onClose={photo.close}
           />
         }
-        onOpenPhoto={() => setPhotoOpen(true)}
-        onWriteCard={(id) => {
-          setRecipientId(id);
-          setComposeKey((key) => key + 1);
-        }}
+        onOpenPhoto={() => photo.open(true)}
+        onWriteCard={composer.open}
         treeDecorations={tree.layer}
         onDecorateTree={tree.open}
-        onReadCards={() => setReadingCards(true)}
+        onReadCards={() => inbox.open(true)}
         giftBoxes={<GiftBoxes ids={gifts.gifts?.gifts.map(({ id }) => id) ?? null} />}
         gifts={giftObject(gifts.gifts, {
-          leave: () => setGiftView("compose"),
-          open: () => setGiftView("shelf"),
+          leave: () => giftView.open("compose"),
+          open: () => giftView.open("shelf"),
         })}
       />
-      {giftView === "compose" && (
+      {giftView.opened?.value === "compose" && (
         <GiftComposer
+          key={giftView.opened.key}
           roomId={room.id}
           opened={gifts.gifts?.open ?? false}
           onSent={(gift) => gifts.addLocal({ ...gift, from: { id: me.id, name: me.name } })}
-          onClose={() => setGiftView(null)}
+          onClose={giftView.close}
         />
       )}
-      {giftView === "shelf" && (
-        <GiftShelf gifts={gifts.gifts} participants={participants} onRefresh={gifts.refresh} onClose={() => setGiftView(null)} />
+      {giftView.opened?.value === "shelf" && (
+        <GiftShelf
+          key={giftView.opened.key}
+          gifts={gifts.gifts}
+          participants={participants}
+          onRefresh={gifts.refresh}
+          onClose={giftView.close}
+        />
       )}
-      {recipient && <CardComposer key={composeKey} roomId={room.id} recipient={recipient} onClose={() => setRecipientId(null)} />}
+      {recipient && <CardComposer key={composer.opened?.key} roomId={room.id} recipient={recipient} onClose={composer.close} />}
       {tree.editor}
-      {readingCards && <CardInbox roomId={room.id} participants={participants} onClose={() => setReadingCards(false)} />}
+      {inbox.opened && <CardInbox key={inbox.opened.key} roomId={room.id} participants={participants} onClose={inbox.close} />}
 
       {welcome === "open" && (
         <RoomPanel

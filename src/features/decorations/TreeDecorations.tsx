@@ -19,6 +19,7 @@ import {
   type Decoration,
   type DecorationKind,
 } from "../../../shared/decorations.ts";
+import { useOpening } from "../../lib/useOpening.ts";
 import winterRoom from "../living-room/assets/winter-room.png";
 import { DecorationSprite } from "./DecorationSprite.tsx";
 import { KIND_LABELS, MAP_SPRITE_SIZE, MAP_SPRITES, paletteFor, spritePaths } from "./sprites.ts";
@@ -47,7 +48,7 @@ export function useTreeDecorations({
   participants: readonly Participant[];
 }): { layer: ReactNode; editor: ReactNode; open: () => void } {
   const { sync, snapshot } = useDecorationSync(roomId);
-  const [editing, setEditing] = useState(false);
+  const editing = useOpening();
   const participantIds = participants.map((p) => p.id);
   const visibleSnapshot = {
     ...snapshot,
@@ -58,8 +59,9 @@ export function useTreeDecorations({
     layer: <SceneLayer snapshot={visibleSnapshot} participantIds={participantIds} />,
     editor: (
       <TreeEditor
-        open={editing}
-        onClose={() => setEditing(false)}
+        key={editing.opened?.key}
+        open={editing.opened !== null}
+        onClose={editing.close}
         snapshot={visibleSnapshot}
         meId={meId}
         participantIds={participantIds}
@@ -69,7 +71,7 @@ export function useTreeDecorations({
         onDismissNotice={() => sync.dismissNotice()}
       />
     ),
-    open: () => setEditing(true),
+    open: () => editing.open(true),
   };
 }
 
