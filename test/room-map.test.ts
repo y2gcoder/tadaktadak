@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  camera, COLUMNS, createRoomMap, facingTarget, FIXTURES, fixtureDepth, heroDepth, isWalkable, MAP_SIZE, ROWS, SPAWN, step, STOCKING_COLUMNS, TILE, VIEW, WALL_ROWS,
+  camera, COLUMNS, createRoomMap, facingTarget, pathTo, FIXTURES, fixtureDepth, heroDepth, isWalkable, MAP_SIZE, ROWS, SPAWN, step, STOCKING_COLUMNS, TILE, VIEW, WALL_ROWS,
   type Direction, type Hero, type Rect, type RoomMap, type Target,
 } from "../src/features/living-room/game/room-map.ts";
 
@@ -257,4 +257,54 @@ test("캐릭터는 바닥 물건보다 아래 줄에 서면 앞에, 위 줄에 �
     assert.ok(heroDepth({ x: rect.x, y: rect.y - 1, facing: "down" }) < fixtureDepth(rect), `${name} 위`);
     assert.ok(heroDepth({ x: rect.x - 1, y: bottom, facing: "right" }) > fixtureDepth(rect), `${name} 옆`);
   }
+});
+
+// pathTo가 준 순서대로 패드를 누른다. 누를 때마다 돌아서거나 걸을 수 있는 칸으로 한 칸 옮겨야 한다(막혀서 그대로인 누르기가 없다).
+function follow(map: RoomMap, from: Hero, presses: readonly Direction[]): { hero: Hero; moves: number } {
+  let hero = from;
+  let moves = 0;
+  for (const direction of presses) {
+    const next = step(hero, direction, map);
+    assert.notDeepEqual(next, hero, `막힌 누르기 ${direction} at ${JSON.stringify(hero)}`);
+    assert.ok(isWalkable(map, next.x, next.y));
+    if (next.x !== hero.x || next.y !== hero.y) moves++;
+    hero = next;
+  }
+  return { hero, moves };
+}
+
+test("물건으로 가기: 1~6명 모두 출발점과 방 곳곳에서 걸린 모든 물건까지 가장 가까운 자리로 가서 그 물건을 바라본다", () => {
+  const starts: Hero[] = [SPAWN, { x: 0, y: 12, facing: "left" }, { x: 17, y: 5, facing: "down" }, { x: 9, y: 3, facing: "up" }];
+  for (const count of STOCKING_COUNTS) {
+    const map = createRoomMap(count);
+    const targets: Target[] = [
+      ...OBJECTS.map(object),
+      ...Array.from({ length: count }, (_, slot): Target => ({ kind: "stocking", slot })),
+    ];
+    for (const from of starts) {
+      for (const target of targets) {
+        const label = `${count}명 ${JSON.stringify(from)} → ${JSON.stringify(target)}`;
+        const presses = pathTo(map, from, target);
+        assert.ok(presses, label);
+        const { hero, moves } = follow(map, from, presses);
+        assert.deepEqual(facingTarget(hero, map), target, label);
+        const shortest = Math.min(...map.spots
+          .filter((spot) => JSON.stringify(spot.target) === JSON.stringify(target))
+          .map((spot) => route(map, from, spot)?.length ?? Infinity));
+        assert.equal(moves, shortest, `가장 가까운 자리: ${label}`);
+      }
+    }
+  }
+});
+
+test("물건으로 가기: 이미 그 물건을 보고 있으면 누를 것이 없고, 그 자리에서 다른 쪽을 보면 돌아서기만 한다", () => {
+  const map = createRoomMap(2);
+  assert.deepEqual(pathTo(map, SPAWN, object("exit")), ["down"]);
+  assert.deepEqual(pathTo(map, { ...SPAWN, facing: "down" }, object("exit")), []);
+});
+
+test("물건으로 가기: 선반에 없는 양말 칸에는 길이 없다", () => {
+  const map = createRoomMap(2);
+  assert.equal(pathTo(map, SPAWN, { kind: "stocking", slot: 2 }), null);
+  assert.ok(pathTo(map, SPAWN, { kind: "stocking", slot: 1 }));
 });

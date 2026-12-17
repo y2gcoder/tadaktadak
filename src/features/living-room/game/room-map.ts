@@ -134,6 +134,41 @@ export function facingTarget(hero: Hero, map: RoomMap): Target | null {
   return map.spots.find((spot) => spot.x === hero.x && spot.y === hero.y && spot.facing === hero.facing)?.target ?? null;
 }
 
+export const sameTarget = (a: Target, b: Target) =>
+  a.kind === "stocking" ? b.kind === "stocking" && a.slot === b.slot : b.kind === "object" && a.object === b.object;
+
+// 지금 자리에서 그 물건을 살펴보는 가장 가까운 자리까지 갈 때 패드를 누르는 순서(돌아서기도 한 번으로 센다).
+// 누를 때마다 step을 부르면 그 자리에서 물건을 바라보고 멈춘다. 지도에 그 물건의 자리가 없거나 닿을 수 없으면 null.
+export function pathTo(map: RoomMap, from: Hero, target: Target): Direction[] | null {
+  const goals = map.spots.filter((spot) => sameTarget(spot.target, target));
+  const key = (x: number, y: number) => y * COLUMNS + x;
+  const previous = new Map<number, { from: number; direction: Direction } | null>([[key(from.x, from.y), null]]);
+  const queue: Array<readonly [number, number]> = [[from.x, from.y]];
+  for (const [x, y] of queue) {
+    const goal = goals.find((spot) => spot.x === x && spot.y === y);
+    if (goal) {
+      const moves: Direction[] = [];
+      for (let at = previous.get(key(x, y)); at; at = previous.get(at.from)) moves.unshift(at.direction);
+      const presses: Direction[] = [];
+      let facing = from.facing;
+      for (const direction of moves) {
+        if (facing !== direction) presses.push(direction);
+        presses.push(direction);
+        facing = direction;
+      }
+      if (facing !== goal.facing) presses.push(goal.facing);
+      return presses;
+    }
+    for (const [direction, [dx, dy]] of Object.entries(MOVES) as Array<[Direction, readonly [number, number]]>) {
+      const next = key(x + dx, y + dy);
+      if (!isWalkable(map, x + dx, y + dy) || previous.has(next)) continue;
+      previous.set(next, { from: key(x, y), direction });
+      queue.push([x + dx, y + dy]);
+    }
+  }
+  return null;
+}
+
 // 겹치는 순서(z): 키가 있는 바닥 물건은 차지한 맨 아래 줄로, 캐릭터는 서 있는 줄로 정한다. 같은 줄이면 캐릭터가 앞이다.
 export const fixtureDepth = (rect: Rect) => 2 * (rect.y + rect.height - 1);
 export const heroDepth = (hero: Hero) => 2 * hero.y + 1;
