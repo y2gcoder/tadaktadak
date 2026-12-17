@@ -150,9 +150,9 @@ export function LivingRoom({
   const walkTimer = useRef(0);
   const held = useRef<{ direction: Direction; timer: number } | null>(null);
   const pointerPressed = useRef(false);
-  // 지금 누르고 있는 A 키(Space·Enter)와, 그 키로 A가 창이나 화면을 열었으면 그 키. 연 키를 떼기 전까지는 그 키의 자동 반복과
+  // 지금 누르고 있는 A 키(Space·Enter)들과, 누르고 있는 동안 A가 창이나 화면을 연 키들. 연 키는 저마다 떼기 전까지 자동 반복과
   // 떼는 순간의 누르기가 새로 열린 창 안의 버튼(장식 달기·닫기 등)을 누르지 않게 막는다. 다시 누르면 평소대로 눌린다.
-  const aKey = useRef<{ down: string | null; opened: string | null }>({ down: null, opened: null });
+  const aKeys = useRef({ held: new Set<string>(), opened: new Set<string>() });
   const { hero } = walker;
   const view = camera(hero);
   const target = facingTarget(hero, map);
@@ -212,20 +212,19 @@ export function LivingRoom({
   useEffect(() => {
     function guardDown(event: KeyboardEvent) {
       if (!isAKey(event)) return;
-      const keys = aKey.current;
+      const keys = aKeys.current;
       if (!event.repeat) {
-        keys.down = event.key;
-        if (keys.opened === event.key) keys.opened = null;
-      } else if (keys.opened === event.key) {
+        keys.held.add(event.key);
+        keys.opened.delete(event.key);
+      } else if (keys.opened.has(event.key)) {
         event.preventDefault();
         event.stopPropagation();
       }
     }
     function guardUp(event: KeyboardEvent) {
-      const keys = aKey.current;
-      if (keys.down === event.key) keys.down = null;
-      if (keys.opened !== event.key) return;
-      keys.opened = null;
+      const keys = aKeys.current;
+      keys.held.delete(event.key);
+      if (!keys.opened.delete(event.key)) return;
       event.preventDefault();
       event.stopPropagation();
     }
@@ -261,7 +260,7 @@ export function LivingRoom({
     // 누르고 있던 그 키의 자동 반복을 막는다. 그 키를 떼거나 새로 누르면 풀린다.
     const stop = () => {
       release();
-      aKey.current.down = null;
+      aKeys.current.held.clear();
     };
     addEventListener("keydown", guardDown, true);
     addEventListener("keyup", guardUp, true);
@@ -302,7 +301,7 @@ export function LivingRoom({
   // 캐릭터가 마주 본 물건의 대화창이나 화면을 연다.
   function interact(target: Target) {
     release();
-    aKey.current.opened = aKey.current.down;
+    for (const key of aKeys.current.held) aKeys.current.opened.add(key);
     if (target.kind === "stocking") {
       const participant = mantelParticipants[target.slot];
       if (participant) openStocking(participant);
