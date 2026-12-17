@@ -564,6 +564,8 @@ async function keyboardJourney(engineName, browser, viewport, room, tag) {
       await composer.waitFor();
       await page.evaluate(() => {
         document.querySelector("dialog.card-composer[open]").close();
+        // 닫으면 초점이 A로 돌아온다. 만든 keydown은 버튼을 누르지 않으므로 초점을 빼고 페이지가 받는 Space로 다시 연다.
+        document.activeElement?.blur();
         dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
       });
       const reopened = await composer.waitFor({ timeout: 3000 }).then(() => true, () => false);
@@ -704,6 +706,7 @@ async function keyboardJourney(engineName, browser, viewport, room, tag) {
         await page.keyboard.press("Tab");
         const next = await page.evaluate(() => document.activeElement?.closest(".winter-room__controls, .winter-room__footer") !== null);
         returns[target] = { focus, next };
+        await page.evaluate(() => document.activeElement?.blur());
       }
       check(`${tag} 키보드: 초점 없이 Space로 연 창문 대화창·사진 액자를 Esc로 닫으면 초점이 A 버튼으로 돌아오고 다음 Tab은 그 뒤로 감`,
         Object.values(returns).every((r) => /^BUTTON:A ?살펴보기/.test(r.focus) && r.next), returns);

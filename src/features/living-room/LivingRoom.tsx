@@ -126,6 +126,7 @@ export function LivingRoom({
   const dialogDescriptionId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const examineButton = useRef<HTMLButtonElement>(null);
   const guideDialog = useRef<HTMLDialogElement>(null);
   const guideTitleId = useId();
   const guideDescriptionId = useId();
@@ -247,15 +248,20 @@ export function LivingRoom({
       // 화면을 다시 그리기 전에 걸은 걸음까지 반영하도록, 그린 값이 아니라 지금 자리에서 마주 본 물건을 고른다.
       const { map, walker } = latest.current;
       const target = facingTarget(walker.hero, map);
-      if (!event.repeat && target) interactRef.current(target);
+      if (event.repeat || !target) return;
+      // A 버튼을 누른 것과 같이 초점을 A에 두어, 연 대화창이나 화면이 닫히면 A로 돌아온다.
+      examineButton.current?.focus({ preventScroll: true });
+      interactRef.current(target);
     }
     function keyUp(event: KeyboardEvent) {
       const direction = directionOf(event);
       if (direction) release(direction);
     }
+    // 창이 초점을 잃으면 keyup을 못 받을 수 있어 걷기와 누르고 있는 키는 잊는다. A가 연 키는 남겨, 초점이 돌아와서도
+    // 누르고 있던 그 키의 자동 반복을 막는다. 그 키를 떼거나 새로 누르면 풀린다.
     const stop = () => {
       release();
-      aKey.current = { down: null, opened: null };
+      aKey.current.down = null;
     };
     addEventListener("keydown", guardDown, true);
     addEventListener("keyup", guardUp, true);
@@ -399,15 +405,22 @@ export function LivingRoom({
                   event.preventDefault();
                   event.currentTarget.setPointerCapture(event.pointerId);
                   pointerPressed.current = true;
+                  // 취소되거나 붙잡기를 잃고 패드 밖에서 끝난 누르기에는 click이 따라오지 않는다. 다음에 포인터 없이 온
+                  // 누르기를 같은 누르기로 보지 않게 지운다. lostpointercapture는 평소 click 직전에도 오므로 끝난 자리로 정한다.
+                  const button = event.currentTarget;
+                  const pointerId = event.pointerId;
+                  const ended = (end: PointerEvent) => {
+                    if (end.pointerId !== pointerId) return;
+                    removeEventListener("pointerup", ended, true);
+                    removeEventListener("pointercancel", ended, true);
+                    if (end.type === "pointercancel" || !button.contains(end.target as Node)) pointerPressed.current = false;
+                  };
+                  addEventListener("pointerup", ended, true);
+                  addEventListener("pointercancel", ended, true);
                   press(direction);
                 }}
                 onPointerUp={() => release(direction)}
-                onPointerCancel={() => {
-                  // 취소된 누르기에는 click이 따라오지 않는다. 다음에 포인터 없이 온 누르기를 같은 누르기로 보지 않게 지운다.
-                  // lostpointercapture는 평소 click 직전에도 오므로 거기서는 지우지 않는다.
-                  pointerPressed.current = false;
-                  release(direction);
-                }}
+                onPointerCancel={() => release(direction)}
                 onLostPointerCapture={() => release(direction)}
                 onContextMenu={(event) => event.preventDefault()}
                 onClick={() => {
@@ -421,6 +434,7 @@ export function LivingRoom({
             ))}
           </div>
           <button
+            ref={examineButton}
             type="button"
             className="winter-room__examine"
             onContextMenu={(event) => event.preventDefault()}
