@@ -5,12 +5,14 @@
 //   A: 390×844 휴대폰, 터치 입력(탭·끌기)   B: 320×568 휴대폰, 키보드 입력만(Tab·방향키·Enter·Delete)
 //   C: 390×844, A와 같은 참여자로 개인 코드 재입장한 다른 기기(A는 끝에서 기기 시계를 7일 앞당긴다)
 // --dense: 두 화면 모두 터치와 키보드를 사용해 가까운 8개 장식의 표시·선택·이동·떼기를 확인한다.
+// 거실은 걸어 다니는 지도(#111)다. 트리 꾸미기는 캐릭터를 트리 앞까지 걸려 A(터치는 A 버튼, 키보드는 Space)로 연다.
 // 시각은 같은 기기의 Date.now()다. 한쪽이 저장 응답을 받은 시각부터 다른 쪽 거실 장식 레이어에 DOM 변화가 생긴 시각(MutationObserver)까지를 잰다.
 // 네트워크 끊김은 CDP 오프라인 흉내, 응답 유실·무응답은 CDP Fetch로 응답(서버 저장 뒤)이나 요청(서버 도착 전)을 붙잡아 만든다.
 // 판정: 모든 항목이 ok면 종료 코드 0, 하나라도 어긋나면 1. 측정값은 마지막에 JSON으로 출력한다.
 // 대상 서버는 먼저 띄워 둔다(예: 임시 D1로 vite preview 또는 mise run dev). 실제 Cloudflare 리소스는 쓰지 않는다.
 
 import { verifyDenseDecorations } from "./lib/dense-decorations.mjs";
+import { createRoomMap, examineName, GUIDE_TITLE, KEYS as WALK_KEYS, PAD, spotOf, walkTo } from "../.agents/skills/verify-tadaktadak/scripts/game-room.mjs";
 import { spawn } from "node:child_process";
 import { accessSync, constants, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -83,6 +85,7 @@ class Cdp {
 
 const KEYS = {
   Enter: { code: "Enter", vk: 13, text: "\r" },
+  " ": { code: "Space", vk: 32, text: " " },
   Tab: { code: "Tab", vk: 9 },
   Delete: { code: "Delete", vk: 46 },
   ArrowLeft: { code: "ArrowLeft", vk: 37 },
@@ -173,6 +176,65 @@ class Page {
   }
 }
 
+const center = (page, expression) => page.eval(`(() => {
+  const e = ${expression};
+  if (!e) return null;
+  const r = e.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+})()`);
+
+// 게임 거실의 캐릭터를 CDP로 모는 walkTo용 손잡이. 터치는 패드 버튼을 탭하고, 키보드는 방향키를 누른다.
+// 한 번 누를 때마다 캐릭터 자리나 방향이 바뀔 때까지 기다려 다음 누르기가 같은 칸에서 두 번 걷지 않게 한다.
+function gameDriver(page, input) {
+  const hero = () => page.eval(`(() => {
+    const h = document.querySelector(".winter-room__hero");
+    const [x, y] = h.dataset.tile.split(",").map(Number);
+    return { x, y, facing: h.dataset.facing };
+  })()`);
+  return {
+    hero,
+    async press(direction) {
+      const before = JSON.stringify(await hero());
+      if (input === "touch") {
+        const pt = await center(page, `document.querySelector('.winter-room__pad button[aria-label="${PAD[direction]}"]')`);
+        await page.tap(pt.x, pt.y);
+      } else {
+        await page.press(WALK_KEYS[direction]);
+      }
+      for (let i = 0; i < 20 && JSON.stringify(await hero()) === before; i++) await sleep(25);
+    },
+  };
+}
+
+// 처음 연 거실의 조작 안내를 화면으로 닫는다(터치는 '알겠어요' 탭, 키보드는 초점이 있는 '알겠어요'에서 Enter).
+async function dismissGuide(page, input) {
+  const title = JSON.stringify(GUIDE_TITLE);
+  await page.waitFor(`[...document.querySelectorAll("dialog[open] h2")].some((h) => h.textContent === ${title})`);
+  if (input === "touch") {
+    const pt = await center(page, `[...document.querySelectorAll("dialog[open] button")].find((b) => b.textContent.trim() === "알겠어요")`);
+    await page.tap(pt.x, pt.y);
+  } else {
+    await page.waitFor(`document.activeElement?.textContent?.trim() === "알겠어요"`);
+    await page.press("Enter");
+  }
+  await page.waitFor(`!document.querySelector(".winter-room__guide")`);
+}
+
+// 트리 앞(아래 칸에서 위를 봄)까지 걸어가 A로 트리 대화창을 연다. 열린 대화창의 제목을 돌려준다.
+async function examineTree(page, input, participants) {
+  const map = createRoomMap(participants);
+  await walkTo(gameDriver(page, input), map, spotOf(map, "tree", "up"));
+  const name = await page.waitFor(`document.querySelector(".winter-room__examine")?.textContent.replace(/^A/, "A ").trim()`);
+  if (name !== examineName("트리")) throw new Error(`${page.label}: 트리 앞이 아님(${name})`);
+  if (input === "touch") {
+    const pt = await center(page, `document.querySelector(".winter-room__examine")`);
+    await page.tap(pt.x, pt.y);
+  } else {
+    await page.press(" ");
+  }
+  return page.waitFor(`document.querySelector(".winter-room__dialog")?.open && document.querySelector(".winter-room__dialog h2").textContent`);
+}
+
 // 페이지마다 fetch 기록과 거실 장식 레이어의 DOM 변화 시각을 남긴다.
 const INIT = `
 window.__log = [];
@@ -198,9 +260,12 @@ const __watch = () => {
       if (m.type === "childList") {
         for (const n of m.addedNodes) if (n.dataset?.decorationId) rec(n.dataset.decorationId).added.push(now);
         for (const n of m.removedNodes) if (n.dataset?.decorationId) rec(n.dataset.decorationId).removed.push(now);
-      } else if (m.target.dataset?.decorationId) rec(m.target.dataset.decorationId).moved.push(now);
+      } else {
+        const id = m.target.closest?.("[data-decoration-id]")?.dataset.decorationId;
+        if (id) rec(id).moved.push(now);
+      }
     }
-  }).observe(layer, { childList: true, attributes: true, attributeFilter: ["style"], subtree: true });
+  }).observe(layer, { childList: true, attributes: true, attributeFilter: ["style", "d"], subtree: true });
 };
 __watch();
 `;
@@ -242,8 +307,15 @@ async function main() {
     pages.push(page);
     return page;
   }
+  // 터치로 트리 앞까지 걸어 A → '장식 달기'를 탭해 꾸미기 창을 연다.
+  const openEditorByTouch = async (p, participants = 2) => {
+    await examineTree(p, "touch", participants);
+    const btn = await center(p, `[...document.querySelectorAll(".winter-room__dialog button")].find((b) => b.textContent === "장식 달기")`);
+    await p.tap(btn.x, btn.y);
+    await p.waitFor(`document.querySelector(".tree-editor")?.open && !document.querySelector(".tree-editor__palette button").disabled`);
+  };
   if (args.includes("--dense")) {
-    return verifyDenseDecorations({ open, base, check });
+    return verifyDenseDecorations({ open, base, check, openEditor: openEditorByTouch, dismissGuide: (p) => dismissGuide(p, "touch") });
   }
   const A = await open("A(방장·터치 390×844)", 390, 844, true);
   const B = await open("B(친구·키보드 320×568)", 320, 568, false);
@@ -260,6 +332,8 @@ async function main() {
   await A.goto(roomUrl);
   await B.goto(roomUrl);
   for (const p of [A, B]) await p.waitFor(`!!document.querySelector(".tree-decorations")?.dataset.syncedAt`);
+  await dismissGuide(A, "touch");
+  await dismissGuide(B, "keyboard");
   check("두 페이지 모두 화면이 보이는 상태", (await A.eval("document.visibilityState")) === "visible" && (await B.eval("document.visibilityState")) === "visible");
 
   const lastWrite = (p, method, after) => p.waitFor(`window.__log.findLast((l) => l.method === "${method}" && l.url.includes("/decorations") && l.end >= ${after}) ?? null`, WRITE_TIMEOUT_MS + 5000);
@@ -268,15 +342,6 @@ async function main() {
   const layerIds = (p) => p.eval(`[...document.querySelectorAll(".tree-decorations [data-decoration-id]")].map((e) => e.dataset.decorationId)`);
   const status = (p) => p.eval(`document.querySelector(".tree-editor__status")?.textContent ?? ""`);
 
-  // 터치로 꾸미기 열기(A)
-  const openEditorByTouch = async (p) => {
-    const tree = await p.rect(".winter-room__object--tree");
-    await p.tap(tree.x, tree.y);
-    await p.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
-    const btn = await p.eval(`(() => { const b = [...document.querySelectorAll(".winter-room__dialog button")].find((b) => b.textContent === "장식 달기"); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-    await p.tap(btn.x, btn.y);
-    await p.waitFor(`document.querySelector(".tree-editor")?.open && !document.querySelector(".tree-editor__palette button").disabled`);
-  };
   const canvasPoint = async (p, ax, ay) => {
     const c = await p.rect(".tree-editor__canvas");
     return { x: c.left + ((ax + 0.5 - 72) / 56) * c.w, y: c.top + ((ay + 0.5 - 30) / 76) * c.h };
@@ -339,10 +404,9 @@ async function main() {
   results.timings.touchRemoveAtoB = { status: delReq.status, savedToShownOnB: removedAt - delReq.end };
   check("A 골라서 떼기 → 204, B에서 4초 안에 사라짐", delReq.status === 204 && removedAt - delReq.end <= POLL_LIMIT_MS, results.timings.touchRemoveAtoB);
 
-  // 2. B(키보드만) 꾸미기 열기 → 방향키로 자리 고르고 Enter로 달기 → 내 장식 골라 방향키로 옮기기 → Delete로 떼기
-  await B.eval(`document.querySelector(".winter-room__object--tree").focus()`);
-  await B.press("Enter");
-  await B.waitFor(`document.querySelector(".winter-room__dialog")?.open`);
+  // 2. B(키보드만) 방향키로 트리 앞까지 걸어 Space로 살펴보기 → 방향키로 자리 고르고 Enter로 달기 → 내 장식 골라 방향키로 옮기기 → Delete로 떼기
+  const bDialog = await examineTree(B, "keyboard", 2);
+  check("키보드: 방향키로 트리 앞까지 걸어가 Space로 '트리' 대화창을 연다", bDialog === "트리", bDialog);
   let guard = 0;
   while ((await B.active()).text !== "장식 달기" && guard++ < 5) await B.press("Tab");
   check("키보드: 트리 대화창에서 Tab으로 '장식 달기'에 닿는다", (await B.active()).text === "장식 달기");
@@ -666,6 +730,7 @@ async function main() {
   const reentered = await C.eval(`fetch("/api/rooms/reenter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ personalCode: "${personalCode}" }) }).then((r) => r.json())`);
   await C.goto(roomUrl);
   await C.waitFor(`!!document.querySelector(".tree-decorations")?.dataset.syncedAt`);
+  await dismissGuide(C, "touch");
   await openEditorByTouch(C);
   const cFrom = await C.rect(`.tree-editor__item--own[data-decoration-id="${aIds[0]}"]`);
   const cAt = Date.now();
