@@ -352,6 +352,7 @@ export function LivingRoom({
           <button
             type="button"
             className="winter-room__examine"
+            onContextMenu={(event) => event.preventDefault()}
             onClick={(event) => {
               // 터치로 눌러도 초점을 여기에 두어, 연 대화창과 화면이 닫히면 이 버튼으로 돌아온다.
               event.currentTarget.focus({ preventScroll: true });

@@ -197,6 +197,15 @@
   }
 }
 
+/* 휴대폰에서 패드·A를 길게 누르고 있어도 둘레의 글자가 선택되거나 복사 메뉴가 뜨지 않게 한다(Safari는 접두사가 필요하다). */
+.winter-room__viewport,
+.winter-room__controls,
+.winter-room__footer {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .winter-room__controls {
   display: flex;
   align-items: center;
