@@ -421,8 +421,8 @@ function rug(): Pixel[] {
 // 트리: 장식 좌표(예전 거실 그림의 TREE_BOUNDS)를 그대로 쓰도록 TREE_OFFSET만큼 옮겨 그린다.
 // 세 층 가지를 아래층부터 칠하고, 윗층 가장자리가 아래층에 드리운 그늘을 먼저 깐다. 층마다 왼쪽이 밝고 오른쪽이 어둡다.
 const TREE_TIERS = [[38, 62], [56, 82], [74, 102]] as const;
-// 층마다 위는 좁고 아래로 벌어지되, 어느 줄에서도 장식 범위(treeHalfWidth)보다 한 칸 넓다.
-const tierHalf = (y: number, top: number, bottom: number) => Math.min(23, treeHalfWidth(y) + 1 + Math.round((4 * (y - top)) / (bottom - top - 1)));
+// 층마다 위는 좁고 아래로 벌어지되, 어느 줄에서도 장식 범위(treeHalfWidth)보다 두 칸 넓어 지도 장식 그림(5×5)의 테두리까지 잎 위에 놓인다.
+const tierHalf = (y: number, top: number, bottom: number) => Math.min(23, treeHalfWidth(y) + 2 + Math.round((4 * (y - top)) / (bottom - top - 1)));
 function treePixels(): Pixel[] {
   const pixels: Pixel[] = [];
   const cx = TREE_BOUNDS.apexX + TREE_OFFSET.x;

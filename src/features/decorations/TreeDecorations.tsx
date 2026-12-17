@@ -21,7 +21,7 @@ import {
 } from "../../../shared/decorations.ts";
 import winterRoom from "../living-room/assets/winter-room.png";
 import { DecorationSprite } from "./DecorationSprite.tsx";
-import { KIND_LABELS, paletteFor } from "./sprites.ts";
+import { KIND_LABELS, MAP_SPRITE_SIZE, MAP_SPRITES, paletteFor, spritePaths } from "./sprites.ts";
 import type { NoticeKind, SyncSnapshot } from "./sync.ts";
 import { useDecorationSync } from "./useDecorationSync.ts";
 import "./decorations.css";
@@ -73,7 +73,8 @@ export function useTreeDecorations({
   };
 }
 
-// 거실 지도의 트리 위에 장식을 작은 점(가운데 한 칸 둘레 다섯 칸, 단 사람의 양말 색)으로 그린다. LivingRoom이 트리 자리(TREE_AREA)에 얹는다.
+// 거실 지도의 트리 위에 장식을 종류마다 다른 5×5 그림(단 사람의 양말 색, 어두운 테두리)으로 그린다. LivingRoom이 트리 자리(TREE_AREA)에 얹는다.
+const MAP_HALF = Math.floor(MAP_SPRITE_SIZE / 2);
 function SceneLayer({ snapshot, participantIds }: { snapshot: SyncSnapshot; participantIds: readonly string[] }) {
   return (
     <>
@@ -86,15 +87,13 @@ function SceneLayer({ snapshot, participantIds }: { snapshot: SyncSnapshot; part
         data-count={snapshot.decorations.length}
         data-synced-at={snapshot.lastSyncedAt ?? undefined}
       >
-        {snapshot.decorations.map((d) => {
-          const { fill, shade } = paletteFor(d.participantId, participantIds);
-          return (
-            <g key={d.id} className="tree-decorations__item" data-decoration-id={d.id} data-kind={d.kind}>
-              <path d={`M${d.x} ${d.y - 1}h1v3h-1zM${d.x - 1} ${d.y}h3v1h-3z`} fill={fill} />
-              <path d={`M${d.x} ${d.y + 1}h1v1h-1z`} fill={shade} />
-            </g>
-          );
-        })}
+        {snapshot.decorations.map((d) => (
+          <g key={d.id} className="tree-decorations__item" data-decoration-id={d.id} data-kind={d.kind}>
+            {spritePaths(MAP_SPRITES[d.kind], paletteFor(d.participantId, participantIds), d.x - MAP_HALF, d.y - MAP_HALF).map(({ fill, d: path }) => (
+              <path key={fill} d={path} fill={fill} />
+            ))}
+          </g>
+        ))}
       </svg>
       {snapshot.connection === "retrying" && (
         <p className="tree-decorations__status" role="status">

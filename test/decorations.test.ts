@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { clampToTree, isDecorationKind, isOnTree, readPosition, TREE_BOUNDS, treeHalfWidth } from "../shared/decorations.ts";
-import { paletteFor, PARTICIPANT_PALETTES, SPRITE_SIZE, SPRITES, UNKNOWN_PALETTE } from "../src/features/decorations/sprites.ts";
+import {
+  MAP_SPRITE_SIZE, MAP_SPRITES, paletteFor, PARTICIPANT_PALETTES, SPRITE_SIZE, SPRITES, UNKNOWN_PALETTE,
+} from "../src/features/decorations/sprites.ts";
+import { PROPS, TREE_OFFSET } from "../src/features/living-room/game/room-art.ts";
+import { MAP_SIZE } from "../src/features/living-room/game/room-map.ts";
 
 test("트리 꼭짓점 아래 가운데 줄과 밑동 양 끝은 트리 위", () => {
   assert.equal(isOnTree(TREE_BOUNDS.apexX, TREE_BOUNDS.topY + 2), true);
@@ -60,6 +64,39 @@ test("장식 그림은 7×7 안에 있고 테두리로 둘러싸인다", () => {
     assert.ok(pixels.length > 0, kind);
     assert.ok(pixels.every((p) => p.x >= 0 && p.x < SPRITE_SIZE && p.y >= 0 && p.y < SPRITE_SIZE), kind);
     assert.ok(pixels.some((p) => p.tone === "outline"), kind);
+  }
+});
+
+test("지도 장식 그림은 5×5 안에 있고, 테두리로 둘러싸이며, 네 종류의 실루엣이 모두 다르다", () => {
+  const silhouettes = new Set<string>();
+  for (const [kind, pixels] of Object.entries(MAP_SPRITES)) {
+    assert.ok(pixels.every((p) => p.x >= 0 && p.x < MAP_SPRITE_SIZE && p.y >= 0 && p.y < MAP_SPRITE_SIZE), kind);
+    const at = new Map(pixels.map((p) => [`${p.x},${p.y}`, p.tone]));
+    for (const p of pixels.filter((p) => p.tone !== "outline")) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) assert.ok(at.has(`${p.x + dx},${p.y + dy}`), `${kind} ${p.x},${p.y}`);
+    }
+    silhouettes.add(pixels.filter((p) => p.tone !== "outline").map((p) => `${p.x},${p.y}`).sort().join(" "));
+  }
+  assert.equal(silhouettes.size, Object.keys(MAP_SPRITES).length);
+});
+
+test("지도 트리의 어느 장식 자리에 어느 종류를 달아도, 지도 안에 보이는 그림 칸은 모두 트리 그림 위다", () => {
+  const tree = new Set<string>();
+  for (const [x, y, width, height] of PROPS.find((p) => p.fixture === "tree")!.pixels) {
+    for (let dy = 0; dy < height; dy++) for (let dx = 0; dx < width; dx++) tree.add(`${x + dx},${y + dy}`);
+  }
+  const half = Math.floor(MAP_SPRITE_SIZE / 2);
+  for (let y = TREE_BOUNDS.topY; y <= TREE_BOUNDS.bottomY; y++) {
+    for (let x = TREE_BOUNDS.apexX - treeHalfWidth(y); x <= TREE_BOUNDS.apexX + treeHalfWidth(y); x++) {
+      for (const [kind, pixels] of Object.entries(MAP_SPRITES)) {
+        for (const p of pixels) {
+          const mapX = x - half + p.x + TREE_OFFSET.x;
+          const mapY = y - half + p.y + TREE_OFFSET.y;
+          if (mapX >= MAP_SIZE.width) continue;
+          assert.ok(tree.has(`${mapX},${mapY}`), `${kind}@${x},${y} 칸 ${p.x},${p.y}`);
+        }
+      }
+    }
   }
 });
 
