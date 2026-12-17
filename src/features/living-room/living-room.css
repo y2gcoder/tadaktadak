@@ -155,6 +155,10 @@
   pointer-events: none;
 }
 
+.winter-room__textbox[data-place="top"] {
+  inset: 4px 4px auto;
+}
+
 .winter-room__textbox-name {
   min-inline-size: 0;
   overflow: hidden;

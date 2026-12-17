@@ -245,12 +245,11 @@ function treePixels(): Pixel[] {
   const pixels: Pixel[] = [];
   const cx = TREE_BOUNDS.apexX + TREE_OFFSET.x;
   const tiers = [[38, 62], [56, 82], [74, 102]] as const;
-  // 치마
-  const skirtY = FIXTURES.gifts.y * TILE - 4;
-  pixels.push([cx - 21, skirtY, 42, 10, ROSE.dark], [cx - 19, skirtY + 1, 38, 8, ROSE.mid], [cx - 17, skirtY + 2, 34, 2, ROSE.light]);
-  for (let x = cx - 16; x < cx + 16; x += 6) pixels.push([x, skirtY + 6, 2, 2, PAPER]);
-  // 줄기
+  // 줄기와, 트리 칸 맨 아래에 깔린 치마
   pixels.push([cx - 4, 72, 8, 8, "#62423a"], [cx - 4, 72, 2, 8, "#765044"]);
+  const skirtY = (FIXTURES.tree.y + FIXTURES.tree.height) * TILE - 7;
+  pixels.push([cx - 21, skirtY, 42, 7, ROSE.dark], [cx - 19, skirtY + 1, 38, 5, ROSE.mid], [cx - 17, skirtY + 1, 34, 1, ROSE.light]);
+  for (let x = cx - 16; x < cx + 16; x += 6) pixels.push([x, skirtY + 3, 2, 2, PAPER]);
   for (const [top, bottom] of tiers) {
     for (let y = top; y < bottom; y++) {
       const half = Math.min(22, Math.max(1, treeHalfWidth(y) + 3 - Math.floor((bottom - y) / 3)));
@@ -337,6 +336,30 @@ function logs(): Pixel[] {
   return pixels;
 }
 
+// 선물 자리: 붉은 리본을 두른 초록 천 깔개와, 뒤쪽 가장자리에 단 금색 나비매듭. 남긴 상자(SLOTS.gifts)가 그 위에 쌓이고, 상자가 없어도 자리가 보인다.
+function giftMat(): Pixel[] {
+  const [x, y, width] = px(FIXTURES.gifts);
+  const mid = x + width / 2;
+  const pixels: Pixel[] = [
+    [x, y - 2, width, 17, INK], [x + 1, y - 1, width - 2, 15, ROSE.mid], [x + 1, y - 1, width - 2, 1, ROSE.light],
+    [x + 3, y + 1, width - 6, 11, GREEN.mid], [x + 3, y + 1, width - 6, 1, GREEN.light], [x + 3, y + 11, width - 6, 1, GREEN.dark],
+  ];
+  for (let dx = 6; dx < width - 6; dx += 6) pixels.push([x + dx, y + 5, 1, 1, GREEN.light], [x + dx + 3, y + 8, 1, 1, GREEN.dark]);
+  pixels.push(...sprite(
+    [
+      "oo.....oo",
+      "oGGo.oGGo",
+      "oGYGoGYGo",
+      ".oGGGGGo.",
+      "oGGoGoGGo",
+      "oo..o..oo",
+    ],
+    { o: INK, G: GOLD, Y: "#fff3c7" },
+    mid - 4, y - 5,
+  ));
+  return pixels;
+}
+
 function rug(): Pixel[] {
   const [x, y, width, height] = px(FIXTURES.rug, 2);
   const pixels: Pixel[] = [
@@ -353,15 +376,16 @@ function rug(): Pixel[] {
   return pixels;
 }
 
-// 그림 위에 HTML로 얹는 자리(지도 픽셀). 사진은 액자 안쪽, 장식은 트리 위, 선물 상자는 트리 치마 위다.
+// 그림 위에 HTML로 얹는 자리(지도 픽셀). 사진은 액자 안쪽, 장식은 트리 위, 선물 상자는 선물 깔개 위다.
 export const SLOTS = {
   photo: { x: FIXTURES.photo.x * TILE + 4, y: 11, width: 24, height: 18 },
   decorations: { ...TREE_AREA, x: TREE_AREA.x + TREE_OFFSET.x, y: TREE_AREA.y + TREE_OFFSET.y },
-  gifts: { x: FIXTURES.gifts.x * TILE, y: FIXTURES.gifts.y * TILE - 2, width: 48, height: 18 },
+  // 아래에서 다가선 캐릭터의 머리가 앞줄 상자를 가리지 않도록 깔개보다 조금 위로 올린다.
+  gifts: { x: FIXTURES.gifts.x * TILE, y: FIXTURES.gifts.y * TILE - 8, width: 48, height: 18 },
 } as const;
 
 const STATIC_PIXELS: readonly Pixel[] = [
-  ...floor(), ...rug(), ...backWall(), ...windowPixels(), ...photoPixels(), ...fireplacePixels(), ...treePixels(),
+  ...floor(), ...rug(), ...giftMat(), ...backWall(), ...windowPixels(), ...photoPixels(), ...fireplacePixels(), ...treePixels(),
   ...plant(), ...armchair(), ...sofa(), ...sideTable(), ...logs(), ...frontWall(),
 ];
 

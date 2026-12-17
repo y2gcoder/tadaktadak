@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  camera, COLUMNS, createRoomMap, facingTarget, FIXTURES, isWalkable, MAP_SIZE, ROWS, SPAWN, step, STOCKING_COLUMNS, TILE, VIEW,
-  type Direction, type Hero, type RoomMap, type Target,
+  camera, COLUMNS, createRoomMap, facingTarget, FIXTURES, isWalkable, MAP_SIZE, ROWS, SPAWN, step, STOCKING_COLUMNS, TILE, VIEW, WALL_ROWS,
+  type Direction, type Hero, type Rect, type RoomMap, type Target,
 } from "../src/features/living-room/game/room-map.ts";
 
 const DIRECTIONS: readonly Direction[] = ["up", "down", "left", "right"];
@@ -63,10 +63,10 @@ test("지도는 18×14칸이고 막힌 칸은 벽과 가구 자리다", () => {
     "##################",
     "#..............###",
     "...............###",
-    "...............###",
     "..................",
     "..................",
-    "##................",
+    "..................",
+    "##.............###",
     "..................",
     "...####...........",
     "#...............##",
@@ -91,7 +91,8 @@ test("벽·가구·지도 가장자리는 지나가지 못한다", () => {
     ["왼쪽 끝", { x: 0, y: 6, facing: "left" }],
     ["오른쪽 끝", { x: COLUMNS - 1, y: 6, facing: "right" }],
     ["트리", { x: 14, y: 3, facing: "right" }],
-    ["선물", { x: 16, y: 6, facing: "up" }],
+    ["선물 깔개", { x: 16, y: 9, facing: "up" }],
+    ["트리 아래", { x: 16, y: 5, facing: "up" }],
     ["소파", { x: 4, y: 9, facing: "down" }],
     ["소파 옆에서", { x: 7, y: 10, facing: "left" }],
     ["화분", { x: 1, y: 3, facing: "left" }],
@@ -109,15 +110,71 @@ test("맵이 화면보다 크다", () => {
   assert.ok(MAP_SIZE.width > VIEW.width && MAP_SIZE.height > VIEW.height);
 });
 
-test("1~6명 모두, 출발점에서 걸어가 모든 물건과 걸린 양말마다 마주 볼 수 있다", () => {
+const OBJECTS = [
+  "window", "photo", "tree", "fireplace", "gifts", "plant", "armchair", "sofa", "sideTable", "logs", "door",
+] as const satisfies readonly Extract<Target, { kind: "object" }>["object"][];
+
+test("1~6명 모두, 출발점에서 걸어가 모든 물건·가구와 걸린 양말마다 마주 볼 수 있다", () => {
   for (const count of STOCKING_COUNTS) {
     const map = createRoomMap(count);
     const targets: Target[] = [
-      ...(["window", "photo", "tree", "fireplace", "gifts"] as const).map(object),
+      ...OBJECTS.map(object),
       ...Array.from({ length: count }, (_, slot): Target => ({ kind: "stocking", slot })),
     ];
     for (const target of targets) assert.deepEqual(facingTarget(reach(map, target), map), target, `${count}명 ${JSON.stringify(target)}`);
     for (const spot of map.spots) assert.deepEqual(facingTarget(reachSpot(map, spot), map), spot.target, `${count}명 ${JSON.stringify(spot)}`);
+  }
+});
+
+test("가구는 다가갈 수 있는 쪽 어디서든 마주 보면 살펴볼 수 있다", () => {
+  const map = createRoomMap(2);
+  const cases: Array<[Hero, Target]> = [
+    [{ x: 1, y: 3, facing: "left" }, object("plant")],
+    [{ x: 0, y: 4, facing: "up" }, object("plant")],
+    [{ x: 1, y: 7, facing: "down" }, object("armchair")],
+    [{ x: 0, y: 9, facing: "up" }, object("armchair")],
+    [{ x: 2, y: 8, facing: "left" }, object("armchair")],
+    [{ x: 4, y: 9, facing: "down" }, object("sofa")],
+    [{ x: 5, y: 11, facing: "up" }, object("sofa")],
+    [{ x: 2, y: 10, facing: "right" }, object("sofa")],
+    [{ x: 7, y: 10, facing: "left" }, object("sofa")],
+    [{ x: 0, y: 10, facing: "down" }, object("sideTable")],
+    [{ x: 1, y: 11, facing: "left" }, object("sideTable")],
+    [{ x: 0, y: 12, facing: "up" }, object("sideTable")],
+    [{ x: 15, y: 11, facing: "right" }, object("logs")],
+    [{ x: 17, y: 12, facing: "up" }, object("logs")],
+    [{ x: 8, y: 12, facing: "down" }, object("door")],
+    [{ x: 9, y: 12, facing: "down" }, object("door")],
+  ];
+  for (const [hero, target] of cases) assert.deepEqual(facingTarget(hero, map), target, JSON.stringify(hero));
+  assert.equal(facingTarget({ x: 8, y: 7, facing: "down" }, map), null, "깔개 위에서는 살펴볼 것이 없다");
+});
+
+test("트리와 선물은 따로 떨어져 있고, 서는 자리가 겹치거나 맞닿지 않는다", () => {
+  const map = createRoomMap(6);
+  const spotsOf = (name: "tree" | "gifts") => map.spots.filter((s) => JSON.stringify(s.target) === JSON.stringify(object(name)));
+  const tree = spotsOf("tree");
+  const gifts = spotsOf("gifts");
+  assert.deepEqual(tree.map(({ x, y, facing }) => [x, y, facing]), [
+    [14, 3, "right"], [14, 4, "right"], [15, 5, "up"], [16, 5, "up"], [17, 5, "up"],
+  ]);
+  assert.deepEqual(gifts.map(({ x, y, facing }) => [x, y, facing]), [
+    [14, 8, "right"], [15, 7, "down"], [16, 7, "down"], [17, 7, "down"], [15, 9, "up"], [16, 9, "up"], [17, 9, "up"],
+  ]);
+  for (const t of tree) {
+    for (const g of gifts) assert.ok(Math.max(Math.abs(t.x - g.x), Math.abs(t.y - g.y)) >= 2, `${JSON.stringify(t)} ${JSON.stringify(g)}`);
+  }
+  // 상자가 그려지는 깔개 칸에 위·아래·왼쪽 어디서 다가가도 선물이다.
+  for (const x of [15, 16, 17]) {
+    assert.deepEqual(facingTarget({ x, y: 7, facing: "down" }, map), object("gifts"));
+    assert.deepEqual(facingTarget({ x, y: 9, facing: "up" }, map), object("gifts"));
+  }
+});
+
+test("한 칸에서 한 방향은 물건 하나만 가리킨다", () => {
+  for (const count of [0, ...STOCKING_COUNTS]) {
+    const keys = createRoomMap(count).spots.map(({ x, y, facing }) => `${x},${y},${facing}`);
+    assert.equal(new Set(keys).size, keys.length, `${count}명`);
   }
 });
 
@@ -162,18 +219,18 @@ test("카메라는 캐릭터를 따라가고 지도 가장자리에서 멈춘다
   assert.deepEqual(camera({ x: 9, y: ROWS - 2, facing: "up" }), { x: 9 * TILE + 8 - 80, y: bottom });
 });
 
-test("살펴보는 자리에 서면 그 물건 전체가 화면 안에 있다", () => {
+// 벽 줄과 바닥에 걸친 트리는 바닥에 놓인 아래쪽(밑동과 치마)이 화면 안에 있으면 된다. 아래에서 올려다보면 별은 위로 잘린다.
+function onScreenPart(rect: Rect): Rect {
+  if (rect.y >= WALL_ROWS || rect.y + rect.height <= WALL_ROWS) return rect;
+  return { ...rect, y: WALL_ROWS, height: rect.y + rect.height - WALL_ROWS };
+}
+
+test("살펴보는 자리에 서면 그 물건이 화면 안에 있다", () => {
   const map = createRoomMap(6);
-  const boxes = {
-    window: FIXTURES.window,
-    photo: FIXTURES.photo,
-    fireplace: FIXTURES.firebox,
-    tree: FIXTURES.tree,
-    gifts: FIXTURES.gifts,
-  } as const;
+  const fixtureOf = { window: "window", photo: "photo", fireplace: "firebox", tree: "tree", gifts: "gifts", plant: "plant", armchair: "armchair", sofa: "sofa", sideTable: "sideTable", logs: "logs", door: "door" } as const;
   for (const spot of map.spots) {
     const view = camera(spot);
-    const box = spot.target.kind === "stocking" ? { x: spot.x, y: 0, width: 1, height: 3 } : boxes[spot.target.object];
+    const box = spot.target.kind === "stocking" ? { x: spot.x, y: 0, width: 1, height: 3 } : onScreenPart(FIXTURES[fixtureOf[spot.target.object]]);
     const inside = box.x * TILE >= view.x && (box.x + box.width) * TILE <= view.x + VIEW.width
       && box.y * TILE >= view.y && (box.y + box.height) * TILE <= view.y + VIEW.height;
     assert.ok(inside, `${JSON.stringify(spot)} ${JSON.stringify(view)}`);

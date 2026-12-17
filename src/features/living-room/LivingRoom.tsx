@@ -2,18 +2,25 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { ROOM_PARTICIPANT_LIMIT } from "../../../shared/rooms";
 import { Hero, STOCKING_TINTS } from "./game/Hero";
 import {
-  camera, createRoomMap, facingTarget, MAP_SIZE, SPAWN, step, TILE, VIEW, type Direction, type Rect, type Target,
+  camera, createRoomMap, facingTarget, MAP_SIZE, SPAWN, step, TILE, VIEW, type Direction, type Rect, type RoomObject as MapObject, type Target,
 } from "./game/room-map";
 import { RoomTiles, SLOTS, type MapStocking } from "./game/RoomTiles";
 import { useRoomMotion } from "./useRoomMotion";
 import "./living-room.css";
 
+// 대화창으로 살펴보는 물건(액자는 사진 화면을 연다). 선물은 RoomScreen이 준 문장이 있으면 그것을 쓴다.
 const objects = {
   window: { title: "창문", description: "창 너머로 눈 덮인 나무와 작은 달이 보인다." },
   tree: { title: "트리", description: "초록 가지 사이로 작은 장식들이 반짝인다." },
   fireplace: { title: "벽난로", description: "장작이 타닥타닥 타고 있다. 손을 가까이 대니 따뜻하다." },
-  gifts: { title: "선물", description: "트리 아래에 리본으로 묶인 선물이 놓여 있다." },
-} as const;
+  gifts: { title: "선물", description: "트리 옆에 리본을 두른 선물 자리가 있다." },
+  plant: { title: "화분", description: "잎이 반들반들한 화분이다. 한겨울에도 초록빛이 그대로다." },
+  armchair: { title: "안락의자", description: "푹신한 안락의자다. 한번 앉으면 일어나기 싫어질 것 같다." },
+  sofa: { title: "소파", description: "벽난로 쪽을 바라보는 소파다. 쿠션에 아직 온기가 남아 있다." },
+  sideTable: { title: "스탠드", description: "작은 탁자 위 스탠드가 노란 불빛을 둥글게 비춘다." },
+  logs: { title: "장작 바구니", description: "마른 장작이 가득 담겨 있다. 오늘 밤 불이 꺼질 걱정은 없겠다." },
+  door: { title: "문", description: "문틈으로 찬 바람이 스민다. 밖엔 눈이 소복하지만, 아직 나갈 때는 아니다." },
+} as const satisfies Record<Exclude<MapObject, "photo">, { title: string; description: string }>;
 
 type RoomObject = keyof typeof objects;
 type Selection = { object: RoomObject } | { participantId: string };
@@ -32,7 +39,7 @@ export type LivingRoomProps = {
   // 트리 그림 위에 겹쳐 그릴 장식(#8)과, 트리 대화창의 "장식 달기" 동작.
   treeDecorations?: ReactNode;
   onDecorateTree?: () => void;
-  // 트리 아래 선물(#25): 그림 위에 놓인 상자와, 선물 이름표·대화창의 문장과 동작.
+  // 트리 옆 선물 자리(#25): 그림 위에 놓인 상자와, 선물 이름표·대화창의 문장과 동작.
   giftBoxes?: ReactNode;
   // 액자 그림과, 캐릭터가 액자 앞에서 살펴보기를 누를 때 여는 동작.
   photoFrame?: ReactNode;
@@ -294,7 +301,8 @@ export function LivingRoom({
             </div>
           </div>
           {targetName && (
-            <p className="winter-room__textbox" aria-hidden="true">
+            // 캐릭터가 화면 아래쪽 절반에 있으면 글상자를 위로 올려 캐릭터를 가리지 않는다.
+            <p className="winter-room__textbox" data-place={hero.y * TILE + TILE / 2 - view.y > VIEW.height / 2 ? "top" : undefined} aria-hidden="true">
               <span className="winter-room__textbox-name">{targetName}</span>
               <span className="winter-room__textbox-key">A</span>
             </p>

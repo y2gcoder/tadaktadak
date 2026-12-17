@@ -10,7 +10,10 @@ export const VIEW = { width: 10 * TILE, height: 9 * TILE } as const;
 export const WALL_ROWS = 3;
 
 export type Direction = "up" | "down" | "left" | "right";
-export type RoomObject = "window" | "photo" | "tree" | "fireplace" | "gifts";
+// 살펴볼 수 있는 물건. 가구는 대화창에 한두 문장만 보여 준다.
+export type RoomObject =
+  | "window" | "photo" | "tree" | "fireplace" | "gifts"
+  | "plant" | "armchair" | "sofa" | "sideTable" | "logs" | "door";
 export type Target = { kind: "object"; object: RoomObject } | { kind: "stocking"; slot: number };
 export type Hero = { x: number; y: number; facing: Direction };
 // 칸 단위 사각형.
@@ -23,14 +26,15 @@ export type Fixture =
   | "window" | "photo" | "fireplace" | "firebox" | "tree" | "gifts"
   | "plant" | "armchair" | "sofa" | "sideTable" | "logs" | "rug" | "door";
 
-// 벽에 걸린 것(창문·액자·벽난로)은 벽 줄 안에 있고, 나머지는 바닥에 놓인다. 깔개(rug)와 문은 밟을 수 있다.
+// 벽에 걸린 것(창문·액자·벽난로)은 벽 줄 안에 있고, 나머지는 바닥에 놓인다. 깔개(rug)는 밟을 수 있고 문은 앞쪽 벽에 난다.
+// 선물(gifts)은 트리와 한 줄을 띄운 리본 깔개이고, 남긴 상자가 그 위에 쌓인다.
 export const FIXTURES: Readonly<Record<Fixture, Rect>> = {
   window: { x: 1, y: 0, width: 2, height: 3 },
   photo: { x: 4, y: 0, width: 2, height: 3 },
   fireplace: { x: 6, y: 0, width: 8, height: 3 },
   firebox: { x: 9, y: 0, width: 2, height: 3 },
   tree: { x: 15, y: 0, width: 3, height: 5 },
-  gifts: { x: 15, y: 5, width: 3, height: 1 },
+  gifts: { x: 15, y: 8, width: 3, height: 1 },
   plant: { x: 0, y: 3, width: 1, height: 1 },
   armchair: { x: 0, y: 8, width: 2, height: 1 },
   sofa: { x: 3, y: 10, width: 4, height: 1 },
@@ -64,25 +68,44 @@ const COLLISION_ROWS: readonly string[] = Array.from({ length: ROWS }, (_, y) =>
   }).join(""),
 );
 
+// 물건마다 다가가 바라볼 수 있는 쪽. 그 쪽에 닿은 칸 가운데 걸을 수 있는 칸이 살펴보는 자리가 된다.
+// 벽난로는 화구(firebox) 앞만 벽난로이고, 선반 아래 나머지 칸은 양말 자리다. 깔개는 밟고 지나가므로 바라볼 수 없다.
+type Side = "below" | "above" | "left" | "right";
+const APPROACHES: ReadonlyArray<readonly [RoomObject, Fixture, readonly Side[]]> = [
+  ["window", "window", ["below"]],
+  ["photo", "photo", ["below"]],
+  ["fireplace", "firebox", ["below"]],
+  ["tree", "tree", ["left", "below"]],
+  ["gifts", "gifts", ["left", "above", "below"]],
+  ["plant", "plant", ["right", "below"]],
+  ["armchair", "armchair", ["above", "below", "right"]],
+  ["sofa", "sofa", ["above", "below", "left", "right"]],
+  ["sideTable", "sideTable", ["above", "below", "right"]],
+  ["logs", "logs", ["left", "below"]],
+  ["door", "door", ["above"]],
+];
+
 const columnsOf = (rect: Rect) => Array.from({ length: rect.width }, (_, dx) => rect.x + dx);
+const rowsOf = (rect: Rect) => Array.from({ length: rect.height }, (_, dy) => rect.y + dy);
+
+function sideSpots(rect: Rect, side: Side, target: Target): Spot[] {
+  switch (side) {
+    case "below": return columnsOf(rect).map((x) => ({ x, y: rect.y + rect.height, facing: "up", target }));
+    case "above": return columnsOf(rect).map((x) => ({ x, y: rect.y - 1, facing: "down", target }));
+    case "left": return rowsOf(rect).map((y) => ({ x: rect.x - 1, y, facing: "right", target }));
+    case "right": return rowsOf(rect).map((y) => ({ x: rect.x + rect.width, y, facing: "left", target }));
+  }
+}
+
+const OBJECT_SPOTS: readonly Spot[] = APPROACHES.flatMap(([object, fixture, sides]) =>
+  sides.flatMap((side) => sideSpots(FIXTURES[fixture], side, { kind: "object", object })),
+).filter(({ x, y }) => COLLISION_ROWS[y]?.[x] === ".");
 
 // stockingCount: 벽난로 선반에 걸린 양말 수(0~6). 빈 양말 열 앞에서는 살펴볼 것이 없다.
 export function createRoomMap(stockingCount: number): RoomMap {
-  const object = (object: RoomObject): Target => ({ kind: "object", object });
-  const below = (fixture: Fixture, target: Target): Spot[] =>
-    columnsOf(FIXTURES[fixture]).map((x) => ({ x, y: WALL_ROWS, facing: "up", target }));
-  const { tree, gifts } = FIXTURES;
-  const beside = tree.x - 1;
-  const spots: Spot[] = [
-    ...below("window", object("window")),
-    ...below("photo", object("photo")),
-    ...below("firebox", object("fireplace")),
-    ...STOCKING_COLUMNS.slice(0, stockingCount).map((x, slot): Spot => ({ x, y: WALL_ROWS, facing: "up", target: { kind: "stocking", slot } })),
-    ...Array.from({ length: tree.y + tree.height - WALL_ROWS }, (_, dy): Spot => ({ x: beside, y: WALL_ROWS + dy, facing: "right", target: object("tree") })),
-    { x: beside, y: gifts.y, facing: "right", target: object("gifts") },
-    ...columnsOf(gifts).map((x): Spot => ({ x, y: gifts.y + 1, facing: "up", target: object("gifts") })),
-  ];
-  return { rows: COLLISION_ROWS, spawn: SPAWN, spots };
+  const stockings = STOCKING_COLUMNS.slice(0, stockingCount)
+    .map((x, slot): Spot => ({ x, y: WALL_ROWS, facing: "up", target: { kind: "stocking", slot } }));
+  return { rows: COLLISION_ROWS, spawn: SPAWN, spots: [...OBJECT_SPOTS, ...stockings] };
 }
 
 const MOVES: Record<Direction, readonly [number, number]> = {
