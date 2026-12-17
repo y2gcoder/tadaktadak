@@ -445,6 +445,25 @@ async function keyboardJourney(engineName, browser, viewport, room, tag) {
         { named, scrolled, stayed, resumed });
       first = false;
     }
+    // 빠른 입력: 카드 쓰기 창을 닫자마자(닫기 이벤트가 오기 전, 같은 작업 안에서) 다시 Space를 눌러도 창이 다시 열린다.
+    {
+      const owner = room.shelf[0] === NAMES[1] ? room.shelf[1] : room.shelf[0];
+      await walkTo(keyboardDriver(page), map, spotOf(map, { stocking: room.shelf.indexOf(owner) }));
+      await page.keyboard.press(" ");
+      const composer = page.locator("dialog.card-composer[open]", { hasText: owner });
+      await composer.waitFor();
+      await page.evaluate(() => {
+        document.querySelector("dialog.card-composer[open]").close();
+        dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+      });
+      const reopened = await composer.waitFor({ timeout: 3000 }).then(() => true, () => false);
+      await page.waitForTimeout(300);
+      const still = await composer.count();
+      await page.keyboard.press("Escape");
+      await noDialog(page);
+      check(`${tag} 키보드: 카드 쓰기 창을 닫는 순간 Space를 다시 눌러도 같은 친구의 창이 다시 열리고 늦은 닫기 이벤트에 닫히지 않음`,
+        reopened && still === 1, { reopened, still });
+    }
     {
       await walkTo(keyboardDriver(page), map, spotOf(map, "exit"));
       await page.keyboard.press(" ");

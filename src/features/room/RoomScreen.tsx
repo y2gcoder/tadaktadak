@@ -156,6 +156,9 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
   const [participantNotice, setParticipantNotice] = useState("");
   const participantsTitle = useRef<HTMLHeadingElement>(null);
   const [recipientId, setRecipientId] = useState<string | null>(null);
+  // 카드 쓰기 창을 열 때마다 새 창으로 연다. 같은 창을 다시 쓰면, 앞 창의 늦게 도착한 닫기 이벤트가
+  // 방금 연 창을 닫거나(창은 처음 그릴 때만 열린다) 쓰던 글이 다른 받는 사람에게 넘어간다.
+  const [composeKey, setComposeKey] = useState(0);
   const [readingCards, setReadingCards] = useState(false);
   const recipient = participants.find(({ id }) => id === recipientId);
   const tree = useTreeDecorations({ roomId: room.id, meId: me.id, participants });
@@ -234,7 +237,10 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
           />
         }
         onOpenPhoto={() => setPhotoOpen(true)}
-        onWriteCard={setRecipientId}
+        onWriteCard={(id) => {
+          setRecipientId(id);
+          setComposeKey((key) => key + 1);
+        }}
         treeDecorations={tree.layer}
         onDecorateTree={tree.open}
         onReadCards={() => setReadingCards(true)}
@@ -255,7 +261,7 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
       {giftView === "shelf" && (
         <GiftShelf gifts={gifts.gifts} participants={participants} onRefresh={gifts.refresh} onClose={() => setGiftView(null)} />
       )}
-      {recipient && <CardComposer roomId={room.id} recipient={recipient} onClose={() => setRecipientId(null)} />}
+      {recipient && <CardComposer key={composeKey} roomId={room.id} recipient={recipient} onClose={() => setRecipientId(null)} />}
       {tree.editor}
       {readingCards && <CardInbox roomId={room.id} participants={participants} onClose={() => setReadingCards(false)} />}
 
