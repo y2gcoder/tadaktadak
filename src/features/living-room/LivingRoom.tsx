@@ -1,13 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { ROOM_PARTICIPANT_LIMIT } from "../../../shared/rooms";
-import winterRoom from "./assets/winter-room.png";
-import extendedRoom from "./assets/winter-room-extended.png";
-import { Hero, type HeroTint } from "./game/Hero";
-import { LowerFloor } from "./game/LowerFloor";
+import { Hero, STOCKING_TINTS } from "./game/Hero";
 import {
-  camera, createRoomMap, facingTarget, mapSize, step, TILE, VIEW, type Direction, type Hero as HeroState, type Target,
+  camera, createRoomMap, facingTarget, MAP_SIZE, SPAWN, step, TILE, VIEW, type Direction, type Rect, type Target,
 } from "./game/room-map";
-import { RoomAmbience, useRoomMotion } from "./RoomAmbience";
+import { RoomTiles, SLOTS, type MapStocking } from "./game/RoomTiles";
+import { useRoomMotion } from "./useRoomMotion";
 import "./living-room.css";
 
 const objects = {
@@ -49,9 +47,6 @@ export type LivingRoomProps = {
 
 export type RoomAction = { label: string; onSelect: () => void };
 
-const stockingColors = ["rose", "teal", "gold", "plum"] as const satisfies readonly HeroTint[];
-const ORIGINAL_MANTEL_SLOTS = 4;
-const MANTEL_EXTENSION = 42;
 // 한 칸 걷는 시간. 누르고 있으면 이 간격으로 계속 걷는다.
 const STEP_MS = 150;
 
@@ -61,28 +56,35 @@ const PAD: ReadonlyArray<readonly [Direction, string]> = [
   ["right", "오른쪽으로 걷기"],
   ["down", "아래로 걷기"],
 ];
+// 방향키는 key로, WASD는 한글 입력 상태에서도 같은 자리의 키가 되도록 code로 읽는다.
 const KEY_DIRECTIONS: Readonly<Record<string, Direction>> = {
   ArrowUp: "up",
   ArrowDown: "down",
   ArrowLeft: "left",
   ArrowRight: "right",
+  KeyW: "up",
+  KeyS: "down",
+  KeyA: "left",
+  KeyD: "right",
 };
+const directionOf = (event: KeyboardEvent) => KEY_DIRECTIONS[event.key] ?? KEY_DIRECTIONS[event.code];
 
 // 대화창이나 열린 화면(모두 <dialog>)이 떠 있는 동안에는 걷지 않는다.
 const dialogOpen = () => document.querySelector("dialog[open]") !== null;
+// 글을 쓰는 칸에서는 키를 가로채지 않는다.
+const isTextEntry = (element: Element | null) =>
+  element instanceof HTMLElement && (element.isContentEditable || element.closest("input, textarea, select") !== null);
+// 초점이 버튼·링크에 있으면 Space·Enter는 그 버튼을 누른다(살펴보기 버튼이면 그 버튼이 한 번만 연다).
+const isActivatable = (element: Element | null) => element?.closest("button, a[href], summary, [role='button'], [role='link']") != null;
 
-type Walker = { sceneHeight: number; hero: HeroState; stride: number };
-
-function fitMantelNames(mantel: HTMLElement) {
-  for (const label of mantel.querySelectorAll<HTMLElement>(".winter-room__stocking-name")) {
-    const { lineHeight, paddingTop, paddingBottom } = getComputedStyle(label);
-    const maxHeight = 3 * parseFloat(lineHeight) + parseFloat(paddingTop) + parseFloat(paddingBottom);
-    label.style.removeProperty("--stocking-name-width");
-    for (const width of [1.125, 1.25, 1.5, 2, 3, 4, 6, 8]) {
-      if (label.scrollWidth <= label.clientWidth && label.clientHeight <= maxHeight) break;
-      label.style.setProperty("--stocking-name-width", String(width));
-    }
-  }
+// 지도 픽셀 사각형을 지도 층 안의 비율 자리로.
+function slotStyle({ x, y, width, height }: Rect): CSSProperties {
+  return {
+    left: `${(x / MAP_SIZE.width) * 100}%`,
+    top: `${(y / MAP_SIZE.height) * 100}%`,
+    width: `${(width / MAP_SIZE.width) * 100}%`,
+    height: `${(height / MAP_SIZE.height) * 100}%`,
+  };
 }
 
 export function LivingRoom({
@@ -106,30 +108,28 @@ export function LivingRoom({
   const dialogTitleId = useId();
   const dialogDescriptionId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  const mantel = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const motion = useRoomMotion();
-  const expanded = participants.length > ORIGINAL_MANTEL_SLOTS;
-  const mantelCount = Math.min(participants.length, expanded ? ROOM_PARTICIPANT_LIMIT : ORIGINAL_MANTEL_SLOTS);
-  const mantelParticipants = participants.slice(0, mantelCount);
-  const mantelLabels = JSON.stringify(mantelParticipants.map(({ id, name }) => [id, name]));
-  const extension = expanded ? MANTEL_EXTENSION : 0;
-  const map = useMemo(() => createRoomMap(mantelCount), [mantelCount]);
-  const { width: mapWidth, height: mapHeight } = mapSize(map);
-  const [walker, setWalker] = useState<Walker>({ sceneHeight: map.sceneHeight, hero: map.spawn, stride: 0 });
-  // 양말이 5개를 넘어 지도가 바뀌면 현관 매트에서 다시 시작한다.
-  const current = walker.sceneHeight === map.sceneHeight ? walker : { sceneHeight: map.sceneHeight, hero: map.spawn, stride: 0 };
-  const latest = useRef({ map, walker: current, reduced: motion.reduced });
-  latest.current = { map, walker: current, reduced: motion.reduced };
+  // 방 정원이 6명이라 모든 참여자의 양말이 선반에 걸린다.
+  const mantelParticipants = participants.slice(0, ROOM_PARTICIPANT_LIMIT);
+  const stockingCount = mantelParticipants.length;
+  const myIndex = mantelParticipants.findIndex(({ id }) => id === currentParticipantId);
+  const stockings = useMemo(
+    () => Array.from({ length: stockingCount }, (_, index): MapStocking => ({ tint: STOCKING_TINTS[index]!, own: index === myIndex })),
+    [stockingCount, myIndex],
+  );
+  const map = useMemo(() => createRoomMap(stockingCount), [stockingCount]);
+  const [walker, setWalker] = useState({ hero: SPAWN, stride: 0 });
+  const latest = useRef({ map, walker, reduced: motion.reduced, target: null as Target | null });
   const [walking, setWalking] = useState(false);
   const walkTimer = useRef(0);
   const held = useRef<{ direction: Direction; timer: number } | null>(null);
   const pointerPressed = useRef(false);
-  const { hero } = current;
-  const view = camera(hero, map);
+  const { hero } = walker;
+  const view = camera(hero);
   const target = facingTarget(hero, map);
+  latest.current = { map, walker, reduced: motion.reduced, target };
   const targetName = target ? nameOf(target) : null;
-  const myIndex = participants.findIndex(({ id }) => id === currentParticipantId);
   const selectedParticipant = selection && "participantId" in selection
     ? participants.find(({ id }) => id === selection.participantId)
     : undefined;
@@ -148,21 +148,8 @@ export function LivingRoom({
   const hasDetails = Boolean(details);
   const treeAction = selection && "object" in selection && selection.object === "tree" ? onDecorateTree : undefined;
   const giftActions = selection && "object" in selection && selection.object === "gifts" ? gifts?.actions ?? [] : [];
-
-  useLayoutEffect(() => {
-    const group = mantel.current;
-    const scene = group?.parentElement;
-    if (!expanded || !group || !scene) return;
-    const fit = () => fitMantelNames(group);
-    fit();
-    const resize = new ResizeObserver(fit);
-    resize.observe(scene);
-    document.fonts.addEventListener("loadingdone", fit);
-    return () => {
-      resize.disconnect();
-      document.fonts.removeEventListener("loadingdone", fit);
-    };
-  }, [expanded, mantelLabels]);
+  const interactRef = useRef(interact);
+  interactRef.current = interact;
 
   useLayoutEffect(() => {
     const panel = dialog.current;
@@ -171,10 +158,39 @@ export function LivingRoom({
     if (!hasDetails && panel.open) panel.close();
   }, [selection, hasDetails]);
 
+  // 키보드는 페이지 어디서나 받는다(먼저 누를 필요 없음). 방향키·WASD는 걷기, Space·Enter는 A(살펴보기)다.
+  // 대화창이 열려 있거나 글 칸에 초점이 있으면 가로채지 않고, Esc(B)는 열린 대화창이 스스로 닫는다.
   useEffect(() => {
+    function keyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (dialogOpen() || isTextEntry(document.activeElement)) return;
+      const direction = directionOf(event);
+      if (direction) {
+        event.preventDefault();
+        if (!event.repeat) press(direction);
+        return;
+      }
+      if (event.key === "Escape") {
+        release();
+        return;
+      }
+      if (event.key !== " " && event.key !== "Enter") return;
+      if (isActivatable(document.activeElement)) return;
+      event.preventDefault();
+      const { target } = latest.current;
+      if (!event.repeat && target) interactRef.current(target);
+    }
+    function keyUp(event: KeyboardEvent) {
+      const direction = directionOf(event);
+      if (direction) release(direction);
+    }
     const stop = () => release();
+    addEventListener("keydown", keyDown);
+    addEventListener("keyup", keyUp);
     addEventListener("blur", stop);
     return () => {
+      removeEventListener("keydown", keyDown);
+      removeEventListener("keyup", keyUp);
       removeEventListener("blur", stop);
       stop();
       window.clearTimeout(walkTimer.current);
@@ -195,16 +211,14 @@ export function LivingRoom({
     return objects[target.object].title;
   }
 
-  function openStocking(participant: LivingRoomParticipant) {
-    if (participant.id !== currentParticipantId && onWriteCard) onWriteCard(participant.id);
-    else setSelection({ participantId: participant.id });
-  }
-
   // 캐릭터가 마주 본 물건의 대화창이나 화면을 연다.
   function interact(target: Target) {
+    release();
     if (target.kind === "stocking") {
       const participant = mantelParticipants[target.slot];
-      if (participant) openStocking(participant);
+      if (!participant) return;
+      if (participant.id !== currentParticipantId && onWriteCard) onWriteCard(participant.id);
+      else setSelection({ participantId: participant.id });
       return;
     }
     if (target.object === "photo") onOpenPhoto?.();
@@ -220,7 +234,7 @@ export function LivingRoom({
     const next = step(walker.hero, direction, map);
     if (next === walker.hero) return;
     const moved = next.x !== walker.hero.x || next.y !== walker.hero.y;
-    const updated = { sceneHeight: map.sceneHeight, hero: next, stride: walker.stride + (moved ? 1 : 0) };
+    const updated = { hero: next, stride: walker.stride + (moved ? 1 : 0) };
     latest.current = { ...latest.current, walker: updated };
     setWalker(updated);
     if (!moved || reduced) return;
@@ -241,72 +255,8 @@ export function LivingRoom({
     held.current = null;
   }
 
-  // 그림 속 물건과 양말은 보이기만 하고 누를 수 없다. 여는 것은 캐릭터가 앞에 서서 A를 누를 때뿐이다.
-  function renderObject(object: RoomObject) {
-    return (
-      <span className={`winter-room__object winter-room__object--${object}`} aria-hidden="true">
-        <span className="winter-room__object-label">{object === "gifts" && gifts ? gifts.label : objects[object].title}</span>
-      </span>
-    );
-  }
-
-  function renderStockingContent(participant: LivingRoomParticipant) {
-    return (
-      <>
-        <span className="winter-room__stocking-sprite" aria-hidden="true" />
-        <span className="winter-room__stocking-name">{participant.name}</span>
-        {participant.id === currentParticipantId && <span className="winter-room__stocking-owner" aria-hidden="true">나</span>}
-      </>
-    );
-  }
-
-  function renderMantelStocking(participant: LivingRoomParticipant, index: number) {
-    return (
-      <span
-        key={participant.id}
-        className="winter-room__stocking"
-        data-color={stockingColors[index % stockingColors.length]}
-        data-own={participant.id === currentParticipantId}
-        style={expanded ? { gridColumn: index + 1 } : undefined}
-      >
-        {renderStockingContent(participant)}
-      </span>
-    );
-  }
-
-  // 선반에 걸지 못한 7번째부터의 양말은 지도 밖 목록이라 지금처럼 눌러서 연다.
-  function renderMoreStocking(participant: LivingRoomParticipant, index: number) {
-    return (
-      <button
-        key={participant.id}
-        className="winter-room__stocking"
-        type="button"
-        data-color={stockingColors[index % stockingColors.length]}
-        data-own={participant.id === currentParticipantId}
-        aria-label={stockingName(participant)}
-        aria-haspopup="dialog"
-        onClick={() => openStocking(participant)}
-      >
-        {renderStockingContent(participant)}
-      </button>
-    );
-  }
-
   return (
-    <section
-      className="winter-room"
-      aria-labelledby={titleId}
-      onKeyDown={(event) => {
-        const direction = KEY_DIRECTIONS[event.key];
-        if (!direction || dialogOpen()) return;
-        event.preventDefault();
-        if (!event.repeat) press(direction);
-      }}
-      onKeyUp={(event) => {
-        const direction = KEY_DIRECTIONS[event.key];
-        if (direction) release(direction);
-      }}
-    >
+    <section className="winter-room" aria-labelledby={titleId}>
       <div className="winter-room__frame">
         <header className="winter-room__header">
           <p className="winter-room__brand">타닥타닥</p>
@@ -317,52 +267,38 @@ export function LivingRoom({
           {menu}
         </header>
 
-        {/* 화면은 지도의 VIEW만큼을 보여 주고, 지도는 캐릭터를 따라 칸 단위로 움직인다. */}
+        {/* 화면은 지도의 10×9칸만큼을 보여 주고, 지도는 캐릭터를 따라 칸 단위로 움직인다. 그림 속 물건은 누를 수 없다. */}
         <div className="winter-room__viewport" data-instant={motion.reduced || undefined}>
           <div
             className="winter-room__map"
             style={{
-              aspectRatio: `${mapWidth} / ${mapHeight}`,
-              inlineSize: `${(mapWidth / VIEW.width) * 100}%`,
-              transform: `translate(${(-view.x / mapWidth) * 100}%, ${(-view.y / mapHeight) * 100}%)`,
+              inlineSize: `${(MAP_SIZE.width / VIEW.width) * 100}%`,
+              transform: `translate(${(-view.x / MAP_SIZE.width) * 100}%, ${(-view.y / MAP_SIZE.height) * 100}%)`,
             }}
           >
-            <div className="winter-room__scene" data-motion={motion.paused ? "paused" : "running"}
-              data-staggered-stockings={expanded ? mantelCount : undefined}>
-              <img src={expanded ? extendedRoom : winterRoom} alt="" width="128" height={144 + extension} />
-              <RoomAmbience extension={extension} />
-              {treeDecorations}
-              {giftBoxes}
-              {renderObject("window")}
-              {photoFrame}
-              {renderObject("tree")}
-              {participants.length > 0 && (
-                <div ref={mantel} className="winter-room__mantel" aria-hidden="true">
-                  {mantelParticipants.map(renderMantelStocking)}
-                </div>
-              )}
-              {renderObject("fireplace")}
-              {renderObject("gifts")}
-            </div>
-            <div className="winter-room__floor-layer" style={{ insetBlockStart: `${(map.sceneHeight / mapHeight) * 100}%` }}>
-              <LowerFloor map={map} />
-            </div>
+            <RoomTiles stockings={stockings} motion={motion.paused ? "paused" : "running"} />
+            <div className="winter-room__slot winter-room__slot--photo" style={slotStyle(SLOTS.photo)}>{photoFrame}</div>
+            <div className="winter-room__slot" style={slotStyle(SLOTS.decorations)}>{treeDecorations}</div>
+            <div className="winter-room__slot" style={slotStyle(SLOTS.gifts)}>{giftBoxes}</div>
             <div
               className="winter-room__hero"
+              data-tile={`${hero.x},${hero.y}`}
+              data-facing={hero.facing}
               style={{
-                inlineSize: `${(TILE / mapWidth) * 100}%`,
-                blockSize: `${(12 / mapHeight) * 100}%`,
-                transform: `translate(${hero.x * 100}%, ${((hero.y * TILE - 4) / 12) * 100}%)`,
+                inlineSize: `${(TILE / MAP_SIZE.width) * 100}%`,
+                blockSize: `${((TILE * 1.5) / MAP_SIZE.height) * 100}%`,
+                transform: `translate(${hero.x * 100}%, ${((hero.y * TILE - TILE / 2) / (TILE * 1.5)) * 100}%)`,
               }}
             >
-              <Hero
-                facing={hero.facing}
-                walking={walking}
-                stride={current.stride}
-                tint={stockingColors[Math.max(0, myIndex) % stockingColors.length]!}
-              />
+              <Hero facing={hero.facing} walking={walking} stride={walker.stride} tint={STOCKING_TINTS[Math.max(0, myIndex)]!} />
             </div>
           </div>
+          {targetName && (
+            <p className="winter-room__textbox" aria-hidden="true">
+              <span className="winter-room__textbox-name">{targetName}</span>
+              <span className="winter-room__textbox-key">A</span>
+            </p>
+          )}
         </div>
 
         <div className="winter-room__controls">
@@ -376,7 +312,7 @@ export function LivingRoom({
                 tabIndex={-1}
                 onPointerDown={(event) => {
                   if (!event.isPrimary || event.button !== 0) return;
-                  // 누르는 동안 초점을 옮기지 않고(살펴보기 버튼에 그대로 둔다) 손을 뗄 때까지 걷는다.
+                  // 누르는 동안 초점을 옮기지 않고 손을 뗄 때까지 걷는다.
                   event.preventDefault();
                   event.currentTarget.setPointerCapture(event.pointerId);
                   pointerPressed.current = true;
@@ -399,24 +335,17 @@ export function LivingRoom({
           <button
             type="button"
             className="winter-room__examine"
-            aria-label={targetName ? `살펴보기: ${targetName}` : "살펴보기"}
             onClick={(event) => {
               // 터치로 눌러도 초점을 여기에 두어, 연 대화창과 화면이 닫히면 이 버튼으로 돌아온다.
               event.currentTarget.focus({ preventScroll: true });
               if (target) interact(target);
             }}
           >
-            <span className="winter-room__examine-key" aria-hidden="true">A</span>
-            <span className="winter-room__examine-caption" aria-hidden="true">살펴보기</span>
+            <span className="winter-room__examine-key">A</span>
+            <span className="winter-room__examine-caption">살펴보기{targetName ? ` · ${targetName}` : ""}</span>
           </button>
           <p className="visually-hidden" aria-live="polite">{targetName ? `${targetName} 앞` : ""}</p>
         </div>
-
-        {participants.length > mantelCount && (
-          <div className="winter-room__more-stockings" role="group" aria-label="더 걸린 양말">
-            {participants.slice(mantelCount).map((participant, index) => renderMoreStocking(participant, mantelCount + index))}
-          </div>
-        )}
 
         <div className="winter-room__footer">
           <p className="winter-room__hint">{hint}</p>

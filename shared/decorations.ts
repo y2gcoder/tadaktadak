@@ -47,6 +47,8 @@ export function isDecorationVersion(value: unknown): value is number {
 
 // 트리의 초록 부분(별 아래 꼭짓점 x=100, y=38에서 아래로 넓어지는 삼각형) 안쪽. 장식 가운데가 가장자리에서 2px쯤 들어와야 한다.
 export const TREE_BOUNDS = { apexX: 100, topY: 43, bottomY: 100 } as const;
+// 트리 위 모든 장식 자리를 담는 사각형. 거실 지도는 이 영역을 그대로 옮겨 트리 위에 장식을 그린다.
+export const TREE_AREA = { x: 76, y: 36, width: 48, height: 66 } as const;
 
 export function treeHalfWidth(y: number): number {
   return Math.floor((2 * y - 86) / 5);
