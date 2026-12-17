@@ -80,19 +80,36 @@ function backWall(): Pixel[] {
   return pixels;
 }
 
-// 앞쪽 벽(맨 아래 줄)은 위에서 본 벽 윗면만 보인다. 문 자리에는 문설주, 문턱, 닫힌 문의 윗면을 그리고 안쪽에 매트를 깐다.
+// 닫힌 두 짝 문(32×16): 문틀 기둥 사이에 판자 두 짝(짝마다 위아래 판 두 장)과 가운데 손잡이 둘, 두 짝에 걸친 리스.
+// 문턱 틈(s)으로 찬 바깥빛이 샌다. o: 윤곽, F·f: 문틀, h·D·d: 문짝(밝은 가장자리·면·그늘), G·g: 리스 잎, r·R: 리본, K: 손잡이.
+const DOOR = [
+  "oooooooooooooooooooooooooooooooo",
+  "oFssssssssssssssssssssssssssssFo",
+  "oFhDDDDDDDDDDDgGGgDDDDDDDDDDDdFo",
+  "oFhDddddDdddgHGggGGgdddDddddDdFo",
+  "oFhDdDDhDdDgHgDdhDgGgDhDdDDhDdFo",
+  "oFhDdDDhDdDgGDDdhDDGgDhDdDDhDdFo",
+  "oFhDdDDhDdDgGgDdhDgGgDhDdDDhDdFo",
+  "oFhDdDDhDdDDgGGrrGGgDDhDdDDhDdFo",
+  "oFhDdDDhDdDDhDrRRrDdDDhDdDDhDdFo",
+  "oFhDdDDhDdDDhDrdhrDdDDhDdDDhDdFo",
+  "oFhDdDDhDdDDhDKdhKDdDDhDdDDhDdFo",
+  "oFhDdDDhDdDDhDDdhDDdDDhDdDDhDdFo",
+  "oFhDdDDhDdDDhDDdhDDdDDhDdDDhDdFo",
+  "oFhDdhhhDdhhhDDdhDDdhhhDdhhhDdFo",
+  "oFhDDDDDDDDDDDDdhDDDDDDDDDDDDdFo",
+  "oFddddddddddddddddddddddddddddFo",
+];
+// 앞쪽 벽(맨 아래 줄)은 위에서 본 벽 윗면만 보인다. 문 자리에는 닫힌 문(DOOR)을 세워 그리고 안쪽에 매트를 깐다.
 function frontWall(): Pixel[] {
   const [doorX, , doorWidth] = px(FIXTURES.door);
   const top = FRONT_TOP;
   const pixels: Pixel[] = [
     [0, top, WIDTH, 1, WALL.lip], [0, top + 1, WIDTH, 7, WALL.cap], [0, top + 8, WIDTH, TILE - 8, INK],
-    // 문 자리: 어두운 나무 문턱 너머로 밤의 눈 쌓인 바깥이 보인다. 벽이 끊긴 면은 왼쪽이 어둡고 오른쪽이 밝다.
-    [doorX, top, doorWidth, 8, NIGHT.deep],
-    [doorX, top, doorWidth, 1, WOOD.mid], [doorX, top + 1, doorWidth, 1, WOOD.deep], [doorX, top + 2, doorWidth, 1, INK],
-    [doorX + 3, top + 6, doorWidth - 6, 2, NIGHT.tree], [doorX + 6, top + 5, doorWidth - 12, 1, NIGHT.tree],
-    [doorX + 8, top + 5, doorWidth - 18, 1, NIGHT.drift], [doorX + 4, top + 6, doorWidth - 8, 1, NIGHT.drift],
-    [doorX + 7, top + 3, 1, 1, NIGHT.snow], [doorX + 21, top + 4, 1, 1, NIGHT.snow], [doorX + 14, top + 3, 1, 1, NIGHT.drift],
-    [doorX - 2, top - 1, 2, 9, INK], [doorX + doorWidth, top - 1, 2, 9, WALL.lip], [doorX + doorWidth, top - 1, 2, 1, WOOD.dark],
+    ...sprite(DOOR, {
+      o: INK, F: WOOD.deep, s: NIGHT.drift, H: GREEN.hi, h: WOOD.light, D: WOOD.mid, d: WOOD.dark,
+      G: GREEN.light, g: GREEN.dark, r: ROSE.light, R: ROSE.hi, K: GOLD.mid,
+    }, doorX, top),
   ];
   // 현관 매트: 평평하게 짠 천(가로 줄무늬), 앞 가장자리 1픽셀 두께.
   const matX = doorX + 2;
