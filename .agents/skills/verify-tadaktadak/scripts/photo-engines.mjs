@@ -28,7 +28,7 @@ const examineButton = (page) => button(page, examineName("액자"));
 const driver = (page, input = INPUT.get(page)) => (input === "touch" ? touchDriver(page) : keyboardDriver(page));
 async function openFrame(page, input = INPUT.get(page)) {
   if (input === "keyboard") {
-    await page.locator(".winter-room__motion").focus();
+    await page.locator(".winter-room__goto").focus();
     await page.keyboard.press("Shift+Tab");
     assert.equal(await page.locator(".winter-room__examine").evaluate((node) => node === document.activeElement), true, "Tab으로 A에 초점");
   }
