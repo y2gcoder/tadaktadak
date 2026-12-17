@@ -319,6 +319,31 @@ async function touchJourney(engineName, browser, viewport, room, tag) {
       check(`${tag} 터치: 붙잡기를 잃고 패드 밖에서 뗀 누르기 다음 포인터 없는 click은 한 칸 걷고, 패드 위에서 떼면 그 click으로 더 걷지 않음`,
         lost.offPad.pressed === 1 && lost.offPad.assistive === 1 && lost.onPad.pressed === 1 && lost.onPad.assistive === 1, lost);
 
+      // 붙잡기를 잃고 브라우저 밖에서 뗀 누르기(pointerup이 오지 않음): 창이 초점을 잃거나 화면이 바뀌면 그 누르기를 잊어,
+      // 다음 포인터 없는 click은 한 칸을 걷는다.
+      await walkTo(touch, map, { x: 1, y: 3, facing: "right" });
+      const forgotten = await pad.evaluate(async (b, init) => {
+        const x = () => Number(document.querySelector(".winter-room__hero").dataset.tile.split(",")[0]);
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const press = async (away) => {
+          const start = x();
+          b.dispatchEvent(new PointerEvent("pointerdown", init));
+          b.dispatchEvent(new PointerEvent("lostpointercapture", { ...init, buttons: 0 }));
+          away();
+          await wait(400);
+          const pressed = x() - start;
+          b.click();
+          await wait(400);
+          return { pressed, assistive: x() - start - pressed };
+        };
+        return {
+          blur: await press(() => { dispatchEvent(new FocusEvent("blur")); dispatchEvent(new FocusEvent("focus")); }),
+          hidden: await press(() => document.dispatchEvent(new Event("visibilitychange"))),
+        };
+      }, init);
+      check(`${tag} 터치: 붙잡기를 잃고 pointerup 없이 창이 초점을 잃거나 화면이 바뀐 누르기 다음 포인터 없는 click은 한 칸 걸음`,
+        Object.values(forgotten).every((r) => r.pressed === 1 && r.assistive === 1), forgotten);
+
       // 휴대폰에서 길게 눌러도 글자가 골라지지 않고(-webkit-user-select) 패드는 스크롤·확대를 가로채지 않음(touch-action).
       // -webkit-touch-callout은 iOS에서만 읽는 속성이라 이 엔진들의 계산된 스타일에는 없다. 내보낸 CSS에 선언됐는지만 본다.
       const styles = await page.evaluate(async () => {
@@ -690,6 +715,34 @@ async function keyboardJourney(engineName, browser, viewport, room, tag) {
       await noDialog(page);
       check(`${tag} 키보드 길게: Enter를 누르고 있는 중 창이 초점을 잃었다 돌아와도 자동 반복이 트리 대화창의 장식 달기를 누르지 않음`,
         opened && still && editor === 0, { opened, still, editor });
+    }
+    // Enter를 누른 채로 연 창을 Esc로 닫고, Enter를 떼기 전에 A 버튼에서 Space로 다시 열어도 Enter의 자동 반복은 막힌 채로 남는다.
+    {
+      await walkTo(keyboardDriver(page), map, spotOf(map, "tree"));
+      await page.evaluate(() => document.activeElement?.blur());
+      const posted = [];
+      const onRequest = (r) => { if (r.method() !== "GET" && r.url().includes("/api/")) posted.push(r.url()); };
+      page.on("request", onRequest);
+      await page.keyboard.down("Enter");
+      const opened = await page.getByRole("dialog", { name: "트리", exact: true }).waitFor({ timeout: 3000 }).then(() => true, () => false);
+      await page.keyboard.press("Escape");
+      await noDialog(page);
+      const focus = await focused(page);
+      await page.keyboard.press(" ");
+      const reopened = await page.getByRole("dialog", { name: "트리", exact: true }).waitFor({ timeout: 3000 }).then(() => true, () => false);
+      for (let i = 0; i < 8; i++) {
+        await page.keyboard.down("Enter");
+        await page.waitForTimeout(35);
+      }
+      await page.keyboard.up("Enter");
+      await page.waitForTimeout(300);
+      page.off("request", onRequest);
+      const editor = await page.locator("dialog.tree-editor[open]").count();
+      const still = await page.getByRole("dialog", { name: "트리", exact: true }).isVisible();
+      for (let i = 0; i < 3 && await page.locator("dialog[open]").count(); i++) await page.keyboard.press("Escape");
+      await noDialog(page);
+      check(`${tag} 키보드 길게: Enter로 연 트리 창을 Esc로 닫고 Enter를 누른 채 A에서 Space로 다시 열어도 Enter 자동 반복이 장식 달기를 누르지 않음`,
+        opened && /^BUTTON:A ?살펴보기/.test(focus) && reopened && still && editor === 0 && posted.length === 0, { opened, focus, reopened, still, editor, posted: posted.length });
     }
     // 초점이 없을 때(페이지가 받음) Space·Enter로 연 대화창이나 화면을 닫으면 초점은 A 버튼으로 돌아오고, 다음 Tab은 A 다음으로 간다.
     {
