@@ -606,37 +606,50 @@ function sideTable(): Pixel[] {
   ];
 }
 
-// 장작 바구니: 엮은 바구니(테두리 윗면, 엮음 앞면) 위로 장작 마구리가 쌓여 있다.
-const LOG_END = [
-  ".oooo.",
-  "ohhhlo",
-  "ohccld",
-  "ohccld",
-  "olllld",
-  ".oddd.",
+// 장작 바구니(32×30): 엮은 바구니(앞 테두리 윗면, 엮음 몸통) 위로 쪼갠 장작이 쌓여 있다.
+// 이쪽을 보는 마구리는 굵기가 제각각이고, 둘은 길게 누웠으며, 하나는 쪼갠 채 세워 두었다.
+// o: 윤곽, B·b·k: 껍질(밝은·면·어두운), P: 밝은 단면, r: 나이테·심, W·w·m·d·e: 바구니 엮음(밝은 쪽부터).
+const LOG_BASKET = [
+  "................................",
+  "................................",
+  "....oooooooooooooooooooooo......",
+  "...oBBBBBBBBBBBBBBBBBBBPPBo.....",
+  "...obooooobbkbbbbbbkbbPrrPo.....",
+  "...ooBBBBBobbbbkbbbboooooro.....",
+  "...oBBPPPBkobbooobkboBBBooo.....",
+  "..oBBPrrrPkkooBBBookoPPPBBoo....",
+  "..oBPrPPPrPkoBPPPkoooPPPPkko....",
+  "..oBPrPrPrPoBPrPrPkoorrrPPkoo...",
+  "..oBPrPPPrPoBPPrPPkooPPrrPPko...",
+  "..oBBPrrrPkoBPrPrPkooPPPrPPko...",
+  "...okkPPPkkookPPPko.orPPrPPko...",
+  "...oooooooooooooooo.ooooooooo...",
+  "..oBrrBBBBBBBBBBBBo.............",
+  "..oPPPPbbbkbbbbbbko.............",
+  "..orrBrbbbbbbkbbbbo.............",
+  "..okPPkkkkkkkkkkkko.............",
+  "oooooooooooooooooooooooooooooooo",
+  "oWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo",
+  "owwwwwwwwwwwwwwwwwwwwwwwwwwwwwwo",
+  "owwwdwwwdwwwdwwwdwwwdwwwdwwwdweo",
+  "ommmemmmemmmemmmemmmemmmemmmemeo",
+  "owdwwwdwwwdwwwdwwwdwwwdwwwdwwwdo",
+  "omemmmemmmemmmemmmemmmemmmemmmeo",
+  "owwwdwwwdwwwdwwwdwwwdwwwdwwwdwwo",
+  "ommmemmmemmmemmmemmmemmmemmmemmo",
+  "oeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeo",
+  ".oooooooooooooooooooooooooooooo.",
+  "................................",
 ];
 function logs(): Pixel[] {
-  const [x, y, width] = px(FIXTURES.logs);
-  const left = x + 2;
-  const basket = width - 4;
-  const pixels: Pixel[] = [
-    castShadow(left, y + 1, basket, 14),
-    ...outline(left, y + 1, basket, 13),
-    [left, y + 1, basket, 1, WICKER.hi], [left + 1, y + 2, basket - 2, 2, WICKER.deep],
+  const [x, y] = px(FIXTURES.logs);
+  return [
+    castShadow(x + 1, y + 4, 30, 11),
+    ...sprite(LOG_BASKET, {
+      o: INK, B: WOOD.light, b: WOOD.mid, k: WOOD.dark, P: WOOD.hi, r: WOOD.mid,
+      W: WICKER.hi, w: WICKER.light, m: WICKER.mid, d: WICKER.dark, e: WICKER.deep,
+    }, x, y - 14),
   ];
-  for (const [dx, dy] of [[3, -4], [10, -4], [17, -4], [6, -9], [14, -9], [10, -14]] as const) {
-    pixels.push(...sprite(LOG_END, { o: INK, h: WICKER.hi, l: WOOD.hi, c: WOOD.light, d: WOOD.dark }, left + dx, y + dy));
-  }
-  pixels.push([left, y + 4, basket, 2, WICKER.light], [left, y + 4, basket, 1, WICKER.hi]);
-  for (let row = 0; row < 3; row++) {
-    for (let bx = 0; bx < basket; bx += 2) pixels.push([left + bx, y + 6 + row * 2, 2, 2, (bx / 2 + row) % 2 ? WICKER.dark : WICKER.mid]);
-  }
-  pixels.push(
-    [left, y + 12, basket, 2, WICKER.deep], [left, y + 12, basket, 1, WICKER.dark],
-    [left + basket - 1, y + 4, 1, 10, WICKER.deep],
-    [left - 2, y + 5, 2, 2, INK], [left + basket, y + 5, 2, 2, INK],
-  );
-  return pixels;
 }
 
 export const BACKDROP: readonly Pixel[] = [
