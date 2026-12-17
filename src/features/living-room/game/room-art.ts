@@ -601,8 +601,9 @@ function sideTable(): Pixel[] {
   ];
 }
 
-// 장작 바구니(32×30): 엮은 바구니(앞 테두리 윗면, 엮음 몸통) 위로 쪼갠 장작이 쌓여 있다.
+// 장작 바구니(32×30): 낮은 엮은 바구니(테두리 윗면, 엮음 몸통) 위로 쪼갠 장작이 세 단으로 쌓여 있다.
 // 이쪽을 보는 마구리는 굵기가 제각각이고, 둘은 길게 누웠으며, 하나는 쪼갠 채 세워 두었다.
+// 맨 앞 단(길게 누운 굵은 장작과 가는 장작)은 바구니 테두리 위에 온전히 올라 있어 테두리에 가리지 않는다.
 // o: 윤곽, B·b·k: 껍질(밝은·면·어두운), P: 밝은 단면, r: 나이테·심, W·w·m·d·e: 바구니 엮음(밝은 쪽부터).
 const LOG_BASKET = [
   "................................",
@@ -618,20 +619,20 @@ const LOG_BASKET = [
   "..oBPrPPPrPoBPPrPPkooPPrrPPko...",
   "..oBBPrrrPkoBPrPrPkooPPPrPPko...",
   "...okkPPPkkookPPPko.orPPrPPko...",
-  "...oooooooooooooooo.ooooooooo...",
-  "..oBrrBBBBBBBBBBBBo.............",
-  "..oPPPPbbbkbbbbbbko.............",
-  "..orrBrbbbbbbkbbbbo.............",
-  "..okPPkkkkkkkkkkkko.............",
+  "...oooooooooooooooooooooooooo...",
+  "..oBPPBkBBBBBBBBBBBBBooo........",
+  ".oBPrrPkbbkbbbbbbkbbboooooo.....",
+  ".oPrPPrPbbbbbkbbbbbbkoooBBBo....",
+  ".oPrPPrPbkbbbbbbkbbbbooBBPkko...",
+  ".okPrrPkbbbbkbbbbbbkbooBPrPko...",
+  "..okPPkkkkkkkkkkkkkkkooBkPkko...",
   "oooooooooooooooooooooooooooooooo",
   "oWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo",
-  "owwwwwwwwwwwwwwwwwwwwwwwwwwwwwwo",
   "owwwdwwwdwwwdwwwdwwwdwwwdwwwdweo",
   "ommmemmmemmmemmmemmmemmmemmmemeo",
   "owdwwwdwwwdwwwdwwwdwwwdwwwdwwwdo",
   "omemmmemmmemmmemmmemmmemmmemmmeo",
   "owwwdwwwdwwwdwwwdwwwdwwwdwwwdwwo",
-  "ommmemmmemmmemmmemmmemmmemmmemmo",
   "oeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeo",
   ".oooooooooooooooooooooooooooooo.",
   "................................",
