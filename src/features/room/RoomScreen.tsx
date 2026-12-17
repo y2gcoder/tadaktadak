@@ -13,7 +13,7 @@ import { GiftShelf } from "../gifts/GiftShelf";
 import { useGifts } from "../gifts/useGifts";
 import { LivingRoom } from "../living-room/LivingRoom";
 import { PhotoFrame } from "../photos/PhotoFrame";
-import { consumeFreshEntry } from "../reentry/fresh-entry";
+import { consumeFreshEntry, isFreshEntry } from "../reentry/fresh-entry";
 import { PersonalCodeCard } from "../reentry/PersonalCodeCard";
 import { ReentryForm } from "../reentry/ReentryForm";
 import { CopyCodeButton } from "./CopyCodeButton";
@@ -163,7 +163,8 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
   const [giftView, setGiftView] = useState<"compose" | "shelf" | null>(null);
   const [photoOpen, setPhotoOpen] = useState(false);
   const [panel, setPanel] = useState<RoomPanelKind | null>(null);
-  const [welcome, setWelcome] = useState<"open" | "dismissed" | null>(null);
+  // 첫 렌더부터 환영창 여부를 알아야 거실 조작 안내가 환영창보다 먼저 뜨지 않는다.
+  const [welcome, setWelcome] = useState<"open" | "dismissed" | null>(() => (isFreshEntry(room.id, me.id) ? "open" : null));
   const welcomeDescription = useId();
   const roomTitle = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
@@ -216,6 +217,7 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
         titleRef={roomTitle}
         titleAside={<RoomDoorLink />}
         onLeave={leaveRoom}
+        guideOnHold={welcome === "open"}
         menu={<RoomMenu participantCount={participants.length} onOpen={openPanel} />}
         hint={welcome === "dismissed" ? "트리 앞에 서서 A를 눌러 장식을 달아보세요." : undefined}
         participants={participants}

@@ -6,6 +6,7 @@ import {
   type Direction, type Rect, type RoomObject as MapObject, type Target,
 } from "./game/room-map";
 import { RoomTiles, SLOTS, type MapStocking } from "./game/RoomTiles";
+import { useControlsGuide } from "./useControlsGuide";
 import { useRoomMotion } from "./useRoomMotion";
 import "./living-room.css";
 
@@ -53,6 +54,8 @@ export type LivingRoomProps = {
   titleRef?: RefObject<HTMLHeadingElement | null>;
   menu?: ReactNode;
   hint?: string;
+  // 처음 입장 환영창이 떠 있는 동안에는 조작 안내를 미뤘다가 환영창을 닫으면 보여 준다.
+  guideOnHold?: boolean;
 };
 
 export type RoomAction = { label: string; onSelect: () => void };
@@ -115,12 +118,18 @@ export function LivingRoom({
   titleRef,
   menu,
   hint = "패드로 걷고, 물건 앞에서 A를 눌러 살펴보세요.",
+  guideOnHold = false,
 }: LivingRoomProps) {
   const titleId = useId();
   const dialogTitleId = useId();
   const dialogDescriptionId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const guideDialog = useRef<HTMLDialogElement>(null);
+  const guideTitleId = useId();
+  const guideDescriptionId = useId();
+  const guide = useControlsGuide();
+  const guideOpen = !guide.seen && !guideOnHold;
   const [selection, setSelection] = useState<Selection | null>(null);
   const motion = useRoomMotion();
   // 방 정원이 6명이라 모든 참여자의 양말이 선반에 걸린다.
@@ -178,6 +187,11 @@ export function LivingRoom({
     }
     if (!hasDetails && panel.open) panel.close();
   }, [selection, hasDetails]);
+
+  useLayoutEffect(() => {
+    const panel = guideDialog.current;
+    if (guideOpen && panel && !panel.open) panel.showModal();
+  }, [guideOpen]);
 
   // 키보드는 페이지 어디서나 받는다(먼저 누를 필요 없음). 방향키·WASD는 걷기, Space·Enter는 A(살펴보기)다.
   // 대화창이 열려 있거나 글 칸에 초점이 있으면 가로채지 않고, Esc(B)는 열린 대화창이 스스로 닫는다.
@@ -435,6 +449,32 @@ export function LivingRoom({
           </form>
         </div>
       </dialog>
+
+      {/* 처음 안내: 휴대폰에서는 패드와 A만 말하고, 키보드 안내는 마우스·트랙패드가 있는 기기에서만 보인다. */}
+      {guideOpen && (
+        <dialog
+          ref={guideDialog}
+          className="winter-room__dialog winter-room__guide"
+          aria-labelledby={guideTitleId}
+          aria-describedby={guideDescriptionId}
+          onClose={guide.dismiss}
+        >
+          <h2 id={guideTitleId}>거실 둘러보는 법</h2>
+          <div id={guideDescriptionId}>
+            <ul className="winter-room__guide-steps">
+              <li>화면 아래 방향 패드를 누르면 걸어요. 누르고 있으면 계속 걸어요.</li>
+              <li>물건 앞에 서서 A(살펴보기)를 누르면 살펴볼 수 있어요.</li>
+              <li>열린 창은 닫기를 눌러 닫아요.</li>
+            </ul>
+            <p className="winter-room__guide-keys">키보드로는 방향키나 WASD로 걷고, Space·Enter로 살펴보고, Esc로 닫아요.</p>
+          </div>
+          <div className="winter-room__dialog-actions">
+            <form method="dialog">
+              <button type="submit" className="winter-room__card-action">알겠어요</button>
+            </form>
+          </div>
+        </dialog>
+      )}
     </section>
   );
 }

@@ -440,3 +440,24 @@
 .winter-room__dialog-actions button:hover {
   box-shadow: inset 0 0 0 1px currentColor;
 }
+
+.winter-room__guide-steps {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+/* 키보드 안내는 마우스·트랙패드처럼 정밀한 포인터가 있는 기기에서만 보인다. 휴대폰 안내는 패드와 A가 전부다. */
+.winter-room__guide-keys {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .winter-room__guide-keys {
+    display: block;
+    margin-block-start: 0.75rem;
+    color: var(--room-muted);
+    font-size: 0.875rem;
+  }
+}
