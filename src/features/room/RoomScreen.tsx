@@ -33,6 +33,10 @@ export function RoomScreen({ roomId }: { roomId: string }) {
   const revision = useRef(0);
   // 방 상태를 지금 한 번 더 읽는다(다시 읽는 중이면 그 뒤에 한 번 더). 이 다시 읽기는 아래 revision 가드를 그대로 거친다.
   const pull = useRef(() => {});
+  // 내 색 저장 순번의 바닥. 이보다 낮은 순번(저장 전에 읽은 것)의 방 상태는 버린다. 같은 참여자의 다른 기기가 저장해도 순번이 오른다.
+  const colorFloor = useRef<{ participantId: string; revision: number } | null>(null);
+  // 방금 저장한 색. 그 순번 이상의 방 상태를 다시 읽을 때까지만 화면에 덧입힌다(저장 직후 옛 색으로 깜빡이지 않게).
+  const [savedColor, setSavedColor] = useState<{ participantId: string; color: HeroColor | null; revision: number } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -51,7 +55,9 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       try {
         const room = await api.getRoom(roomId, controller.signal);
         if (!active) return;
-        if (startedAt === revision.current) setLoad({ state: "ready", room });
+        const floor = colorFloor.current;
+        const stale = floor !== null && room.me.id === floor.participantId && room.me.colorRevision < floor.revision;
+        if (startedAt === revision.current && !stale) setLoad({ state: "ready", room });
         if (foregroundVisit && !foregroundPending && room.winter2026ReturnOpen) recordVisibleRoomVisit(roomId);
       } catch (error) {
         if (!active || startedAt !== revision.current) return;
@@ -133,20 +139,27 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       </main>
     );
   }
+  const shown = savedColor && savedColor.participantId === load.room.me.id && load.room.me.colorRevision < savedColor.revision
+    ? withColor(load.room, savedColor.participantId, savedColor.color)
+    : load.room;
   return (
     <RoomView
       key={load.room.me.id}
-      state={load.room}
+      state={shown}
       onRoomChange={(room) => {
         revision.current += 1;
         setLoad({ state: "ready", room });
       }}
-      onColorSaved={(participantId, color) => {
-        // 색 저장 응답의 방 상태(저장한 순간의 스냅샷)는 쓰지 않는다. 늦게 오면 내보내짐(404)이나 새 입장 코드·사진·참여자를
-        // 옛것으로 되돌릴 수 있어서다. 지금 보이는 방에 내 색만 바꾸고, 나머지는 곧바로 다시 읽어 서버에 맞춘다.
-        setLoad((current) => current.state === "ready" && current.room.me.id === participantId
-          ? { state: "ready", room: withColor(current.room, participantId, color) }
-          : current);
+      onColorSaved={(participantId, color, colorRevision) => {
+        // 저장 응답은 색과 순번뿐이다. 방 상태는 곧바로 다시 읽어 맞추고, 그 순번보다 옛 방 상태는 버린다.
+        // 늦게 온 응답의 순번이 이미 보이는 것보다 낮으면(다른 기기가 그 뒤에 저장) 아무것도 바뀌지 않는다.
+        const floor = colorFloor.current;
+        if (!floor || floor.participantId !== participantId || floor.revision < colorRevision) {
+          colorFloor.current = { participantId, revision: colorRevision };
+        }
+        setSavedColor((current) => current && current.participantId === participantId && current.revision >= colorRevision
+          ? current
+          : { participantId, color, revision: colorRevision });
         pull.current();
       }}
       onPhotosChange={(photos) => {
@@ -177,7 +190,7 @@ function recordVisibleRoomVisit(roomId: string) {
 function RoomView({ state, onRoomChange, onColorSaved, onPhotosChange }: {
   state: RoomState;
   onRoomChange: (room: RoomState) => void;
-  onColorSaved: (participantId: string, color: HeroColor | null) => void;
+  onColorSaved: (participantId: string, color: HeroColor | null, colorRevision: number) => void;
   onPhotosChange: (photos: Photo[]) => void;
 }) {
   const { room, me, participants } = state;
@@ -272,7 +285,7 @@ function RoomView({ state, onRoomChange, onColorSaved, onPhotosChange }: {
           const timeout = window.setTimeout(() => controller.abort(), ROOM_REQUEST_TIMEOUT_MS);
           try {
             const saved = await api.saveColor(room.id, { color }, controller.signal);
-            onColorSaved(saved.me.id, saved.me.color);
+            onColorSaved(me.id, saved.color, saved.colorRevision);
           } finally {
             window.clearTimeout(timeout);
           }

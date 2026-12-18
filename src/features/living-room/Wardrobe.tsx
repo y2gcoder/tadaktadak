@@ -20,7 +20,9 @@ export function Wardrobe({ saved, fallback, onPreview, onSave, onClose }: {
   const wornButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const descriptionId = useId();
-  const [picked, setPicked] = useState(saved);
+  // 고른 견본. 아직 아무것도 고르지 않았으면 저장된 색(다른 기기가 바꾸면 그 색)을 따라간다.
+  const [chosen, setChosen] = useState<{ color: HeroColor | null } | null>(null);
+  const picked = chosen ? chosen.color : saved;
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const fallbackName = `기본 색 · ${HERO_COLORS[fallback].name}`;
@@ -40,13 +42,18 @@ export function Wardrobe({ saved, fallback, onPreview, onSave, onClose }: {
   function pick(color: HeroColor | null) {
     // 입기를 보낸 동안에는 보낸 견본을 그대로 둔다(초점은 그대로 견본 사이를 옮길 수 있다).
     if (saving) return;
-    setPicked(color);
+    setChosen({ color });
     setFailed(false);
     onPreview(color ?? "default");
   }
 
   async function save() {
     if (saving) return;
+    // 아무 견본도 고르지 않았으면 저장할 것이 없다. 쓰기 없이 닫는다(다른 기기가 바꾼 색을 되돌리지 않게).
+    if (!chosen) {
+      dialog.current?.close();
+      return;
+    }
     setSaving(true);
     setFailed(false);
     try {
