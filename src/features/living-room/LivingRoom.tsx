@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { colorOf, type HeroColor } from "../../../shared/hero-colors";
+import { colorOf, colorsFor, type HeroColor } from "../../../shared/hero-colors";
 import { ROOM_PARTICIPANT_LIMIT } from "../../../shared/rooms";
 import { Hero } from "./game/Hero";
 import {
@@ -166,14 +166,15 @@ export function LivingRoom({
   const stockingCount = mantelParticipants.length;
   const myIndex = mantelParticipants.findIndex(({ id }) => id === currentParticipantId);
   // 3초마다 다시 읽은 참여자 목록이 새 배열이어도 양말 색이 같으면 지도 그림을 다시 그리지 않는다.
-  const stockingKey = mantelParticipants.map(({ id, color }, index) => `${id}:${colorOf(color, index)}`).join();
+  const stockingKey = mantelParticipants.map(({ id }) => `${id}:${colorsFor(participants, id)!.worn}`).join();
   const stockings = useMemo(
-    () => mantelParticipants.map(({ id, color }, index): MapStocking => ({ id, color: colorOf(color, index), own: index === myIndex })),
+    () => mantelParticipants.map(({ id }, index): MapStocking => ({ id, color: colorsFor(participants, id)!.worn, own: index === myIndex })),
     [stockingKey, myIndex],
   );
-  const me = participants.find(({ id }) => id === currentParticipantId);
-  const fallback = colorOf(null, Math.max(0, myIndex));
-  const worn = me?.color ?? fallback;
+  // 기본 색은 선반 칸이 아니라 전체 참여자 순서의 자리로 정한다(6명을 넘은 방의 장식 색과 같게).
+  const mine = colorsFor(participants, currentParticipantId);
+  const fallback = mine?.fallback ?? colorOf(null, 0);
+  const worn = mine?.worn ?? fallback;
   const map = useMemo(() => createRoomMap(stockingCount), [stockingCount]);
   const [walker, setWalker] = useState({ hero: SPAWN, stride: 0 });
   const latest = useRef({ map, walker, reduced: motion.reduced, mantel: mantelParticipants });
@@ -703,7 +704,7 @@ export function LivingRoom({
 
       {wardrobeOpen && onSaveColor && (
         <Wardrobe
-          saved={me?.color ?? null}
+          saved={participants.find(({ id }) => id === currentParticipantId)?.color ?? null}
           fallback={fallback}
           onPreview={setPreview}
           onSave={onSaveColor}

@@ -583,6 +583,11 @@
   box-shadow: 0 0 0 2px #795c5f, inset 0 0 0 4px var(--room-ink);
 }
 
+/* 입기를 보낸 동안 견본은 고를 수 없다. */
+.winter-room .winter-room__swatch[aria-disabled="true"] {
+  cursor: progress;
+}
+
 .winter-room .winter-room__swatch[aria-pressed="true"]:focus-visible {
   box-shadow: 0 0 0 3px var(--room-gold), inset 0 0 0 4px var(--room-ink);
 }

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { GiftsResponse } from "../../../shared/gifts";
+import type { HeroColor } from "../../../shared/hero-colors";
 import type { Photo } from "../../../shared/photos";
 import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
@@ -30,14 +31,14 @@ const ROOM_REQUEST_TIMEOUT_MS = 10_000;
 export function RoomScreen({ roomId }: { roomId: string }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const revision = useRef(0);
-  // 쓰기 응답이 늦게 오는 사이 다시 읽기가 들어갈 수 없는 화면(내보내짐)이나 다른 참여자로 바꿨을 수 있다. 그때 온 응답은 버린다.
-  const current = useRef(load);
-  current.current = load;
+  // 방 상태를 지금 한 번 더 읽는다(다시 읽는 중이면 그 뒤에 한 번 더). 이 다시 읽기는 아래 revision 가드를 그대로 거친다.
+  const pull = useRef(() => {});
 
   useEffect(() => {
     let active = true;
     let inFlight: AbortController | null = null;
     let foregroundPending = false;
+    let again = false;
 
     async function refresh() {
       if (!active || inFlight || document.visibilityState !== "visible") return;
@@ -59,7 +60,10 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       } finally {
         window.clearTimeout(timeout);
         inFlight = null;
-        if (foregroundPending) void refresh();
+        if (foregroundPending || again) {
+          again = false;
+          void refresh();
+        }
       }
     }
 
@@ -72,12 +76,17 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       if (event.persisted) foreground();
     }
 
+    pull.current = () => {
+      if (inFlight) again = true;
+      else void refresh();
+    };
     foreground();
     const timer = window.setInterval(refresh, ROOM_POLL_MS);
     document.addEventListener("visibilitychange", foreground);
     window.addEventListener("pageshow", restore);
     return () => {
       active = false;
+      pull.current = () => {};
       inFlight?.abort();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", foreground);
@@ -129,10 +138,16 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       key={load.room.me.id}
       state={load.room}
       onRoomChange={(room) => {
-        const now = current.current;
-        if (now.state !== "ready" || now.room.me.id !== room.me.id) return;
         revision.current += 1;
         setLoad({ state: "ready", room });
+      }}
+      onColorSaved={(participantId, color) => {
+        // 색 저장 응답의 방 상태(저장한 순간의 스냅샷)는 쓰지 않는다. 늦게 오면 내보내짐(404)이나 새 입장 코드·사진·참여자를
+        // 옛것으로 되돌릴 수 있어서다. 지금 보이는 방에 내 색만 바꾸고, 나머지는 곧바로 다시 읽어 서버에 맞춘다.
+        setLoad((current) => current.state === "ready" && current.room.me.id === participantId
+          ? { state: "ready", room: withColor(current.room, participantId, color) }
+          : current);
+        pull.current();
       }}
       onPhotosChange={(photos) => {
         revision.current += 1;
@@ -140,6 +155,14 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       }}
     />
   );
+}
+
+function withColor(room: RoomState, participantId: string, color: HeroColor | null): RoomState {
+  return {
+    ...room,
+    me: { ...room.me, color },
+    participants: room.participants.map((participant) => participant.id === participantId ? { ...participant, color } : participant),
+  };
 }
 
 function recordVisibleRoomVisit(roomId: string) {
@@ -151,9 +174,10 @@ function recordVisibleRoomVisit(roomId: string) {
     .finally(() => window.clearTimeout(timeout));
 }
 
-function RoomView({ state, onRoomChange, onPhotosChange }: {
+function RoomView({ state, onRoomChange, onColorSaved, onPhotosChange }: {
   state: RoomState;
   onRoomChange: (room: RoomState) => void;
+  onColorSaved: (participantId: string, color: HeroColor | null) => void;
   onPhotosChange: (photos: Photo[]) => void;
 }) {
   const { room, me, participants } = state;
@@ -247,7 +271,8 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
           const controller = new AbortController();
           const timeout = window.setTimeout(() => controller.abort(), ROOM_REQUEST_TIMEOUT_MS);
           try {
-            onRoomChange(await api.saveColor(room.id, { color }, controller.signal));
+            const saved = await api.saveColor(room.id, { color }, controller.signal);
+            onColorSaved(saved.me.id, saved.me.color);
           } finally {
             window.clearTimeout(timeout);
           }

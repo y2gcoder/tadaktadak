@@ -38,6 +38,8 @@ export function Wardrobe({ saved, fallback, onPreview, onSave, onClose }: {
   }, []);
 
   function pick(color: HeroColor | null) {
+    // 입기를 보낸 동안에는 보낸 견본을 그대로 둔다(초점은 그대로 견본 사이를 옮길 수 있다).
+    if (saving) return;
     setPicked(color);
     setFailed(false);
     onPreview(color ?? "default");
@@ -93,6 +95,7 @@ export function Wardrobe({ saved, fallback, onPreview, onSave, onClose }: {
               type="button"
               className="winter-room__swatch"
               aria-pressed={color === picked}
+              aria-disabled={saving || undefined}
               aria-label={name}
               data-color={color ?? "default"}
               style={{ "--swatch-light": light, "--swatch-dark": dark } as CSSProperties}

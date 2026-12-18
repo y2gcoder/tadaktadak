@@ -42,3 +42,15 @@ export function isHeroColor(value: unknown): value is HeroColor {
 export function colorOf(color: HeroColor | null, slot: number): HeroColor {
   return color ?? DEFAULT_COLORS[slot % DEFAULT_COLORS.length]!;
 }
+
+// 참여자 목록(방 상태의 순서, 선반에 다 걸지 못한 사람까지 전체)에서 그 사람의 자리로 기본 색과 입은 색을 정한다.
+// 캐릭터·기본 견본·양말·트리 장식이 모두 이 함수를 써서 같은 사람은 어디서나 같은 색이다. 목록에 없으면 null.
+export function colorsFor(
+  participants: ReadonlyArray<{ id: string; color: HeroColor | null }>,
+  participantId: string,
+): { fallback: HeroColor; worn: HeroColor } | null {
+  const index = participants.findIndex(({ id }) => id === participantId);
+  if (index === -1) return null;
+  const fallback = colorOf(null, index);
+  return { fallback, worn: participants[index]!.color ?? fallback };
+}

@@ -1,7 +1,7 @@
 // 장식 픽셀 그림. 꾸미기 창은 5×5 마스크에 둘레 1px 테두리를 붙인 7×7, 거실 지도의 트리는 테두리까지 그린 5×5다.
 // 색은 단 사람의 양말 색(옷장에서 고른 색, 없으면 선반 순서의 기본 색, shared/hero-colors.ts)이라 누가 단 장식인지 알 수 있다.
 import type { DecorationKind } from "../../../shared/decorations.ts";
-import { colorOf, HERO_COLORS, type HeroColor } from "../../../shared/hero-colors.ts";
+import { colorsFor, HERO_COLORS, type HeroColor } from "../../../shared/hero-colors.ts";
 
 export const SPRITE_SIZE = 7;
 
@@ -93,9 +93,9 @@ export function toneColor(tone: Pixel["tone"], palette: Palette): string {
 
 // participants는 방 상태의 참여자 순서(선반 순서)다. 고른 색이 바뀌면 다음 방 상태 다시 읽기에서 장식 색도 바뀐다.
 export function paletteFor(participantId: string, participants: ReadonlyArray<{ id: string; color: HeroColor | null }>): Palette {
-  const index = participants.findIndex(({ id }) => id === participantId);
-  if (index === -1) return UNKNOWN_PALETTE;
-  const [fill, shade] = HERO_COLORS[colorOf(participants[index]!.color, index)].tint;
+  const colors = colorsFor(participants, participantId);
+  if (!colors) return UNKNOWN_PALETTE;
+  const [fill, shade] = HERO_COLORS[colors.worn].tint;
   return { fill, shade };
 }
 
