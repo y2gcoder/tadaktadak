@@ -2,6 +2,8 @@ import type { CardInboxResponse, ReceivedCard, SendCardRequest, SendCardResponse
 import type {
   ApiError,
   ApiErrorCode,
+  ColorRequest,
+  ColorResponse,
   JoinResponse,
   MyRoomsResponse,
   PersonalCodeResponse,
@@ -78,6 +80,8 @@ export const api = {
   joinRoom: (code: string, name: string) => request<JoinResponse>("POST", "/api/rooms/join", { code, name }),
   getRoom: (roomId: string, signal?: AbortSignal) =>
     request<RoomState>("GET", `/api/rooms/${roomId}`, undefined, signal),
+  saveColor: (roomId: string, body: ColorRequest, signal?: AbortSignal) =>
+    request<ColorResponse>("POST", `/api/rooms/${roomId}/color`, body, signal),
   recordWinter2026Return: (roomId: string, signal: AbortSignal) =>
     request<void>("POST", `/api/rooms/${roomId}/winter-2026-return`, {}, signal),
   rotateRoomCode: (roomId: string, code: string, signal: AbortSignal) =>

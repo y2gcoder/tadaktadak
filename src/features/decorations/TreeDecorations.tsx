@@ -19,6 +19,7 @@ import {
   type Decoration,
   type DecorationKind,
 } from "../../../shared/decorations.ts";
+import type { HeroColor } from "../../../shared/hero-colors.ts";
 import { useOpening } from "../../lib/useOpening.ts";
 import winterRoom from "../living-room/assets/winter-room.png";
 import { DecorationSprite } from "./DecorationSprite.tsx";
@@ -35,7 +36,7 @@ const PLACED_SIZE = 5;
 const NUDGE_SAVE_MS = 500;
 const DRAG_THRESHOLD_PX = 6;
 
-type Participant = { id: string; name: string };
+type Participant = { id: string; name: string; color: HeroColor | null };
 
 // RoomScreen이 거실에 연결한다: layer는 거실 그림 위 장식, editor는 꾸미기 대화창, open은 대화창을 연다.
 export function useTreeDecorations({
@@ -56,7 +57,7 @@ export function useTreeDecorations({
   };
 
   return {
-    layer: <SceneLayer snapshot={visibleSnapshot} participantIds={participantIds} />,
+    layer: <SceneLayer snapshot={visibleSnapshot} participants={participants} />,
     editor: (
       <TreeEditor
         key={editing.opened?.key}
@@ -64,7 +65,7 @@ export function useTreeDecorations({
         onClose={editing.close}
         snapshot={visibleSnapshot}
         meId={meId}
-        participantIds={participantIds}
+        participants={participants}
         onAdd={(kind, x, y) => void sync.add(kind, x, y, meId)}
         onMove={(id, x, y) => void sync.move(id, x, y)}
         onRemove={(id) => void sync.remove(id)}
@@ -77,7 +78,7 @@ export function useTreeDecorations({
 
 // 거실 지도의 트리 위에 장식을 종류마다 다른 5×5 그림(단 사람의 양말 색, 어두운 테두리)으로 그린다. LivingRoom이 트리 자리(TREE_AREA)에 얹는다.
 const MAP_HALF = Math.floor(MAP_SPRITE_SIZE / 2);
-function SceneLayer({ snapshot, participantIds }: { snapshot: SyncSnapshot; participantIds: readonly string[] }) {
+function SceneLayer({ snapshot, participants }: { snapshot: SyncSnapshot; participants: readonly Participant[] }) {
   return (
     <>
       <svg
@@ -91,7 +92,7 @@ function SceneLayer({ snapshot, participantIds }: { snapshot: SyncSnapshot; part
       >
         {snapshot.decorations.map((d) => (
           <g key={d.id} className="tree-decorations__item" data-decoration-id={d.id} data-kind={d.kind}>
-            {spritePaths(MAP_SPRITES[d.kind], paletteFor(d.participantId, participantIds), d.x - MAP_HALF, d.y - MAP_HALF).map(({ fill, d: path }) => (
+            {spritePaths(MAP_SPRITES[d.kind], paletteFor(d.participantId, participants), d.x - MAP_HALF, d.y - MAP_HALF).map(({ fill, d: path }) => (
               <path key={fill} d={path} fill={fill} />
             ))}
           </g>
@@ -159,7 +160,7 @@ function TreeEditor({
   onClose,
   snapshot,
   meId,
-  participantIds,
+  participants,
   onAdd,
   onMove,
   onRemove,
@@ -169,7 +170,7 @@ function TreeEditor({
   onClose: () => void;
   snapshot: SyncSnapshot;
   meId: string;
-  participantIds: readonly string[];
+  participants: readonly Participant[];
   onAdd: (kind: DecorationKind, x: number, y: number) => void;
   onMove: (id: string, x: number, y: number) => void;
   onRemove: (id: string) => void;
@@ -187,7 +188,7 @@ function TreeEditor({
   const [cursor, setCursor] = useState<{ x: number; y: number }>(CURSOR_START);
   const keyboardHelpId = useId();
 
-  const myPalette = paletteFor(meId, participantIds);
+  const myPalette = paletteFor(meId, participants);
   const mine = snapshot.decorations.filter((d) => d.participantId === meId);
   const selected = mine.find((d) => d.id === selectedId) ?? null;
 
@@ -408,7 +409,7 @@ function TreeEditor({
         {snapshot.decorations.map((d) => {
           const own = d.participantId === meId;
           const at = drag?.id === d.id ? drag : d;
-          const sprite = <DecorationSprite kind={d.kind} palette={paletteFor(d.participantId, participantIds)} />;
+          const sprite = <DecorationSprite kind={d.kind} palette={paletteFor(d.participantId, participants)} />;
           if (!own) {
             return (
               <span key={d.id} className="tree-editor__item" style={placeStyle(at, CROP)} data-decoration-id={d.id}>

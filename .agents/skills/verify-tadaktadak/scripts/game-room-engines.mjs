@@ -10,6 +10,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { colorOf, HERO_COLOR_IDS, HERO_COLORS } from "../../../../shared/hero-colors.ts";
 import { FIXTURES, TILE } from "../../../../src/features/living-room/game/room-map.ts";
 import {
   createRoomMap, dismissControlsGuide, examineName, GUIDE_TITLE, heroOf, KEYS, keyboardDriver, PAD, SPAWN, spotOf, touchDriver, walkTo,
@@ -139,6 +140,7 @@ function objectsFor(room, me) {
   for (const [target, name, line] of FURNITURE) {
     list.push({ target, name, line, dialog: (p) => p.getByRole("dialog", { name, exact: true }), close: "닫기" });
   }
+  list.push({ target: "wardrobe", name: "옷장", dialog: (p) => p.getByRole("dialog", { name: "옷장", exact: true }), close: "닫기" });
   return list;
 }
 
@@ -841,7 +843,7 @@ function gotoNames(room, me) {
   const stocking = (name) => `${name}의 양말${name === me ? " (나)" : ""}`;
   return [
     stocking(me), "창문", "액자", "벽난로", ...room.shelf.filter((n) => n !== me).map(stocking),
-    "트리", /^선물( \d+개)?$/, "화분", "안락의자", "소파", "스탠드", "장작 바구니", "밖으로",
+    "트리", /^선물( \d+개)?$/, "화분", "옷장", "안락의자", "소파", "스탠드", "장작 바구니", "밖으로",
   ];
 }
 
@@ -1327,6 +1329,599 @@ async function blockedStorageJourney(engineName, browser, viewport, room, tag) {
   }
 }
 
+// 옷장(#116): 방장은 터치로 옷장까지 걸어가 A를 탭하고, 견본을 골라 미리 입혀 보고(닫기·Esc면 원래 색), 입기로 저장한다.
+// 저장한 색은 캐릭터와 내 양말에 입혀지고 새로고침 뒤에도 남으며, 열어 둔 친구 화면의 선반에도 3초 다시 읽기로 보인다.
+// 친구는 키보드로 옷장을 열고 Tab·Enter로 고른 뒤 Esc로 원래 색에 돌아온다. 판정은 features/game-living-room.md의 game-wardrobe다.
+const WARDROBE_PICKS = ["mint", "lavender", "navy", "coral", "lemon", "berry"];
+const lightOf = (color) => HERO_COLORS[color].tint[0];
+const fills = (page, selector) => page.locator(`${selector} path`).evaluateAll((paths) => [...new Set(paths.map((p) => p.getAttribute("fill")))]);
+const wears = async (page, color) => (await fills(page, ".winter-room__hero svg")).includes(lightOf(color));
+// 그 참여자의 양말(선반 위 그 사람 칸)만 본다. 다른 사람 양말이 그 색이 되어도 통과하지 않게.
+const stockingOf = (id) => `.winter-room__tiles [data-participant-id="${id}"]`;
+const stockingHas = async (page, id, color) => (await fills(page, stockingOf(id))).includes(lightOf(color));
+const othersOf = (page, ids) => Promise.all(ids.map((id) => fills(page, stockingOf(id)).then((f) => f.join())));
+// 선택 표시와 초점 표시를 견주는 견본의 테두리 모양.
+const ringOf = (locator) => locator.evaluate((e) => {
+  const s = getComputedStyle(e);
+  return `${s.outlineStyle} ${s.outlineColor} ${s.outlineWidth} ${s.outlineOffset} | ${s.boxShadow}`;
+});
+// 창은 close()로 바로 닫히고 닫기 이벤트(원래 색으로 돌리기)는 그 뒤에 온다. 옷장 창 요소가 사라질 때까지 기다린다.
+const gone = (page) => page.locator(".winter-room__wardrobe").waitFor({ state: "detached" });
+// saved: 저장된 색(null이면 기본 색), fallback: 선반 순서의 기본 색, label: 눌려 있을 견본의 이름.
+async function colorsOf(room, member) {
+  const { me, participants } = await (await room.members[member].get(`/api/rooms/${room.id}`)).json();
+  const fallback = colorOf(null, participants.findIndex(({ id }) => id === me.id));
+  const defaultLabel = `기본 색 · ${HERO_COLORS[fallback].name}`;
+  return {
+    id: me.id, others: participants.filter(({ id }) => id !== me.id).map(({ id }) => id),
+    saved: me.color, fallback, worn: me.color ?? fallback, participants, defaultLabel,
+    label: me.color ? HERO_COLORS[me.color].name : defaultLabel,
+    labels: [defaultLabel, ...HERO_COLOR_IDS.map((c) => HERO_COLORS[c].name)],
+  };
+}
+const ornamentFill = (page, id, color) => page.waitForFunction(([id, hex]) => [...document.querySelectorAll(`.tree-decorations [data-decoration-id="${id}"] path`)]
+  .some((p) => p.getAttribute("fill") === hex), [id, lightOf(color)], { timeout: 8000 });
+
+async function wardrobeJourney(engineName, browser, viewport, room, tag) {
+  const owner = await browser.newContext({
+    viewport, deviceScaleFactor: 2, hasTouch: true, isMobile: engineName === "chromium" ? true : undefined, storageState: room.states[0],
+  });
+  const friend = await browser.newContext({ viewport, deviceScaleFactor: 2, storageState: room.states[1] });
+  for (const context of [owner, friend]) {
+    context.setDefaultTimeout(10_000);
+    await context.addInitScript(() => localStorage.setItem("tadaktadak:living-room-guide", "seen"));
+  }
+  const page = await owner.newPage();
+  const watcher = await friend.newPage();
+  const map = createRoomMap(room.count);
+  const wardrobe = page.getByRole("dialog", { name: "옷장", exact: true });
+  const swatch = (dialog, color) => dialog.getByRole("button", { name: HERO_COLORS[color].name, exact: true });
+  try {
+    const before = await colorsOf(room, 0);
+    const taken = new Set(before.participants.map(({ color }, index) => colorOf(color, index)));
+    const [kept, trial] = WARDROBE_PICKS.filter((color) => !taken.has(color));
+    await watcher.goto(`${base}/rooms/${room.id}`);
+    await watcher.locator(".winter-room__viewport").waitFor();
+    await page.goto(`${base}/rooms/${room.id}`);
+    await page.locator(".winter-room__viewport").waitFor();
+
+    const open = async () => {
+      await walkTo(touchDriver(page), map, spotOf(map, "wardrobe"));
+      await page.getByRole("button", { name: examineName("옷장"), exact: true }).tap();
+      await wardrobe.waitFor();
+    };
+    await open();
+    await page.screenshot({ path: join(shots, `${tag}-wardrobe-open.png`) });
+    // 견본 25개(첫 칸 `기본 색 · <색>`과 24색): 이름(화면 읽기 프로그램이 읽는 이름)이 순서대로 있고, 모두 44px 이상이며, 창을 스크롤하지 않아도
+    // 화면 안에 있고 패드·지도가 덮지 않는다. 입기·닫기도 같다. 처음 초점과 눌린 견본은 지금 입은 색(고르지 않았으면 기본 색 칸)이다.
+    const grid = await wardrobe.locator("button").evaluateAll((buttons) => buttons.map((b) => {
+      const r = b.getBoundingClientRect();
+      const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return {
+        name: b.getAttribute("aria-label") ?? b.textContent.trim(), pressed: b.getAttribute("aria-pressed"), width: r.width, height: r.height,
+        visible: r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth, onTop: top === b || b.contains(top),
+      };
+    }));
+    const swatches = grid.slice(0, 25);
+    const layout = {
+      names: JSON.stringify(swatches.map(({ name }) => name)) === JSON.stringify(before.labels),
+      big: swatches.every(({ width, height }) => width >= 44 && height >= 44),
+      visible: grid.every(({ visible, onTop }) => visible && onTop),
+      actions: JSON.stringify(grid.slice(25).map(({ name }) => name)) === JSON.stringify(["입기", "닫기"]),
+      pressed: swatches.filter(({ pressed }) => pressed === "true").map(({ name }) => name),
+      focus: await focused(page),
+    };
+    check(`${tag} 옷장: 옷장 앞에서 A를 탭하면 기본 색 칸과 24색 견본(색 이름, 44px 이상), 입기·닫기가 스크롤 없이 화면 안에 패드에 가리지 않고 보이며, 지금 입은 견본(${before.label})이 눌려 있고 처음 초점`,
+      layout.names && layout.big && layout.visible && layout.actions
+        && JSON.stringify(layout.pressed) === JSON.stringify([before.label]) && layout.focus === `BUTTON:${before.label}`,
+      layout);
+
+    // 미리 입혀 보기 → 닫기 탭이면 원래 색, Esc여도 원래 색. 저장 요청이 없고 초점은 A로 돌아온다.
+    const posts = [];
+    page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/color")) posts.push(r.url()); });
+    await swatch(wardrobe, trial).tap();
+    const preview = {
+      dialog: (await fills(page, ".winter-room__wardrobe-preview svg")).includes(lightOf(trial)),
+      hero: await wears(page, trial),
+      status: (await wardrobe.getByRole("status").textContent()).trim() === `고른 색: ${HERO_COLORS[trial].name}`,
+    };
+    await page.screenshot({ path: join(shots, `${tag}-wardrobe-preview.png`) });
+    await wardrobe.getByRole("button", { name: "닫기", exact: true }).tap();
+    await gone(page);
+    const closed = { hero: await wears(page, before.worn) && !(await wears(page, trial)), focus: await focused(page) };
+    await page.getByRole("button", { name: examineName("옷장"), exact: true }).tap();
+    await swatch(wardrobe, trial).tap();
+    await page.keyboard.press("Escape");
+    await gone(page);
+    const escaped = { hero: await wears(page, before.worn) && !(await wears(page, trial)), focus: await focused(page) };
+    const unsaved = (await colorsOf(room, 0)).saved === before.saved && posts.length === 0;
+    check(`${tag} 옷장: 견본을 탭하면 창 안 캐릭터와 거실 캐릭터에 바로 입혀지고, 닫기 탭·Esc면 원래 색으로 돌아오며 저장하지 않고 초점은 A`,
+      Object.values(preview).every(Boolean) && closed.hero && escaped.hero && unsaved
+        && /^BUTTON:A ?살펴보기/.test(closed.focus) && /^BUTTON:A ?살펴보기/.test(escaped.focus),
+      { preview, closed, escaped, unsaved });
+
+    // 입기: 저장되고 캐릭터와 내 양말이 그 색, 초점은 A. 열어 둔 친구 화면의 선반과 내가 단 트리 장식에도 몇 초 안에 보인다. 새로고침해도 남는다.
+    const ornament = crypto.randomUUID();
+    await room.members[0].post(`/api/rooms/${room.id}/decorations`, { data: { id: ornament, kind: "ball", x: 100, y: 75 } });
+    const ornamentBefore = await ornamentFill(watcher, ornament, before.worn).then(() => true, () => false);
+    const shelfBefore = await stockingHas(page, before.id, kept) || await stockingHas(watcher, before.id, kept);
+    const othersBefore = await othersOf(watcher, before.others);
+    await page.getByRole("button", { name: examineName("옷장"), exact: true }).tap();
+    await swatch(wardrobe, kept).tap();
+    const saved = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/color"));
+    await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+    const status = (await saved).status();
+    const started = Date.now();
+    await gone(page);
+    const worn = { hero: await wears(page, kept), shelf: await stockingHas(page, before.id, kept), focus: await focused(page), api: (await colorsOf(room, 0)).saved };
+    const seen = await watcher.waitForFunction(([selector, hex]) => [...document.querySelectorAll(`${selector} path`)].some((p) => p.getAttribute("fill") === hex),
+      [stockingOf(before.id), lightOf(kept)], { timeout: 8000 }).then(() => (Date.now() - started) / 1000, () => null);
+    const othersKept = JSON.stringify(await othersOf(watcher, before.others)) === JSON.stringify(othersBefore);
+    const recolored = await ornamentFill(watcher, ornament, kept).then(() => (Date.now() - started) / 1000, () => null);
+    await page.screenshot({ path: join(shots, `${tag}-wardrobe-worn.png`) });
+    await page.reload();
+    await page.locator(".winter-room__viewport").waitFor();
+    const reloaded = { hero: await wears(page, kept), shelf: await stockingHas(page, before.id, kept) };
+    check(`${tag} 옷장: 입기 탭이면 저장(${status})되고 캐릭터와 내 양말이 그 색, 초점은 A, 친구 화면의 내 양말(다른 양말은 그대로)에 ${seen?.toFixed(1)}초, 내 트리 장식에 ${recolored?.toFixed(1)}초 만에 보이고, 새로고침 뒤에도 그 색`,
+      status === 200 && !shelfBefore && ornamentBefore && worn.hero && worn.shelf && /^BUTTON:A ?살펴보기/.test(worn.focus) && worn.api === kept
+        && seen !== null && seen < 6 && othersKept && recolored !== null && recolored < 6 && reloaded.hero && reloaded.shelf,
+      { status, shelfBefore, ornamentBefore, worn, seen, othersKept, recolored, reloaded });
+
+    // 기본 색 칸: 고른 색이 눌려 있고, 기본 색 칸을 탭하면 기본 색이 입혀지고, 입기면 저장 값이 null(고르지 않음)이 되며
+    // 캐릭터·내 양말·친구 화면의 내 장식이 선반 순서의 기본 색으로 돌아간다.
+    await open();
+    const keptPressed = await swatch(wardrobe, kept).getAttribute("aria-pressed");
+    await wardrobe.getByRole("button", { name: before.defaultLabel, exact: true }).tap();
+    const defaultPicked = {
+      pressed: await wardrobe.getByRole("button", { name: before.defaultLabel, exact: true }).getAttribute("aria-pressed"),
+      hero: await wears(page, before.fallback),
+      status: (await wardrobe.getByRole("status").textContent()).trim() === `고른 색: ${before.defaultLabel}`,
+    };
+    const cleared = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/color"));
+    await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+    const clearedBody = (await cleared).request().postDataJSON();
+    const resetAt = Date.now();
+    await gone(page);
+    const reverted = { api: (await colorsOf(room, 0)).saved, hero: await wears(page, before.fallback), shelf: await stockingHas(page, before.id, before.fallback) };
+    const ornamentBack = await ornamentFill(watcher, ornament, before.fallback).then(() => (Date.now() - resetAt) / 1000, () => null);
+    await room.members[0].delete(`/api/rooms/${room.id}/decorations/${ornament}`);
+    check(`${tag} 옷장: 기본 색 칸을 탭하고 입기면 null을 저장하고 캐릭터·내 양말이 기본 색(${HERO_COLORS[before.fallback].name}), 친구 화면의 내 장식도 ${ornamentBack?.toFixed(1)}초 만에 기본 색`,
+      keptPressed === "true" && Object.values(defaultPicked).every((v) => v === true || v === "true") && clearedBody.color === null
+        && reverted.api === null && reverted.hero && reverted.shelf && ornamentBack !== null && ornamentBack < 6,
+      { keptPressed, defaultPicked, clearedBody, reverted, ornamentBack });
+
+    // 키보드(친구): 방향키로 걸어가 Space로 열고, 초점은 친구가 입은 색, Tab으로 다음 견본, Enter로 고르면 미리 입혀지고 Esc면 원래 색.
+    const mine = await colorsOf(room, 1);
+    await walkTo(keyboardDriver(watcher), map, spotOf(map, "wardrobe"));
+    await watcher.keyboard.press(" ");
+    const keyboardWardrobe = watcher.getByRole("dialog", { name: "옷장", exact: true });
+    await keyboardWardrobe.waitFor();
+    const first = await focused(watcher);
+    const pressedSwatch = keyboardWardrobe.locator('[aria-pressed="true"]');
+    const ringFocused = await ringOf(pressedSwatch);
+    // 다음 견본으로 Tab. 지금 입은 색과 같은 색의 칸이면 미리 입혀도 달라 보이지 않으므로 한 칸 더 간다.
+    let at = mine.labels.indexOf(mine.label);
+    let next;
+    do {
+      at += 1;
+      await watcher.keyboard.press("Tab");
+      next = HERO_COLOR_IDS[at - 1];
+    } while (next === mine.worn);
+    const tabbed = await focused(watcher);
+    const ringBlurred = await ringOf(pressedSwatch);
+    const ringOther = await ringOf(keyboardWardrobe.locator(":focus"));
+    await watcher.keyboard.press("Enter");
+    const picked = await swatch(keyboardWardrobe, next).getAttribute("aria-pressed");
+    const previewed = await wears(watcher, next);
+    await watcher.keyboard.press("Escape");
+    await gone(watcher);
+    const restored = await wears(watcher, mine.worn) && !(await wears(watcher, next));
+    const back = await focused(watcher);
+    check(`${tag} 옷장 키보드: Space로 열면 초점은 입은 색, Tab으로 다음 견본, Enter로 고르면 미리 입혀지고, Esc면 원래 색이고 초점은 A`,
+      first === `BUTTON:${mine.label}` && tabbed === `BUTTON:${HERO_COLORS[next].name}` && picked === "true" && previewed
+        && restored && /^BUTTON:A ?살펴보기/.test(back) && (await colorsOf(room, 1)).saved === mine.saved,
+      { first, tabbed, picked, previewed, restored, back });
+    check(`${tag} 옷장 키보드: 눌린(입은) 견본에 초점이 있을 때와 없을 때 테두리가 다르고, 초점만 있는 견본과도 다르다`,
+      ringFocused !== ringBlurred && ringOther !== ringBlurred && ringOther !== ringFocused, { ringFocused, ringBlurred, ringOther });
+
+    // 창 안 닫기에서 Enter를 누른 채 있으면: 창이 닫히고 초점이 A로 와도 자동 반복이 A를 눌러 다시 열지 않는다. 가구 대화창도 같다.
+    const holdEnterOnClose = async (dialog) => {
+      await dialog.getByRole("button", { name: "닫기", exact: true }).focus();
+      await watcher.keyboard.down("Enter");
+      await watcher.waitForFunction(() => !document.querySelector("dialog[open]"));
+      for (let i = 0; i < 4; i++) {
+        await watcher.keyboard.down("Enter");
+        await watcher.waitForTimeout(60);
+      }
+      await watcher.waitForTimeout(300);
+      const reopened = await watcher.locator("dialog[open]").count();
+      await watcher.keyboard.up("Enter");
+      await watcher.waitForTimeout(100);
+      return { reopened, afterUp: await watcher.locator("dialog[open]").count(), focus: await focused(watcher) };
+    };
+    await watcher.keyboard.press(" ");
+    await keyboardWardrobe.waitFor();
+    const heldWardrobe = await holdEnterOnClose(keyboardWardrobe);
+    await gone(watcher);
+    await walkTo(keyboardDriver(watcher), map, spotOf(map, "armchair"));
+    await watcher.keyboard.press(" ");
+    const armchair = watcher.getByRole("dialog", { name: "안락의자", exact: true });
+    await armchair.waitFor();
+    const heldArmchair = await holdEnterOnClose(armchair);
+    check(`${tag} 키보드: 옷장·안락의자 창의 닫기에서 Enter를 누른 채 있어도 닫힌 뒤 자동 반복이 A로 창을 다시 열지 않고, 초점은 A`,
+      [heldWardrobe, heldArmchair].every(({ reopened, afterUp, focus }) => reopened === 0 && afterUp === 0 && /^BUTTON:A ?살펴보기/.test(focus)),
+      { heldWardrobe, heldArmchair });
+  } finally {
+    await owner.close();
+    await friend.close();
+  }
+}
+
+// 옷장과 바뀌는 참여자(바로가기 3명 방을 다시 쓴다). 친구 둘을 들이고 셋째(브라우저, 터치)가 옷장을 연다.
+// 첫째, 기본 색 칸을 미리 입힌 채 앞사람이 나가 선반 자리가 당겨지면 창 안 미리보기와 거실 캐릭터가 모두 새 기본 색이다.
+// 둘째, 입기 요청이 응답 없이 멈추면 10초 안팎에 저장하지 못했다고 알리고 닫기·Esc로 나갈 수 있다.
+// 셋째, 입기 요청이 서버에 닿은 뒤 응답이 늦는 사이 내보내져 들어갈 수 없는 화면이 되면, 늦게 온 응답이 거실을 되살리지 않는다.
+async function wardrobeRosterJourney(engineName, browser, viewport, room, tag) {
+  const guests = [];
+  for (let i = 0; i < 3; i++) {
+    const guest = await playwright.request.newContext({ baseURL: base });
+    const joined = await guest.post("/api/rooms/join", { data: { code: room.code, name: `토끼${++room.joined}` } });
+    if (joined.status() >= 300) throw new Error(`입장 ${joined.status()}`);
+    guests.push({ context: guest, ...(await joined.json()).me });
+  }
+  const context = await browser.newContext({
+    viewport, deviceScaleFactor: 2, hasTouch: true, isMobile: engineName === "chromium" ? true : undefined, storageState: await guests[1].context.storageState(),
+  });
+  context.setDefaultTimeout(10_000);
+  await context.addInitScript(() => localStorage.setItem("tadaktadak:living-room-guide", "seen"));
+  const page = await context.newPage();
+  const wardrobe = page.getByRole("dialog", { name: "옷장", exact: true });
+  const defaultOf = (slot) => `기본 색 · ${HERO_COLORS[colorOf(null, slot)].name}`;
+  const open = async () => {
+    await page.getByRole("button", { name: examineName("옷장"), exact: true }).tap();
+    await wardrobe.waitFor();
+  };
+  try {
+    await page.goto(`${base}/rooms/${room.id}`);
+    await page.locator(".winter-room__viewport").waitFor();
+    const map = createRoomMap(3);
+    await walkTo(touchDriver(page), map, spotOf(map, "wardrobe"));
+    await open();
+    await wardrobe.getByRole("button", { name: HERO_COLORS.mint.name, exact: true }).tap();
+    await wardrobe.getByRole("button", { name: defaultOf(2), exact: true }).tap();
+    await kick(room, guests[0]);
+    const moved = await wardrobe.getByRole("button", { name: defaultOf(1), exact: true }).waitFor({ timeout: 8000 }).then(() => true, () => false);
+    const fallback = colorOf(null, 1);
+    const after = {
+      moved,
+      pressed: await wardrobe.getByRole("button", { name: defaultOf(1), exact: true }).getAttribute("aria-pressed"),
+      dialog: (await fills(page, ".winter-room__wardrobe-preview svg")).includes(lightOf(fallback)),
+      hero: await wears(page, fallback) && !(await wears(page, colorOf(null, 2))),
+    };
+    check(`${tag} 옷장(3명): 기본 색 칸을 미리 입힌 채 앞사람이 나가 선반 자리가 당겨지면, 창 안 미리보기와 거실 캐릭터가 모두 새 기본 색(${HERO_COLORS[fallback].name})`,
+      after.moved && after.pressed === "true" && after.dialog && after.hero, after);
+
+    // 응답 없이 멈춘 입기: 10초 제한 뒤 알림, 닫기 버튼이 다시 눌리고 Esc로 닫힌다.
+    await page.route("**/api/rooms/*/color", () => {});
+    await wardrobe.getByRole("button", { name: HERO_COLORS.lime.name, exact: true }).tap();
+    const stalledAt = Date.now();
+    await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+    const alerted = await wardrobe.getByRole("alert").waitFor({ timeout: 14_000 }).then(() => (Date.now() - stalledAt) / 1000, () => null);
+    const closable = await wardrobe.getByRole("button", { name: "닫기", exact: true }).isEnabled();
+    await page.keyboard.press("Escape");
+    const escaped = await page.locator(".winter-room__wardrobe").waitFor({ state: "detached", timeout: 3000 }).then(() => true, () => false);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    check(`${tag} 옷장(3명): 입기 요청이 멈추면 ${alerted?.toFixed(1)}초 만에 저장하지 못했다고 알리고, 닫기가 다시 눌리며 Esc로 창이 닫힌다`,
+      alerted !== null && alerted >= 9 && alerted <= 13 && closable && escaped, { alerted, closable, escaped });
+
+    // 늦은 입기 응답을 붙잡아 두는 길. 서버에는 닿고(저장됨) 응답만 늦는다.
+    const holdSave = async () => {
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      let reached;
+      const atServer = new Promise((resolve) => { reached = resolve; });
+      await page.route("**/api/rooms/*/color", async (route) => {
+        const response = await route.fetch();
+        reached(response.status());
+        await held;
+        await route.fulfill({ response }).catch(() => {});
+      });
+      return { atServer, release };
+    };
+    // 방 상태 다시 읽기(GET /api/rooms/<id>)를 붙잡는다. 200은 그대로 넘기고, 처음 온 404는 받아 두었다가 풀어 주며,
+    // 그 뒤 다시 읽기는 끝까지 답하지 않는다(다음 다시 읽기가 대신 맞춰 주지 못하게).
+    const holdPolls = async () => {
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      let first;
+      const captured = new Promise((resolve) => { first = resolve; });
+      let caught = false;
+      await page.route((url) => new URL(url).pathname === `/api/rooms/${room.id}`, async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        if (caught) return;
+        const response = await route.fetch();
+        if (response.status() !== 404) return route.fulfill({ response }).catch(() => {});
+        caught = true;
+        first(response.status());
+        await held;
+        await route.fulfill({ response }).catch(() => {});
+      });
+      return { captured, release };
+    };
+    // 그 뒤 다시 읽기를 답하지 않고 붙잡는다. 풀 때는 붙잡은 요청을 끊어(네트워크 오류) 다음 다시 읽기가 곧 시작되게 한다.
+    const hangPolls = async () => {
+      const hung = [];
+      await page.route((url) => new URL(url).pathname === `/api/rooms/${room.id}`, (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        hung.push(route);
+      });
+      return async () => {
+        await page.unrouteAll({ behavior: "ignoreErrors" });
+        for (const route of hung) await route.abort().catch(() => {});
+      };
+    };
+    const denied = page.getByRole("heading", { name: "들어갈 수 없는 방" });
+    const wardrobeGone = () => page.locator(".winter-room__wardrobe").waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
+
+    // 다른 기기(방장)가 입장 코드를 바꾼 뒤 늦게 온 입기 응답: 새 코드를 받은 거실이 옛 코드로 돌아가지 않는다.
+    // 입기가 진행 중인 동안에는 다른 견본을 눌러도 고른 견본과 미리보기가 바뀌지 않는다.
+    const rotateSave = await holdSave();
+    await open();
+    await wardrobe.getByRole("button", { name: HERO_COLORS.lime.name, exact: true }).tap();
+    await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+    const rotateStatus = await rotateSave.atServer;
+    // aria-disabled 견본도 사람은 누를 수 있다. Playwright의 누를 수 있는지 기다림을 건너뛰고 탭한다.
+    await wardrobe.getByRole("button", { name: HERO_COLORS.navy.name, exact: true }).tap({ force: true });
+    const locked = {
+      navyPressed: await wardrobe.getByRole("button", { name: HERO_COLORS.navy.name, exact: true }).getAttribute("aria-pressed"),
+      limePressed: await wardrobe.getByRole("button", { name: HERO_COLORS.lime.name, exact: true }).getAttribute("aria-pressed"),
+      disabled: await wardrobe.getByRole("button", { name: HERO_COLORS.navy.name, exact: true }).getAttribute("aria-disabled"),
+      hero: await wears(page, "lime") && !(await wears(page, "navy")),
+    };
+    check(`${tag} 옷장(3명): 입기 요청이 진행 중이면 견본이 aria-disabled이고, 다른 견본을 눌러도 고른 견본(연두)과 미리보기가 그대로`,
+      locked.navyPressed === "false" && locked.limePressed === "true" && locked.disabled === "true" && locked.hero, locked);
+    const rotated = await room.owner.post(`/api/rooms/${room.id}/invite-code`, { data: { code: room.code } });
+    if (rotated.status() !== 200) throw new Error(`코드 바꾸기 ${rotated.status()}`);
+    const oldCode = room.code;
+    room.code = (await rotated.json()).room.code;
+    // 코드를 바꾼 뒤 시작한 다시 읽기 하나를 기다려 거실이 새 코드를 받게 하고, 그 뒤 다시 읽기는 붙잡아 둔다.
+    const fresh = await page.waitForRequest((r) => r.method() === "GET" && new URL(r.url()).pathname === `/api/rooms/${room.id}`, { timeout: 8000 });
+    await fresh.response();
+    await page.waitForTimeout(200);
+    const unhangRotate = await hangPolls();
+    rotateSave.release();
+    const rotateClosed = await wardrobeGone();
+    await page.getByRole("button", { name: "초대하기" }).tap();
+    const shown = (await page.locator(".room-panel--invite .room-code").textContent()).replace(/\D/g, "");
+    await page.getByRole("button", { name: "닫기", exact: true }).tap();
+    await unhangRotate();
+    check(`${tag} 옷장(3명): 다른 기기가 입장 코드를 바꾼 뒤 늦게 온 입기 응답(${rotateStatus})이 와도 초대하기의 코드는 새 코드다`,
+      rotateStatus === 200 && rotateClosed && shown === room.code && shown !== oldCode, { rotateClosed, shown: shown === room.code ? "새 코드" : shown === oldCode ? "옛 코드" : shown });
+
+    // 같은 참여자의 둘째 기기: 개인 코드로 다른 세션을 잇고(API), 이 기기와 번갈아 색을 저장한다.
+    const { personalCode } = await (await guests[1].context.get(`/api/rooms/${room.id}/personal-code`)).json();
+    const deviceB = await playwright.request.newContext({ baseURL: base });
+    try {
+      const reentered = await deviceB.post("/api/rooms/reenter", { data: { personalCode } });
+      if (reentered.status() !== 200) throw new Error(`개인 코드 재입장 ${reentered.status()}`);
+      const saveOnB = async (color) => {
+        const r = await deviceB.post(`/api/rooms/${room.id}/color`, { data: { color } });
+        if (r.status() !== 200) throw new Error(`둘째 기기 저장 ${r.status()}`);
+      };
+      const myStocking = (color) => page.waitForFunction(([selector, hex]) => [...document.querySelectorAll(`${selector} path`)].some((p) => p.getAttribute("fill") === hex),
+        [stockingOf(guests[1].id), lightOf(color)], { timeout: 15_000 }).then(() => true, () => false);
+      const shownNow = async (color) => ({ hero: await wears(page, color), stocking: await stockingHas(page, guests[1].id, color) });
+
+      // 가) 이 기기의 민트 저장 응답이 늦는 사이 둘째 기기가 남색을 저장하고, 이 기기가 남색을 다시 읽은 뒤 민트 응답이 와도 남색이다.
+      const mintSave = await holdSave();
+      await open();
+      await wardrobe.getByRole("button", { name: HERO_COLORS.mint.name, exact: true }).tap();
+      await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+      const mintStatus = await mintSave.atServer;
+      await saveOnB("navy");
+      const navyRead = await myStocking("navy");
+      const unhangMint = await hangPolls();
+      mintSave.release();
+      const mintClosed = await wardrobeGone();
+      await page.waitForTimeout(500);
+      const afterMint = { mintStatus, navyRead, mintClosed, navy: await shownNow("navy"), mint: await shownNow("mint") };
+      await unhangMint();
+      check(`${tag} 옷장(두 기기): 민트 저장 응답이 늦는 사이 둘째 기기가 남색을 저장해 남색을 다시 읽었으면, 늦은 민트 응답이 와도 캐릭터와 내 양말은 남색`,
+        mintStatus === 200 && navyRead && mintClosed && afterMint.navy.hero && afterMint.navy.stocking && !afterMint.mint.hero && !afterMint.mint.stocking, afterMint);
+
+      // 나) 저장 전에 읽기 시작한 다시 읽기(옛 색)가 저장 성공 뒤에 와도 새로 입은 색이 그대로다.
+      await myStocking("navy");
+      await open();
+      await wardrobe.getByRole("button", { name: HERO_COLORS.coral.name, exact: true }).tap();
+      let releaseOld;
+      const oldHeld = new Promise((resolve) => { releaseOld = resolve; });
+      let readOld;
+      const oldRead = new Promise((resolve) => { readOld = resolve; });
+      let first = true;
+      const laterPolls = [];
+      await page.route((url) => new URL(url).pathname === `/api/rooms/${room.id}`, async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        if (!first) return void laterPolls.push(route);
+        first = false;
+        const response = await route.fetch();
+        readOld((await response.json()).me.color);
+        await oldHeld;
+        await route.fulfill({ response }).catch(() => {});
+      });
+      const oldColor = await oldRead;
+      await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+      const coralClosed = await wardrobeGone();
+      releaseOld();
+      await page.waitForTimeout(600);
+      const afterOld = { oldColor, coralClosed, coral: await shownNow("coral"), navy: await shownNow("navy") };
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      for (const route of laterPolls) await route.abort().catch(() => {});
+      check(`${tag} 옷장(두 기기): 저장 전에 읽은 옛 다시 읽기(${oldColor})가 산호 저장 뒤에 와도 캐릭터와 내 양말은 산호`,
+        oldColor === "navy" && coralClosed && afterOld.coral.hero && afterOld.coral.stocking && !afterOld.navy.stocking, afterOld);
+
+      // 다) 아무 견본도 고르지 않은 옷장 창은 둘째 기기가 저장한 최신 색을 따라가고, 그대로 입기를 눌러도 쓰기를 보내지 않는다.
+      await open();
+      const posts = [];
+      const onRequest = (r) => { if (r.method() === "POST" && r.url().endsWith("/color")) posts.push(r.url()); };
+      page.on("request", onRequest);
+      await saveOnB("lavender");
+      const followed = await wardrobe.getByRole("button", { name: HERO_COLORS.lavender.name, exact: true })
+        .evaluate((b) => new Promise((resolve) => {
+          const done = () => b.getAttribute("aria-pressed") === "true";
+          if (done()) return resolve(true);
+          const observer = new MutationObserver(() => { if (done()) { observer.disconnect(); resolve(true); } });
+          observer.observe(b, { attributes: true });
+          setTimeout(() => { observer.disconnect(); resolve(false); }, 15_000);
+        }));
+      const untouched = {
+        followed,
+        preview: (await fills(page, ".winter-room__wardrobe-preview svg")).includes(lightOf("lavender")),
+        status: (await wardrobe.getByRole("status").textContent()).trim() === `고른 색: ${HERO_COLORS.lavender.name}`,
+      };
+      await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+      untouched.closed = await wardrobeGone();
+      await page.waitForTimeout(300);
+      page.off("request", onRequest);
+      untouched.posts = posts.length;
+      untouched.saved = (await (await deviceB.get(`/api/rooms/${room.id}`)).json()).me.color;
+      check(`${tag} 옷장(두 기기): 고르지 않은 옷장 창은 둘째 기기가 저장한 라벤더를 따라 눌림·미리보기·고른 색 글이 바뀌고, 그대로 입기를 누르면 쓰기 없이 닫혀 저장 색은 라벤더`,
+        untouched.followed && untouched.preview && untouched.status && untouched.closed && untouched.posts === 0 && untouched.saved === "lavender", untouched);
+
+      // 라) 복구를 흉내 낸다: 방 다시 읽기는 진짜 서버 응답이되 내 색은 자두·순번 0(옛 시점)으로 바꿔 돌려준다.
+      //     저장한 연두가 그 뒤 순번을 가져도 참여자·입장 코드 변경은 바로 보이고, 내 색은 정해진 끝 뒤 서버 값(자두)이다.
+      const restored = (body) => {
+        const mine = (p) => p.id === guests[1].id ? { ...p, color: "plum", colorRevision: 0 } : p;
+        return { ...body, me: mine(body.me), participants: body.participants.map(mine) };
+      };
+      await page.route((url) => new URL(url).pathname === `/api/rooms/${room.id}`, async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch();
+        if (response.status() !== 200) return route.fulfill({ response });
+        await route.fulfill({ response, json: restored(await response.json()) });
+      });
+      await open();
+      await wardrobe.getByRole("button", { name: HERO_COLORS.lime.name, exact: true }).tap();
+      const limeAt = Date.now();
+      await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+      await wardrobeGone();
+      const countBefore = (await shelfOf(room)).length;
+      const extra = await playwright.request.newContext({ baseURL: base });
+      const extraJoined = await extra.post("/api/rooms/join", { data: { code: room.code, name: `토끼${++room.joined}` } });
+      if (extraJoined.status() >= 300) throw new Error(`입장 ${extraJoined.status()}`);
+      await extra.dispose();
+      const rotatedAgain = await room.owner.post(`/api/rooms/${room.id}/invite-code`, { data: { code: room.code } });
+      if (rotatedAgain.status() !== 200) throw new Error(`코드 바꾸기 ${rotatedAgain.status()}`);
+      room.code = (await rotatedAgain.json()).room.code;
+      const header = page.locator(".winter-room__header");
+      const countSeen = await page.waitForFunction((n) => document.querySelector(".winter-room__header")?.textContent.includes(`참여자 ${n}명`),
+        countBefore + 1, { timeout: 8000 }).then(() => (Date.now() - limeAt) / 1000, () => null);
+      const limeEarly = await stockingHas(page, guests[1].id, "lime");
+      await page.getByRole("button", { name: "초대하기" }).tap();
+      const codeShown = (await page.locator(".room-panel--invite .room-code").textContent()).replace(/\D/g, "");
+      await page.getByRole("button", { name: "닫기", exact: true }).tap();
+      const plumAt = await myStocking("plum").then((ok) => ok ? (Date.now() - limeAt) / 1000 : null);
+      const restoredView = { countSeen, header: (await header.textContent()).match(/참여자 \d+명/)?.[0], code: codeShown === room.code, limeEarly, plumAt, hero: await wears(page, "plum") };
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      check(`${tag} 옷장(복구): 저장한 순번보다 낮은 순번의 방 상태가 와도 참여자 수(${countSeen?.toFixed(1)}초)·새 입장 코드는 바로 보이고, 내 색은 ${plumAt?.toFixed(1)}초 뒤 서버 값(자두)`,
+        countSeen !== null && restoredView.code && plumAt !== null && plumAt <= 16 && restoredView.hero, restoredView);
+
+      // 마) 다시 읽기가 계속 실패하는 동안에도 덧입힌 색은 정해진 시간 뒤 끝나고, 회복한 다시 읽기(옛 순번)의 서버 값을 따른다.
+      await myStocking("plum");
+      const failing = [];
+      await page.route((url) => new URL(url).pathname === `/api/rooms/${room.id}`, (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        failing.push(1);
+        return route.abort();
+      });
+      await open();
+      await wardrobe.getByRole("button", { name: HERO_COLORS.berry.name, exact: true }).tap();
+      const berryAt = Date.now();
+      await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+      await wardrobeGone();
+      const berryShown = await stockingHas(page, guests[1].id, "berry");
+      const overlayEnded = await myStocking("plum").then((ok) => ok ? (Date.now() - berryAt) / 1000 : null);
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await page.route((url) => new URL(url).pathname === `/api/rooms/${room.id}`, async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch();
+        if (response.status() !== 200) return route.fulfill({ response });
+        await route.fulfill({ response, json: restored(await response.json()) });
+      });
+      await page.waitForTimeout(4000);
+      const recovered = { berryShown, failedReads: failing.length, overlayEnded, plum: await stockingHas(page, guests[1].id, "plum"), berry: await stockingHas(page, guests[1].id, "berry") };
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      check(`${tag} 옷장(복구): 다시 읽기가 계속 실패해도(${failing.length}번) 덧입힌 산딸기는 ${overlayEnded?.toFixed(1)}초 뒤 끝나고, 회복한 다시 읽기의 서버 값(자두)을 따른다`,
+        berryShown && failing.length > 0 && overlayEnded !== null && overlayEnded <= 16 && recovered.plum && !recovered.berry, recovered);
+    } finally {
+      await deviceB.dispose();
+    }
+
+    // 내보내진 뒤의 순서 둘. 가) 늦은 입기 200이 404 다시 읽기 바로 앞에 도착해도 들어갈 수 없는 화면이 된다.
+    const beforeSave = await holdSave();
+    await open();
+    await wardrobe.getByRole("button", { name: HERO_COLORS.mint.name, exact: true }).tap();
+    await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+    const beforeStatus = await beforeSave.atServer;
+    const polls = await holdPolls();
+    await kick(room, guests[1]);
+    const pollStatus = await polls.captured;
+    beforeSave.release();
+    await page.waitForTimeout(400);
+    const releasedAt = Date.now();
+    polls.release();
+    const deniedAfter = await denied.waitFor({ timeout: 2500 }).then(() => (Date.now() - releasedAt) / 1000, () => null);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    check(`${tag} 옷장(3명): 내보내진 뒤 늦은 입기 응답(${beforeStatus})이 404 다시 읽기(${pollStatus}) 바로 앞에 와도 ${deniedAfter?.toFixed(1)}초 만에 들어갈 수 없는 화면`,
+      beforeStatus === 200 && pollStatus === 404 && deniedAfter !== null, { deniedAfter });
+
+    // 나) 들어갈 수 없는 화면이 된 뒤 늦은 입기 응답이 와도 거실을 되살리지 않는다. 셋째 친구의 새 브라우저로 본다.
+    const third = await browser.newContext({
+      viewport, deviceScaleFactor: 2, hasTouch: true, isMobile: engineName === "chromium" ? true : undefined, storageState: await guests[2].context.storageState(),
+    });
+    third.setDefaultTimeout(10_000);
+    await third.addInitScript(() => localStorage.setItem("tadaktadak:living-room-guide", "seen"));
+    try {
+      const other = await third.newPage();
+      await other.goto(`${base}/rooms/${room.id}`);
+      await other.locator(".winter-room__viewport").waitFor();
+      const otherMap = createRoomMap((await shelfOf(room)).length);
+      await walkTo(touchDriver(other), otherMap, spotOf(otherMap, "wardrobe"));
+      await other.getByRole("button", { name: examineName("옷장"), exact: true }).tap();
+      const otherWardrobe = other.getByRole("dialog", { name: "옷장", exact: true });
+      await otherWardrobe.waitFor();
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      let reached;
+      const atServer = new Promise((resolve) => { reached = resolve; });
+      await other.route("**/api/rooms/*/color", async (route) => {
+        const response = await route.fetch();
+        reached(response.status());
+        await held;
+        await route.fulfill({ response }).catch(() => {});
+      });
+      await otherWardrobe.getByRole("button", { name: HERO_COLORS.lime.name, exact: true }).tap();
+      await otherWardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+      const savedStatus = await atServer;
+      await kick(room, guests[2]);
+      const otherDenied = other.getByRole("heading", { name: "들어갈 수 없는 방" });
+      const deniedShown = await otherDenied.waitFor({ timeout: 8000 }).then(() => true, () => false);
+      release();
+      await other.waitForTimeout(1500);
+      const late = { savedStatus, deniedShown, stillDenied: await otherDenied.isVisible(), room: await other.locator(".winter-room__viewport").count() };
+      await other.unrouteAll({ behavior: "ignoreErrors" });
+      check(`${tag} 옷장(3명): 입기 응답(${savedStatus})이 늦는 사이 내보내져 들어갈 수 없는 화면이 된 뒤 응답이 와도 거실을 되살리지 않는다`,
+        savedStatus === 200 && deniedShown && late.stillDenied && late.room === 0, late);
+    } finally {
+      await third.close();
+    }
+  } finally {
+    await context.close();
+    for (const guest of guests) await guest.context.dispose();
+    // 실패로 남은 친구가 있으면 내보내 다음 조합을 3명 방으로 시작한다.
+    for (const p of (await shelfOf(room)).filter(({ name }) => name !== OWNER)) await kick(room, p);
+  }
+}
+
 const engines = [["chromium", playwright.chromium], ["webkit", playwright.webkit]];
 const sizes = [{ width: 390, height: 844 }, { width: 320, height: 568 }];
 try {
@@ -1340,7 +1935,7 @@ try {
       for (const room of rooms) {
         const tag = `${engineName}-${viewport.width}x${viewport.height}-${room.count}p`;
         if (process.env.GAME_ROOM_ONLY && !new RegExp(process.env.GAME_ROOM_ONLY).test(tag)) continue;
-        for (const journey of [touchJourney, gotoJourney, keyboardJourney, motionJourney, blockedStorageJourney]) {
+        for (const journey of [touchJourney, gotoJourney, keyboardJourney, motionJourney, blockedStorageJourney, wardrobeJourney]) {
           try {
             await journey(engineName, browser, viewport, room, tag);
           } catch (error) {
@@ -1354,6 +1949,11 @@ try {
         await gotoRosterJourney(engineName, browser, viewport, kickRoom, tag);
       } catch (error) {
         check(`${tag} gotoRosterJourney 중단`, false, error.message.split("\n").slice(0, 3).join(" "));
+      }
+      try {
+        await wardrobeRosterJourney(engineName, browser, viewport, kickRoom, tag);
+      } catch (error) {
+        check(`${tag} wardrobeRosterJourney 중단`, false, error.message.split("\n").slice(0, 3).join(" "));
       }
     }
     await browser.close();

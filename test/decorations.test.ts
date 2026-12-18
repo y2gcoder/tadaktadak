@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { HERO_COLORS, type HeroColor } from "../shared/hero-colors.ts";
 import { clampToTree, isDecorationKind, isOnTree, readPosition, TREE_BOUNDS, treeHalfWidth } from "../shared/decorations.ts";
 import {
-  MAP_SPRITE_SIZE, MAP_SPRITES, paletteFor, PARTICIPANT_PALETTES, SPRITE_SIZE, SPRITES, UNKNOWN_PALETTE,
+  MAP_SPRITE_SIZE, MAP_SPRITES, paletteFor, SPRITE_SIZE, SPRITES, UNKNOWN_PALETTE,
 } from "../src/features/decorations/sprites.ts";
 import { PROPS, TREE_OFFSET } from "../src/features/living-room/game/room-art.ts";
 import { MAP_SIZE } from "../src/features/living-room/game/room-map.ts";
@@ -111,10 +112,16 @@ test("지도 트리의 어느 장식 자리에 어느 종류를 달아도, 지�
   }
 });
 
-test("장식 색은 참여자 순서의 양말 색, 모르는 참여자는 중립색", () => {
-  const ids = ["a", "b", "c", "d", "e"];
-  assert.equal(paletteFor("a", ids), PARTICIPANT_PALETTES[0]);
-  assert.equal(paletteFor("d", ids), PARTICIPANT_PALETTES[3]);
-  assert.equal(paletteFor("e", ids), PARTICIPANT_PALETTES[0]);
-  assert.equal(paletteFor("z", ids), UNKNOWN_PALETTE);
+test("장식 색은 단 사람의 양말 색: 고른 색, 고르지 않았으면 선반 순서의 기본 색, 모르는 참여자는 중립색", () => {
+  const people = ["a", "b", "c", "d", "e", "f"].map((id) => ({ id, color: null as HeroColor | null }));
+  const tint = (fill: string, shade: string) => ({ fill, shade });
+  // 고르지 않은 앞 네 사람은 옷장 이전의 장식 색 그대로다. 다섯째·여섯째는 예전에 첫째·둘째 색을 되풀이했지만 이제 자기 양말 색이다.
+  assert.deepEqual(people.map(({ id }) => paletteFor(id, people)), [
+    tint("#ce666c", "#9d4657"), tint("#6a9c99", "#417883"), tint("#dfa364", "#a56e52"),
+    tint("#aa88ab", "#755d8d"), tint("#5e9c5a", "#3f6e3d"), tint("#7894a6", "#536e86"),
+  ]);
+  const picked = people.map((p) => (p.id === "b" ? { ...p, color: "navy" as const } : p));
+  assert.deepEqual(paletteFor("b", picked), tint(...HERO_COLORS.navy.tint));
+  assert.deepEqual(paletteFor("a", picked), paletteFor("a", people), "다른 사람의 장식 색은 그대로");
+  assert.equal(paletteFor("z", people), UNKNOWN_PALETTE);
 });

@@ -5,6 +5,7 @@ import { listReceivedCards, readReceivedCard, sendCard } from "./cards";
 import { routeDecorations } from "./decorations";
 import { routeGifts } from "./gifts";
 import { apiError } from "./http";
+import { saveParticipantColor } from "./participant-color";
 import { routePhotos } from "./photos";
 import { getPersonalCode, reenterRoom } from "./reentry";
 import { routeRoomManagement } from "./room-management";
@@ -16,6 +17,7 @@ const CARDS_PATH = /^\/api\/rooms\/([^/]+)\/cards$/;
 const CARD_PATH = /^\/api\/rooms\/([^/]+)\/cards\/([^/]+)$/;
 const ROOM_PATH = /^\/api\/rooms\/([^/]+)$/;
 const PERSONAL_CODE_PATH = /^\/api\/rooms\/([^/]+)\/personal-code$/;
+const COLOR_PATH = /^\/api\/rooms\/([^/]+)\/color$/;
 const WINTER_RETURN_PATH = /^\/api\/rooms\/([^/]+)\/winter-2026-return$/;
 
 export default {
@@ -47,6 +49,8 @@ export default {
       if (roomId !== undefined && isRoomId(roomId) && method === "GET") return await getRoom(request, env, roomId);
       const codeRoomId = PERSONAL_CODE_PATH.exec(pathname)?.[1];
       if (codeRoomId !== undefined && isRoomId(codeRoomId) && method === "GET") return await getPersonalCode(request, env, codeRoomId);
+      const colorRoomId = COLOR_PATH.exec(pathname)?.[1];
+      if (method === "POST" && colorRoomId && isRoomId(colorRoomId)) return await saveParticipantColor(request, env, colorRoomId);
       const returnRoomId = WINTER_RETURN_PATH.exec(pathname)?.[1];
       if (method === "POST" && returnRoomId && isRoomId(returnRoomId)) return await recordWinter2026Return(request, env, returnRoomId);
       const management = await routeRoomManagement(request, env, pathname);

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { GiftsResponse } from "../../../shared/gifts";
+import type { HeroColor } from "../../../shared/hero-colors";
 import type { Photo } from "../../../shared/photos";
 import type { RoomState } from "../../../shared/rooms";
 import { api, ApiFailure } from "../../lib/api";
@@ -25,16 +26,42 @@ import { leaveRoom, RoomDoorLink, RoomMenu, RoomPanel, type RoomPanelKind } from
 type Load = { state: "loading" } | { state: "ready"; room: RoomState } | { state: "denied" } | { state: "error" };
 const ROOM_POLL_MS = 3000;
 const ROOM_REQUEST_TIMEOUT_MS = 10_000;
+// 방금 저장한 색을 덧입히는 끝. 저장한 순번 이상을 다시 읽으면 바로 끝나고, 아니어도(D1을 옛 시점으로 복구해 순번이 내려간 경우,
+// 다시 읽기가 계속 실패하는 경우) 성공한 다시 읽기 3번이나 12초가 지나면 끝나 서버 값을 따른다.
+const SAVED_COLOR_READS = 3;
+const SAVED_COLOR_MS = 12_000;
+type SavedColor = { participantId: string; color: HeroColor | null; revision: number; reads: number; until: number };
+
+// 다시 읽은 방 상태로 덧입힌 색의 끝을 정한다.
+function settleSavedColor(saved: SavedColor | null, room: RoomState): SavedColor | null {
+  if (!saved || saved.participantId !== room.me.id) return saved;
+  if (room.me.colorRevision >= saved.revision) return null;
+  const reads = saved.reads + 1;
+  return reads >= SAVED_COLOR_READS ? null : { ...saved, reads };
+}
 
 // 방 화면. 서버가 이 브라우저의 세션이 방 참여자인지 확인한 뒤에만 방 상태(RoomState)를 받는다.
 export function RoomScreen({ roomId }: { roomId: string }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const revision = useRef(0);
+  // 방 상태를 지금 한 번 더 읽는다(다시 읽는 중이면 그 뒤에 한 번 더). 이 다시 읽기는 아래 revision 가드를 그대로 거친다.
+  const pull = useRef(() => {});
+  // 방금 저장한 색. 다시 읽은 방 상태는 언제나 받되(참여자·입장 코드·사진 등), 그 상태의 내 순번이 저장한 순번보다 낮으면
+  // 내 색만 이 색으로 덧입힌다. 저장 전에 읽은 다시 읽기가 늦게 와도 옛 색으로 깜빡이지 않게 하는 것이고, 끝이 있다(settleSavedColor).
+  const [savedColor, setSavedColor] = useState<SavedColor | null>(null);
+  const current = useRef(load);
+  current.current = load;
+  useEffect(() => {
+    if (!savedColor) return;
+    const timer = window.setTimeout(() => setSavedColor((now) => now === savedColor ? null : now), savedColor.until - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [savedColor]);
 
   useEffect(() => {
     let active = true;
     let inFlight: AbortController | null = null;
     let foregroundPending = false;
+    let again = false;
 
     async function refresh() {
       if (!active || inFlight || document.visibilityState !== "visible") return;
@@ -47,7 +74,10 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       try {
         const room = await api.getRoom(roomId, controller.signal);
         if (!active) return;
-        if (startedAt === revision.current) setLoad({ state: "ready", room });
+        if (startedAt === revision.current) {
+          setLoad({ state: "ready", room });
+          setSavedColor((saved) => settleSavedColor(saved, room));
+        }
         if (foregroundVisit && !foregroundPending && room.winter2026ReturnOpen) recordVisibleRoomVisit(roomId);
       } catch (error) {
         if (!active || startedAt !== revision.current) return;
@@ -56,7 +86,10 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       } finally {
         window.clearTimeout(timeout);
         inFlight = null;
-        if (foregroundPending) void refresh();
+        if (foregroundPending || again) {
+          again = false;
+          void refresh();
+        }
       }
     }
 
@@ -69,12 +102,17 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       if (event.persisted) foreground();
     }
 
+    pull.current = () => {
+      if (inFlight) again = true;
+      else void refresh();
+    };
     foreground();
     const timer = window.setInterval(refresh, ROOM_POLL_MS);
     document.addEventListener("visibilitychange", foreground);
     window.addEventListener("pageshow", restore);
     return () => {
       active = false;
+      pull.current = () => {};
       inFlight?.abort();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", foreground);
@@ -121,13 +159,26 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       </main>
     );
   }
+  const shown = savedColor && savedColor.participantId === load.room.me.id && load.room.me.colorRevision < savedColor.revision
+    ? withColor(load.room, savedColor.participantId, savedColor.color)
+    : load.room;
   return (
     <RoomView
       key={load.room.me.id}
-      state={load.room}
+      state={shown}
       onRoomChange={(room) => {
         revision.current += 1;
         setLoad({ state: "ready", room });
+      }}
+      onColorSaved={(participantId, color, colorRevision) => {
+        // 저장 응답은 색과 순번뿐이다. 방 상태는 곧바로 다시 읽어 맞춘다. 이미 그 순번 이상의 방 상태를 보고 있으면
+        // (다른 기기가 그 뒤에 저장한 것을 읽은 뒤 늦게 온 응답) 덧입히지 않는다.
+        const now = current.current;
+        const seen = now.state === "ready" && now.room.me.id === participantId ? now.room.me.colorRevision : -1;
+        if (colorRevision > seen) {
+          setSavedColor({ participantId, color, revision: colorRevision, reads: 0, until: Date.now() + SAVED_COLOR_MS });
+        }
+        pull.current();
       }}
       onPhotosChange={(photos) => {
         revision.current += 1;
@@ -135,6 +186,14 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       }}
     />
   );
+}
+
+function withColor(room: RoomState, participantId: string, color: HeroColor | null): RoomState {
+  return {
+    ...room,
+    me: { ...room.me, color },
+    participants: room.participants.map((participant) => participant.id === participantId ? { ...participant, color } : participant),
+  };
 }
 
 function recordVisibleRoomVisit(roomId: string) {
@@ -146,9 +205,10 @@ function recordVisibleRoomVisit(roomId: string) {
     .finally(() => window.clearTimeout(timeout));
 }
 
-function RoomView({ state, onRoomChange, onPhotosChange }: {
+function RoomView({ state, onRoomChange, onColorSaved, onPhotosChange }: {
   state: RoomState;
   onRoomChange: (room: RoomState) => void;
+  onColorSaved: (participantId: string, color: HeroColor | null, colorRevision: number) => void;
   onPhotosChange: (photos: Photo[]) => void;
 }) {
   const { room, me, participants } = state;
@@ -237,6 +297,17 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
         }
         onOpenPhoto={() => photo.open(true)}
         onWriteCard={composer.open}
+        onSaveColor={async (color) => {
+          // 다른 쓰기와 같이 10초 안에 답이 없으면 그만두고 실패로 알린다. 옷장 창은 닫기·Esc로 다시 나갈 수 있다.
+          const controller = new AbortController();
+          const timeout = window.setTimeout(() => controller.abort(), ROOM_REQUEST_TIMEOUT_MS);
+          try {
+            const saved = await api.saveColor(room.id, { color }, controller.signal);
+            onColorSaved(me.id, saved.color, saved.colorRevision);
+          } finally {
+            window.clearTimeout(timeout);
+          }
+        }}
         treeDecorations={tree.layer}
         onDecorateTree={tree.open}
         onReadCards={() => inbox.open(true)}

@@ -1,6 +1,7 @@
 // 장식 픽셀 그림. 꾸미기 창은 5×5 마스크에 둘레 1px 테두리를 붙인 7×7, 거실 지도의 트리는 테두리까지 그린 5×5다.
-// 색은 단 사람의 양말 색(거실 stockings.png와 같은 값)이라 누가 단 장식인지 알 수 있다.
+// 색은 단 사람의 양말 색(옷장에서 고른 색, 없으면 선반 순서의 기본 색, shared/hero-colors.ts)이라 누가 단 장식인지 알 수 있다.
 import type { DecorationKind } from "../../../shared/decorations.ts";
+import { colorsFor, HERO_COLORS, type HeroColor } from "../../../shared/hero-colors.ts";
 
 export const SPRITE_SIZE = 7;
 
@@ -13,14 +14,6 @@ const masks: Record<DecorationKind, string[]> = {
 };
 
 export type Palette = { fill: string; shade: string };
-
-// LivingRoom의 양말 순서(rose, teal, gold, plum)와 같다. 참여자 목록의 순서로 고른다.
-export const PARTICIPANT_PALETTES: readonly Palette[] = [
-  { fill: "#ce666c", shade: "#9d4657" },
-  { fill: "#6a9c99", shade: "#417883" },
-  { fill: "#dfa364", shade: "#a56e52" },
-  { fill: "#aa88ab", shade: "#755d8d" },
-];
 
 // 참여자 목록에 아직 없는 사람(방 상태를 다시 읽기 전에 들어온 친구)의 장식.
 export const UNKNOWN_PALETTE: Palette = { fill: "#e9c9ab", shade: "#d0a480" };
@@ -98,9 +91,12 @@ export function toneColor(tone: Pixel["tone"], palette: Palette): string {
   }
 }
 
-export function paletteFor(participantId: string, participantIds: readonly string[]): Palette {
-  const index = participantIds.indexOf(participantId);
-  return index === -1 ? UNKNOWN_PALETTE : PARTICIPANT_PALETTES[index % PARTICIPANT_PALETTES.length]!;
+// participants는 방 상태의 참여자 순서(선반 순서)다. 고른 색이 바뀌면 다음 방 상태 다시 읽기에서 장식 색도 바뀐다.
+export function paletteFor(participantId: string, participants: ReadonlyArray<{ id: string; color: HeroColor | null }>): Palette {
+  const colors = colorsFor(participants, participantId);
+  if (!colors) return UNKNOWN_PALETTE;
+  const [fill, shade] = HERO_COLORS[colors.worn].tint;
+  return { fill, shade };
 }
 
 export const KIND_LABELS: Record<DecorationKind, string> = {

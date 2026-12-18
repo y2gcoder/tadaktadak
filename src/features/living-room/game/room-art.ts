@@ -1,5 +1,5 @@
 import { TREE_AREA, TREE_BOUNDS, treeHalfWidth } from "../../../../shared/decorations.ts";
-import { TINTS, type HeroTint } from "./hero-art.ts";
+import { HERO_COLORS, type HeroColor } from "../../../../shared/hero-colors.ts";
 import { sprite, type Pixel } from "./pixels.ts";
 import { FIXTURES, fixtureDepth, MAP_SIZE, ROWS, STOCKING_COLUMNS, TILE, WALL_ROWS, type Fixture, type Rect } from "./room-map.ts";
 
@@ -327,18 +327,18 @@ const STOCKING = [
 ];
 const STOCKING_TOP = MANTEL_Y + 7;
 
-export type MapStocking = { tint: HeroTint; own: boolean };
+// id: 양말 주인(참여자 ID). 화면은 양말마다 따로 묶어 그 주인을 표시한다.
+export type MapStocking = { id: string; color: HeroColor; own: boolean };
 
-export function stockingPixels(stockings: readonly MapStocking[]): Pixel[] {
-  return stockings.slice(0, STOCKING_COLUMNS.length).flatMap(({ tint, own }, slot) => {
-    const x = STOCKING_COLUMNS[slot]! * TILE + 2;
-    const [light, dark] = TINTS[tint];
-    return [
-      [x + 5, MANTEL_Y + 5, 2, 2, GOLD.dark] as Pixel,
-      [x + 5, MANTEL_Y + 5, 1, 1, GOLD.mid] as Pixel,
-      ...sprite(STOCKING, { F: light, S: dark, W: PAPER, w: CREAM, h: CREAM, o: INK, "*": own ? GOLD.dark : PAPER }, x, STOCKING_TOP),
-    ];
-  });
+// 선반 slot번째 칸에 건 양말 하나(고리와 양말).
+export function stockingPixels({ color, own }: MapStocking, slot: number): Pixel[] {
+  const x = STOCKING_COLUMNS[slot]! * TILE + 2;
+  const [light, dark] = HERO_COLORS[color].tint;
+  return [
+    [x + 5, MANTEL_Y + 5, 2, 2, GOLD.dark],
+    [x + 5, MANTEL_Y + 5, 1, 1, GOLD.mid],
+    ...sprite(STOCKING, { F: light, S: dark, W: PAPER, w: CREAM, h: CREAM, o: INK, "*": own ? GOLD.dark : PAPER }, x, STOCKING_TOP),
+  ];
 }
 
 // 선물 자리: 붉은 리본 테두리를 두른 초록 누빔 천(평평함, 앞 가장자리 1픽셀 두께)과 뒤쪽 가장자리의 금색 나비매듭.
@@ -513,6 +513,63 @@ function plant(): Pixel[] {
   ];
 }
 
+// 옷장(32×40): 왼쪽 벽에 붙어 이쪽(아래)을 보는 키 큰 두 문짜리 나무 옷장. 자리(2×2칸)보다 8픽셀 높아 위 칸에 선 캐릭터의 발을
+// 가린다(그 캐릭터는 옷장 뒤에 선다). 윗면이 밝은 처마, 문마다 들어간 판 두 개(그늘진 위·왼쪽, 빛 받는 아래·오른쪽),
+// 문틈 양옆 금색 손잡이, 아래 서랍 하나(손잡이 둘), 받침과 짧은 다리 둘. 문틈으로 목도리 끝(ROSE)이 늘어져 옷장임을 알린다.
+// o: 윤곽, H·L·M·D·E: 나무(밝은 쪽부터), K: 손잡이, R·r: 목도리(밝은·어두운).
+const WARDROBE = [
+  "..oooooooooooooooooooooooooooo..",
+  ".oHHHHHHHHHHHHHHHHHHHHHHHHHHHHo.",
+  "oHLLLLLLLLLLLLLLLLLLLLLLLLLLLLLo",
+  "oLMMMMMMMMMMMMMMMMMMMMMMMMMMMMDo",
+  "oooooooooooooooooooooooooooooooo",
+  ".oLMMMMMMMMMMMMDLMMMMMMMMMMMMDo.",
+  ".oLMDDDDDDDDDDMDLMDDDDDDDDDDMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDLLLLLLLLLMDLMDLLLLLLLLLMDo.",
+  ".oLMMMMMMMMMMMKDLKMMMMMMMMMMMDo.",
+  ".oLMMMMMMMMMMMMRrMMMMMMMMMMMMDo.",
+  ".oLMDDDDDDDDDDMRrMDDDDDDDDDDMDo.",
+  ".oLMDMMMMMMMMLMRrMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMRrMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMrRMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMrRMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMRrMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMRRMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDMMMMMMMMLMDLMDMMMMMMMMLMDo.",
+  ".oLMDLLLLLLLLLMDLMDLLLLLLLLLMDo.",
+  ".oLMMMMMMMMMMMMDLMMMMMMMMMMMMDo.",
+  ".oLDDDDDDDDDDDDDDDDDDDDDDDDDDDo.",
+  ".oLMMMMMMMMMMMMKKMMMMMMMMMMMMDo.",
+  ".oLLLLLLLLLLLLLLLLLLLLLLLLLLLDo.",
+  ".oEEEEEEEEEEEEEEEEEEEEEEEEEEEEo.",
+  ".oooooooooooooooooooooooooooooo.",
+  ".oLDo......................oLDo.",
+  "..oo........................oo..",
+];
+function wardrobe(): Pixel[] {
+  const [x, y, , height] = px(FIXTURES.wardrobe);
+  const top = y + height - WARDROBE.length;
+  return [
+    castShadow(x + 1, y + height - 8, 30, 8),
+    ...sprite(WARDROBE, {
+      o: INK, H: WOOD.hi, L: WOOD.light, M: WOOD.mid, D: WOOD.dark, E: WOOD.deep, K: GOLD.mid, R: ROSE.light, r: ROSE.mid,
+    }, x, top),
+  ];
+}
+
 // 안락의자(32×26): 이쪽(아래)을 보고 앉는 의자. 위가 둥근 등받이(세로 골 누빔),
 // 둥글게 말린 양 팔걸이(앞면에 소용돌이), 도톰한 방석(윗면·앞면), 받침, 받침 아래 나무 다리 둘.
 // o: 윤곽, H·L·M·D·E: 천(밝은 쪽부터), K·k·d: 다리(밝은 쪽부터).
@@ -670,6 +727,7 @@ const prop = (fixture: Fixture, pixels: Pixel[]) => ({ fixture, depth: fixtureDe
 export const PROPS: ReadonlyArray<{ fixture: Fixture; depth: number; pixels: readonly Pixel[] }> = [
   prop("tree", treePixels()),
   prop("plant", plant()),
+  prop("wardrobe", wardrobe()),
   prop("armchair", armchair()),
   prop("sofa", sofa()),
   prop("sideTable", sideTable()),

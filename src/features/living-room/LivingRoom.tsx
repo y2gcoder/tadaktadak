@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { colorOf, colorsFor, type HeroColor } from "../../../shared/hero-colors";
 import { ROOM_PARTICIPANT_LIMIT } from "../../../shared/rooms";
-import { Hero, STOCKING_TINTS } from "./game/Hero";
+import { Hero } from "./game/Hero";
 import {
   camera, createRoomMap, facingTarget, FIXTURES, fixtureDepth, heroDepth, MAP_SIZE, pathTo, SPAWN, step, TILE, VIEW,
   type Direction, type Rect, type RoomObject as MapObject, type Target,
@@ -8,6 +9,7 @@ import {
 import { RoomTiles, SLOTS, type MapStocking } from "./game/RoomTiles";
 import { useControlsGuide } from "./useControlsGuide";
 import { useRoomMotion } from "./useRoomMotion";
+import { Wardrobe } from "./Wardrobe";
 import "./living-room.css";
 
 // 대화창으로 살펴보는 물건(액자는 사진 화면을 연다). 선물은 RoomScreen이 준 문장이 있으면 그것을 쓴다.
@@ -17,6 +19,7 @@ const objects = {
   fireplace: { title: "벽난로", description: "장작이 타닥타닥 타고 있다. 손을 가까이 대니 따뜻하다." },
   gifts: { title: "선물", description: "트리 아래에 리본을 두른 선물 자리가 있다." },
   plant: { title: "화분", description: "잎이 반들반들한 화분이다. 한겨울에도 초록빛이 그대로다." },
+  wardrobe: { title: "옷장", description: "모자와 목도리를 넣어 둔 옷장이다." },
   armchair: { title: "안락의자", description: "푹신한 안락의자다. 한번 앉으면 일어나기 싫어질 것 같다." },
   sofa: { title: "소파", description: "벽난로 쪽을 바라보는 소파다. 쿠션에 아직 온기가 남아 있다." },
   sideTable: { title: "스탠드", description: "작은 탁자 위 스탠드가 노란 불빛을 둥글게 비춘다." },
@@ -28,7 +31,7 @@ type RoomObject = keyof typeof objects;
 type Selection = { object: RoomObject } | { participantId: string };
 // 바로가기 목록에서 내 양말 다음에 오는 물건 순서. 친구 양말은 벽난로 뒤에 온다.
 const WALL_OBJECTS = ["window", "photo", "fireplace"] as const satisfies readonly MapObject[];
-const FLOOR_OBJECTS = ["tree", "gifts", "plant", "armchair", "sofa", "sideTable", "logs", "exit"] as const satisfies readonly MapObject[];
+const FLOOR_OBJECTS = ["tree", "gifts", "plant", "wardrobe", "armchair", "sofa", "sideTable", "logs", "exit"] as const satisfies readonly MapObject[];
 // 바로가기의 목적지. 양말은 선반 칸이 아니라 사람으로 기억해, 걷는 중 참여자가 바뀌어도 같은 사람의 양말로 간다.
 type Destination = { kind: "object"; object: MapObject } | { kind: "stocking"; participantId: string };
 // 캐릭터를 움직이는 것: 패드나 방향키를 누르고 있거나, 바로가기로 고른 물건까지 저절로 걷는 중이다.
@@ -39,6 +42,8 @@ const EN_ROUTE = "이동 중…";
 export type LivingRoomParticipant = {
   id: string;
   name: string;
+  // 옷장에서 고른 색. null이면 선반 순서의 기본 색이다.
+  color: HeroColor | null;
 };
 
 export type LivingRoomProps = {
@@ -47,6 +52,8 @@ export type LivingRoomProps = {
   currentParticipantId: string;
   onReadCards?: (participantId: string) => void;
   onWriteCard?: (participantId: string) => void;
+  // 옷장에서 고른 색을 내 색으로 저장한다(null이면 기본 색으로 되돌린다). 실패하면 reject해 옷장 창에 알린다.
+  onSaveColor?: (color: HeroColor | null) => Promise<void>;
   // 트리 그림 위에 겹쳐 그릴 장식(#8)과, 트리 대화창의 "장식 달기" 동작.
   treeDecorations?: ReactNode;
   onDecorateTree?: () => void;
@@ -117,6 +124,7 @@ export function LivingRoom({
   currentParticipantId,
   onReadCards,
   onWriteCard,
+  onSaveColor,
   treeDecorations,
   onDecorateTree,
   giftBoxes,
@@ -147,16 +155,26 @@ export function LivingRoom({
   const guide = useControlsGuide();
   const guideOpen = !guide.seen && !guideOnHold;
   const [selection, setSelection] = useState<Selection | null>(null);
+  // 옷장 창이 열려 있는지와, 그 창에서 미리 입혀 본 색(입기 전).
+  const [wardrobeOpen, setWardrobeOpen] = useState(false);
+  // 옷장에서 미리 입혀 본 견본. "default"는 기본 색 칸이고, 색은 그릴 때마다 지금 선반 자리로 계산한다.
+  const [preview, setPreview] = useState<HeroColor | "default" | null>(null);
   const motion = useRoomMotion();
   // 선반에는 양말을 6개까지 건다. 정원이 생기기 전에 6명을 넘은 방의 나머지 양말은 벽난로 대화창에서 고른다.
   const mantelParticipants = participants.slice(0, ROOM_PARTICIPANT_LIMIT);
   const extraParticipants = participants.slice(ROOM_PARTICIPANT_LIMIT);
   const stockingCount = mantelParticipants.length;
   const myIndex = mantelParticipants.findIndex(({ id }) => id === currentParticipantId);
+  // 3초마다 다시 읽은 참여자 목록이 새 배열이어도 양말 색이 같으면 지도 그림을 다시 그리지 않는다.
+  const stockingKey = mantelParticipants.map(({ id }) => `${id}:${colorsFor(participants, id)!.worn}`).join();
   const stockings = useMemo(
-    () => Array.from({ length: stockingCount }, (_, index): MapStocking => ({ tint: STOCKING_TINTS[index]!, own: index === myIndex })),
-    [stockingCount, myIndex],
+    () => mantelParticipants.map(({ id }, index): MapStocking => ({ id, color: colorsFor(participants, id)!.worn, own: index === myIndex })),
+    [stockingKey, myIndex],
   );
+  // 기본 색은 선반 칸이 아니라 전체 참여자 순서의 자리로 정한다(6명을 넘은 방의 장식 색과 같게).
+  const mine = colorsFor(participants, currentParticipantId);
+  const fallback = mine?.fallback ?? colorOf(null, 0);
+  const worn = mine?.worn ?? fallback;
   const map = useMemo(() => createRoomMap(stockingCount), [stockingCount]);
   const [walker, setWalker] = useState({ hero: SPAWN, stride: 0 });
   const latest = useRef({ map, walker, reduced: motion.reduced, mantel: mantelParticipants });
@@ -173,7 +191,9 @@ export function LivingRoom({
   const padPress = useRef<{ pointerId: number; button: HTMLElement } | null>(null);
   // 지금 누르고 있는 A 키(Space·Enter)들과, 누르고 있는 동안 A가 창이나 화면을 연 키들. 연 키는 저마다 떼기 전까지 자동 반복과
   // 떼는 순간의 누르기가 새로 열린 창 안의 버튼(장식 달기·닫기 등)을 누르지 않게 막는다. 다시 누르면 평소대로 눌린다.
-  const aKeys = useRef({ held: new Set<string>(), opened: new Set<string>() });
+  // pressedOn: 키를 처음 누를 때 초점이 있던 곳. 누른 채 초점이 옮겨 가면(창 안 닫기를 눌러 A로 돌아오는 등) 자동 반복이
+  // 새로 초점을 받은 버튼(A)을 누르지 않게 막는다.
+  const aKeys = useRef({ held: new Set<string>(), opened: new Set<string>(), pressedOn: new Map<string, Element | null>() });
   const { hero } = walker;
   const view = camera(hero);
   const target = facingTarget(hero, map);
@@ -252,7 +272,8 @@ export function LivingRoom({
       if (!event.repeat) {
         keys.held.add(event.key);
         keys.opened.delete(event.key);
-      } else if (keys.opened.has(event.key)) {
+        keys.pressedOn.set(event.key, document.activeElement);
+      } else if (keys.opened.has(event.key) || keys.pressedOn.get(event.key) !== document.activeElement) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -260,6 +281,7 @@ export function LivingRoom({
     function guardUp(event: KeyboardEvent) {
       const keys = aKeys.current;
       keys.held.delete(event.key);
+      keys.pressedOn.delete(event.key);
       if (!keys.opened.delete(event.key)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -367,6 +389,7 @@ export function LivingRoom({
       return;
     }
     if (target.object === "photo") onOpenPhoto?.();
+    else if (target.object === "wardrobe" && onSaveColor) setWardrobeOpen(true);
     else setSelection({ object: target.object });
   }
 
@@ -374,7 +397,7 @@ export function LivingRoom({
     setNotice(({ count }) => ({ text, count: count + 1 }));
   }
 
-  // 바로가기 목록 순서: 내 양말, 벽의 물건, 친구 양말, 바닥의 물건과 나가는 곳.
+  // 바로가기 목록 순서: 내 양말, 벽의 물건, 친구 양말, 바닥의 물건(트리·선물·화분·옷장·안락의자·소파·스탠드·장작 바구니)과 나가는 곳.
   function destinations(): Array<{ destination: Destination; name: string; own?: true }> {
     const stocking = (participant: LivingRoomParticipant) => ({
       destination: { kind: "stocking", participantId: participant.id } as const,
@@ -511,7 +534,7 @@ export function LivingRoom({
                 zIndex: heroDepth(hero),
               }}
             >
-              <Hero facing={hero.facing} walking={walking} stride={walker.stride} tint={STOCKING_TINTS[Math.max(0, myIndex)]!} />
+              <Hero facing={hero.facing} walking={walking} stride={walker.stride} color={preview === "default" ? fallback : preview ?? worn} />
             </div>
           </div>
           {targetName && !enRoute && (
@@ -678,6 +701,19 @@ export function LivingRoom({
           </form>
         </div>
       </dialog>
+
+      {wardrobeOpen && onSaveColor && (
+        <Wardrobe
+          saved={participants.find(({ id }) => id === currentParticipantId)?.color ?? null}
+          fallback={fallback}
+          onPreview={setPreview}
+          onSave={onSaveColor}
+          onClose={() => {
+            setWardrobeOpen(false);
+            examineButton.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
 
       {/* 처음 안내: 휴대폰에서는 패드와 A만 말하고, 키보드 안내는 마우스·트랙패드가 있는 기기에서만 보인다. */}
       {guideOpen && (

@@ -125,8 +125,22 @@ export async function verifyDenseDecorations({ open, base, check, openEditor, di
     assert.equal(editorSize.scenePx, 5);
     assert.deepEqual(rows.map(d => d.kind), ["ball", "star", "bell", "heart", "ball", "star", "bell", "heart"]);
     const colors = await page.eval(`[...new Set([...document.querySelectorAll("${layer} [data-decoration-id]")].map(g => g.querySelectorAll("path")[1].getAttribute("fill")))]`);
-    assert.equal(colors.length, 2);
+    // 옷장 색을 고르지 않은 두 사람은 옷장 이전과 같은 선반 순서의 색이다(방장 장미, 친구 청록).
+    assert.deepEqual(colors.sort(), ["#6a9c99", "#ce666c"]);
     check(page.label + " 두 색·네 모양 8개 재방문 좌표와 크기", true, { roomSize, editorSize, colors });
+  }
+
+  // 옷장 색(#116): 친구가 색을 고르면 방장 화면의 친구 장식만 4초 안에 그 색이 되고, 기본 색으로 되돌리면 다시 청록이다.
+  const friendItems = rows.slice(4).map(d => `${layer} [data-decoration-id="${d.id}"] path`).join(", ");
+  const ownerItems = rows.slice(0, 4).map(d => `${layer} [data-decoration-id="${d.id}"] path`).join(", ");
+  const fillsIn = (selector) => `[...new Set([...document.querySelectorAll(${JSON.stringify(selector)})].map(e => e.getAttribute("fill")))]`;
+  for (const [color, fill] of [["navy", "#4a5a94"], [null, "#6a9c99"]]) {
+    const at = Date.now();
+    const status = await friend.eval(`fetch("/api" + location.pathname + "/color", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ color: ${JSON.stringify(color)} }) }).then(r => r.status)`);
+    const shown = await owner.waitFor(`${fillsIn(friendItems)}.includes("${fill}") ? Date.now() : null`, 8000);
+    const ownerFills = await owner.eval(fillsIn(ownerItems));
+    check(`${owner.label} 친구 옷장 색 ${color ?? "기본"} → 친구 장식만 ${shown - at}ms 만에 ${fill}`,
+      status === 200 && shown - at <= 4000 && ownerFills.includes("#ce666c") && !ownerFills.includes(fill), { status, ms: shown - at, ownerFills });
   }
 
   for (const [i, page] of pages.entries()) {

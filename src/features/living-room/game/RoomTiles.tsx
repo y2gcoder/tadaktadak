@@ -3,7 +3,7 @@ import { toPaths, type Pixel } from "./pixels";
 import {
   BACKDROP, FAST_FLAKES, FLAKE_PERIOD, FLAME_LEFT, FLAME_RIGHT, PROPS, SLOW_FLAKES, SNOW_PANES, SPARKS, stockingPixels, WINDOW_X, type MapStocking,
 } from "./room-art";
-import { MAP_SIZE } from "./room-map";
+import { MAP_SIZE, STOCKING_COLUMNS } from "./room-map";
 
 export { SLOTS, type MapStocking } from "./room-art";
 
@@ -59,7 +59,11 @@ export const RoomTiles = memo(function RoomTiles({ stockings, motion }: { stocki
     <>
       <svg className="winter-room__tiles" data-motion={motion} {...svgProps}>
         <Backdrop />
-        <Pixels pixels={stockingPixels(stockings)} />
+        {stockings.slice(0, STOCKING_COLUMNS.length).map((stocking, slot) => (
+          <g key={stocking.id} data-participant-id={stocking.id}>
+            <Pixels pixels={stockingPixels(stocking, slot)} />
+          </g>
+        ))}
       </svg>
       <Props />
     </>
