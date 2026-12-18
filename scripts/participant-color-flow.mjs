@@ -2,7 +2,7 @@
 // 옷장 색 저장(#116). smoke.sh가 실행한다.
 // 1) 기존 방 데이터를 담은 SQLite에 0013을 적용해 참여자·세션·장식이 그대로이고 색은 비어 있는지, check가 24색 밖을 막는지 본다.
 // 2) 띄운 Worker·임시 D1에서 내 색만 바뀌는지, 다른 참여자·다른 방·세션 없음·다른 출처·24색 밖 값을 거절하는지,
-//    새로고침·개인 코드 재입장 뒤에도 남는지, 친구가 읽는 방 상태에 보이는지, 내보낸 참여자는 못 바꾸는지 본다.
+//    null로 기본 색에 돌아가는지, 새로고침·개인 코드 재입장 뒤에도 남는지, 친구가 읽는 방 상태에 보이는지, 내보낸 참여자는 못 바꾸는지 본다.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -103,7 +103,7 @@ async function verifyWorker() {
   assert.deepEqual(colors(await data(await friend("GET", room), 200)), { "옷장 방장": "navy", "옷장 친구": null });
   console.log("ok    내 색만 저장되고 친구가 읽는 방 상태에도 보인다");
 
-  for (const body of [{ color: "purple" }, { color: "#5079c0" }, { color: "NAVY" }, { color: null }, {}, { color: "rose", participantId: joined.me.id }]) {
+  for (const body of [{ color: "purple" }, { color: "#5079c0" }, { color: "NAVY" }, { color: "" }, {}, { color: "rose", participantId: joined.me.id }]) {
     await denied(await owner("POST", color, body), 400, "invalid_color");
   }
   await denied(await owner("POST", color, "not json"), 400, "invalid_request");
@@ -119,6 +119,11 @@ async function verifyWorker() {
   await data(await friend("POST", color, { color: "lime" }), 200);
   assert.deepEqual(colors(await data(await owner("GET", room), 200)), { "옷장 방장": "navy", "옷장 친구": "lime" });
   console.log("ok    24색 모두 저장되고, 같은 색을 여럿이 골라도 된다");
+  const cleared = await data(await friend("POST", color, { color: null }), 200);
+  assert.equal(cleared.me.color, null);
+  assert.deepEqual(colors(await data(await owner("GET", room), 200)), { "옷장 방장": "navy", "옷장 친구": null });
+  await data(await friend("POST", color, { color: "lime" }), 200);
+  console.log("ok    null을 보내면 고른 색을 지워 기본 색으로 돌아가고, 다시 고를 수 있다");
 
   const { personalCode } = await data(await owner("GET", `${room}/personal-code`), 200);
   const secondDevice = browser();

@@ -406,6 +406,25 @@ async function main() {
   results.timings.touchRemoveAtoB = { status: delReq.status, savedToShownOnB: removedAt - delReq.end };
   check("A 골라서 떼기 → 204, B에서 4초 안에 사라짐", delReq.status === 204 && removedAt - delReq.end <= POLL_LIMIT_MS, results.timings.touchRemoveAtoB);
 
+  // 1-1. 옷장 색(#116): A가 색을 고르면 B 거실의 A 장식과 A 꾸미기 창의 모양 견본이 3초 다시 읽기로 그 색이 되고, 기본 색으로 되돌리면 예전 색이다.
+  //      고르지 않은 두 사람의 장식은 옷장 이전과 같은 색(방장 장미, 친구 청록)이다.
+  const fillsOf = (p, selector) => p.eval(`[...new Set([...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.getAttribute("fill")))]`);
+  const aOnB = `.tree-decorations [data-decoration-id="${aIds[0]}"] path`;
+  const recolor = async (color, fill) => {
+    const at = Date.now();
+    const saved = await A.eval(`fetch("/api/rooms/${roomId}/color", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ color: ${JSON.stringify(color)} }) }).then((r) => r.status)`);
+    const shownOnB = await B.waitFor(`[...document.querySelectorAll(${JSON.stringify(aOnB)})].some((e) => e.getAttribute("fill") === "${fill}") ? Date.now() : null`, 8000);
+    const editorOnA = await A.waitFor(`[...document.querySelectorAll(".tree-editor__palette path, .tree-editor__item--own path")].some((e) => e.getAttribute("fill") === "${fill}") ? Date.now() : null`, 8000);
+    return { saved, savedToShownOnB: shownOnB - at, savedToEditorOnA: editorOnA - at };
+  };
+  const defaults = { a: await fillsOf(B, aOnB), b: await fillsOf(A, ".tree-decorations [data-decoration-id] path") };
+  const picked = await recolor("navy", "#4a5a94");
+  const reset = await recolor(null, "#ce666c");
+  results.timings.colorAtoB = { picked, reset };
+  check("고르지 않은 방장 장식은 장미색(#ce666c), A가 옷장 색(남색)을 고르면 B 거실의 A 장식과 A 꾸미기 창이 4초 안에 그 색, 기본 색으로 되돌리면 다시 장미색",
+    defaults.a.includes("#ce666c") && [picked, reset].every((r) => r.saved === 200 && r.savedToShownOnB <= POLL_LIMIT_MS && r.savedToEditorOnA <= POLL_LIMIT_MS),
+    { defaults, picked, reset });
+
   // 2. B(키보드만) 방향키로 트리 앞까지 걸어 Space로 살펴보기 → 방향키로 자리 고르고 Enter로 달기 → 내 장식 골라 방향키로 옮기기 → Delete로 떼기
   const bDialog = await examineTree(B, "keyboard", 2);
   check("키보드: 방향키로 트리 앞까지 걸어가 Space로 '트리' 대화창을 연다", bDialog === "트리", bDialog);
