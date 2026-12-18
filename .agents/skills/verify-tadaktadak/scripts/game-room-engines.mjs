@@ -1894,6 +1894,7 @@ const YARD_THINGS = [
   ["lamp", "가로등", "노란 불빛 아래로 눈송이가 반짝이며 내려앉는다."],
   ["mailbox", "우체통", "빨간 우체통 위에 눈이 얹혀 있다. 카드는 거실의 양말에 넣으면 된다."],
 ];
+const YARD_HINT = "현관문 앞에서 A를 누르면 거실로 들어가요.";
 const YARD_GOTO = ["현관문", "장작더미", "눈사람", "가로등", "우체통", "대문"];
 // 제목(h1)과 그 제목을 이름으로 쓰는 거실 영역(section), 문서 제목.
 const headings = (page) => page.evaluate(() => {
@@ -1981,6 +1982,10 @@ async function yardJourney(engineName, browser, viewport, room, tag) {
     // 거실에서 3초 다시 읽기가 무엇을 읽는지 먼저 센다. 마당에서도 같은 것을 같은 빠르기로 읽어야 한다.
     const roomReads = await readsWhile(6500);
 
+    // 거실의 아래 안내. 마당에서는 마당 안내로 바뀌었다가 거실로 들어오면 이 문구로 돌아와야 한다.
+    const hintOf = () => page.locator(".winter-room__hint").textContent();
+    const roomHint = await hintOf();
+
     // 매트에서 아래를 보고 A: 창 없이 마당의 현관문 앞, 아래를 봄, 알림.
     {
       await walkTo(touch, roomMap, spotOf(roomMap, "exit"));
@@ -1997,12 +2002,15 @@ async function yardJourney(engineName, browser, viewport, room, tag) {
       const textbox = await page.locator(".winter-room__textbox").count();
       const titles = await headings(page);
       const headingRole = await page.getByRole("heading", { name: "눈 내리는 마당", exact: true }).count();
+      const hint = await hintOf();
       await page.screenshot({ path: join(shots, `${tag}-yard-arrive.png`) });
       check(`${tag} 마당 터치: 매트에서 아래를 보면 '밖으로', A 탭이면 창 없이 마당의 현관문 앞(7,3)에서 아래를 보고, 알림 '마당으로 나왔어요', 초점은 A, 앞에 살펴볼 것 없음, 제목과 영역 이름은 '눈 내리는 마당', 문서 제목은 그대로 '타닥타닥'`,
         named && layout.objectInView && layout.textboxClear && out && dialogs === 0 && JSON.stringify(hero) === JSON.stringify(YARD.spawn)
           && live === "마당으로 나왔어요" && /^BUTTON:A ?살펴보기/.test(focus) && textbox === 0
           && titles.heading === "눈 내리는 마당" && titles.landmark === "눈 내리는 마당" && titles.title === "타닥타닥" && headingRole === 1,
         { named, layout, out, dialogs, hero, live, focus, textbox, titles, headingRole });
+      check(`${tag} 마당 터치: 마당에서 아래 안내는 거실 물건 대신 '${YARD_HINT}'(거실 안내 '${roomHint}'와 다름)`,
+        hint === YARD_HINT && roomHint !== YARD_HINT, { hint, roomHint });
     }
 
     // 배치: 마당도 화면보다 크고, 패드·A·바로가기 44px 이상, 지도와 안 겹침, 가로로 안 넘침, 눈 층은 누르기를 가로채지 않음, 글자 선택 막기는 거실과 같음.
@@ -2198,10 +2206,11 @@ async function yardJourney(engineName, browser, viewport, room, tag) {
           const dialogs = await page.locator("dialog[open]").count();
           const prints = await page.locator(".winter-room__print").count();
           const titles = await headings(page);
-          check(`${tag} 마당 바로가기 현관문: 고르면 한 칸씩 걸어 '현관문 앞에 도착', A 탭이면 창 없이 거실 매트(8,12)에서 위를 보고 알림 '거실로 들어왔어요', 발자국은 지워지고 제목·영역 이름은 다시 '겨울 거실'`,
+          const hint = await hintOf();
+          check(`${tag} 마당 바로가기 현관문: 고르면 한 칸씩 걸어 '현관문 앞에 도착', A 탭이면 창 없이 거실 매트(8,12)에서 위를 보고 알림 '거실로 들어왔어요', 발자국은 지워지고 제목·영역 이름은 다시 '겨울 거실', 아래 안내도 거실 안내로 돌아옴`,
             walked && back && JSON.stringify(inside) === JSON.stringify(SPAWN) && backLive === "거실로 들어왔어요" && dialogs === 0 && prints === 0
-              && titles.heading === "겨울 거실" && titles.landmark === "겨울 거실" && titles.title === "타닥타닥",
-            { trail, live, hero, atName, back, inside, backLive, dialogs, prints, titles });
+              && titles.heading === "겨울 거실" && titles.landmark === "겨울 거실" && titles.title === "타닥타닥" && hint === roomHint,
+            { trail, live, hero, atName, back, inside, backLive, dialogs, prints, titles, hint });
           continue;
         }
         await page.locator(".winter-room__examine").tap();

@@ -56,6 +56,8 @@ const YARD_OBJECTS = ["door", "woodpile", "snowman", "lamp", "mailbox", "gate"] 
 // 발자국이 보이는 시간(CSS yard-print와 같다). 개수가 아니라 시간으로 지운다. 바로가기로 먼 길을 한 번에 옮겨도(동작 줄이기)
 // 4초가 안 된 발자국은 남기고, 새 걸음을 남길 때 이 시간이 지난 것만 지운다.
 const PRINT_MS = 4000;
+// 마당에서는 아래 안내가 거실 물건(트리 등)을 가리키지 않고, 거실로 돌아가는 길을 알려 준다. 거실로 들어오면 원래 안내로 돌아간다.
+const YARD_HINT = "현관문 앞에서 A를 누르면 거실로 들어가요.";
 // 바로가기의 목적지. 양말은 선반 칸이 아니라 사람으로 기억해, 걷는 중 참여자가 바뀌어도 같은 사람의 양말로 간다.
 type Destination = { kind: "object"; object: MapObject } | { kind: "stocking"; participantId: string };
 // 캐릭터를 움직이는 것: 패드나 방향키를 누르고 있거나, 바로가기로 고른 물건까지 저절로 걷는 중이다.
@@ -701,7 +703,7 @@ export function LivingRoom({
         </div>
 
         <div className="winter-room__footer">
-          <p className="winter-room__hint">{hint}</p>
+          <p className="winter-room__hint">{place === "yard" ? YARD_HINT : hint}</p>
           {/* 벽난로 불빛과 창밖 눈(#59), 마당에 내리는 눈(#118)을 함께 멈추고 다시 켠다. 기기의 동작 줄이기가 켜져 있으면 멈춘 채로 둔다. */}
           <button className="winter-room__motion" type="button" disabled={motion.reduced} onClick={motion.toggle}>
             {motion.reduced ? "움직임 꺼짐(기기 설정)" : motion.paused ? "움직임 다시 켜기" : "움직임 멈추기"}
