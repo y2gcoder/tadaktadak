@@ -10,6 +10,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { colorOf, HERO_COLOR_IDS, HERO_COLORS } from "../../../../shared/hero-colors.ts";
 import { FIXTURES, TILE } from "../../../../src/features/living-room/game/room-map.ts";
 import {
   createRoomMap, dismissControlsGuide, examineName, GUIDE_TITLE, heroOf, KEYS, keyboardDriver, PAD, SPAWN, spotOf, touchDriver, walkTo,
@@ -139,6 +140,7 @@ function objectsFor(room, me) {
   for (const [target, name, line] of FURNITURE) {
     list.push({ target, name, line, dialog: (p) => p.getByRole("dialog", { name, exact: true }), close: "닫기" });
   }
+  list.push({ target: "wardrobe", name: "옷장", dialog: (p) => p.getByRole("dialog", { name: "옷장", exact: true }), close: "닫기" });
   return list;
 }
 
@@ -841,7 +843,7 @@ function gotoNames(room, me) {
   const stocking = (name) => `${name}의 양말${name === me ? " (나)" : ""}`;
   return [
     stocking(me), "창문", "액자", "벽난로", ...room.shelf.filter((n) => n !== me).map(stocking),
-    "트리", /^선물( \d+개)?$/, "화분", "안락의자", "소파", "스탠드", "장작 바구니", "밖으로",
+    "트리", /^선물( \d+개)?$/, "화분", "옷장", "안락의자", "소파", "스탠드", "장작 바구니", "밖으로",
   ];
 }
 
@@ -1327,6 +1329,147 @@ async function blockedStorageJourney(engineName, browser, viewport, room, tag) {
   }
 }
 
+// 옷장(#116): 방장은 터치로 옷장까지 걸어가 A를 탭하고, 견본을 골라 미리 입혀 보고(닫기·Esc면 원래 색), 입기로 저장한다.
+// 저장한 색은 캐릭터와 내 양말에 입혀지고 새로고침 뒤에도 남으며, 열어 둔 친구 화면의 선반에도 3초 다시 읽기로 보인다.
+// 친구는 키보드로 옷장을 열고 Tab·Enter로 고른 뒤 Esc로 원래 색에 돌아온다. 판정은 features/game-living-room.md의 game-wardrobe다.
+const WARDROBE_PICKS = ["mint", "lavender", "navy", "coral", "lemon", "berry"];
+const lightOf = (color) => HERO_COLORS[color].tint[0];
+const fills = (page, selector) => page.locator(`${selector} path`).evaluateAll((paths) => [...new Set(paths.map((p) => p.getAttribute("fill")))]);
+const wears = async (page, color) => (await fills(page, ".winter-room__hero svg")).includes(lightOf(color));
+const shelfHas = async (page, color) => (await fills(page, ".winter-room__tiles")).includes(lightOf(color));
+// 창은 close()로 바로 닫히고 닫기 이벤트(원래 색으로 돌리기)는 그 뒤에 온다. 옷장 창 요소가 사라질 때까지 기다린다.
+const gone = (page) => page.locator(".winter-room__wardrobe").waitFor({ state: "detached" });
+async function colorsOf(room, member) {
+  const { me, participants } = await (await room.members[member].get(`/api/rooms/${room.id}`)).json();
+  return { saved: me.color, worn: colorOf(me.color, participants.findIndex(({ id }) => id === me.id)), participants };
+}
+
+async function wardrobeJourney(engineName, browser, viewport, room, tag) {
+  const owner = await browser.newContext({
+    viewport, deviceScaleFactor: 2, hasTouch: true, isMobile: engineName === "chromium" ? true : undefined, storageState: room.states[0],
+  });
+  const friend = await browser.newContext({ viewport, deviceScaleFactor: 2, storageState: room.states[1] });
+  for (const context of [owner, friend]) {
+    context.setDefaultTimeout(10_000);
+    await context.addInitScript(() => localStorage.setItem("tadaktadak:living-room-guide", "seen"));
+  }
+  const page = await owner.newPage();
+  const watcher = await friend.newPage();
+  const map = createRoomMap(room.count);
+  const wardrobe = page.getByRole("dialog", { name: "옷장", exact: true });
+  const swatch = (dialog, color) => dialog.getByRole("button", { name: HERO_COLORS[color].name, exact: true });
+  try {
+    const before = await colorsOf(room, 0);
+    const taken = new Set(before.participants.map(({ color }, index) => colorOf(color, index)));
+    const [kept, trial] = WARDROBE_PICKS.filter((color) => !taken.has(color));
+    await watcher.goto(`${base}/rooms/${room.id}`);
+    await watcher.locator(".winter-room__viewport").waitFor();
+    await page.goto(`${base}/rooms/${room.id}`);
+    await page.locator(".winter-room__viewport").waitFor();
+
+    const open = async () => {
+      await walkTo(touchDriver(page), map, spotOf(map, "wardrobe"));
+      await page.getByRole("button", { name: examineName("옷장"), exact: true }).tap();
+      await wardrobe.waitFor();
+    };
+    await open();
+    await page.screenshot({ path: join(shots, `${tag}-wardrobe-open.png`) });
+    // 견본 24개: 이름(화면 읽기 프로그램이 읽는 색 이름)이 순서대로 있고, 모두 44px 이상이며, 창을 스크롤하지 않아도 화면 안에 있고
+    // 패드·지도가 덮지 않는다. 입기·닫기도 같다. 처음 초점과 눌린 견본은 지금 입은 색이다.
+    const grid = await wardrobe.locator("button").evaluateAll((buttons) => buttons.map((b) => {
+      const r = b.getBoundingClientRect();
+      const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return {
+        name: b.textContent.trim(), pressed: b.getAttribute("aria-pressed"), width: r.width, height: r.height,
+        visible: r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth, onTop: top === b || b.contains(top),
+      };
+    }));
+    const swatches = grid.slice(0, 24);
+    const layout = {
+      names: JSON.stringify(swatches.map(({ name }) => name)) === JSON.stringify(HERO_COLOR_IDS.map((c) => HERO_COLORS[c].name)),
+      big: swatches.every(({ width, height }) => width >= 44 && height >= 44),
+      visible: grid.every(({ visible, onTop }) => visible && onTop),
+      actions: JSON.stringify(grid.slice(24).map(({ name }) => name)) === JSON.stringify(["입기", "닫기"]),
+      pressed: swatches.filter(({ pressed }) => pressed === "true").map(({ name }) => name),
+      focus: await focused(page),
+    };
+    check(`${tag} 옷장: 옷장 앞에서 A를 탭하면 24색 견본(색 이름, 44px 이상)과 입기·닫기가 스크롤 없이 화면 안에 패드에 가리지 않고 보이며, 지금 입은 색이 눌려 있고 처음 초점`,
+      layout.names && layout.big && layout.visible && layout.actions
+        && JSON.stringify(layout.pressed) === JSON.stringify([HERO_COLORS[before.worn].name]) && layout.focus === `BUTTON:${HERO_COLORS[before.worn].name}`,
+      layout);
+
+    // 미리 입혀 보기 → 닫기 탭이면 원래 색, Esc여도 원래 색. 저장 요청이 없고 초점은 A로 돌아온다.
+    const posts = [];
+    page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/color")) posts.push(r.url()); });
+    await swatch(wardrobe, trial).tap();
+    const preview = {
+      dialog: (await fills(page, ".winter-room__wardrobe-preview svg")).includes(lightOf(trial)),
+      hero: await wears(page, trial),
+      status: (await wardrobe.getByRole("status").textContent()).trim() === `고른 색: ${HERO_COLORS[trial].name}`,
+    };
+    await page.screenshot({ path: join(shots, `${tag}-wardrobe-preview.png`) });
+    await wardrobe.getByRole("button", { name: "닫기", exact: true }).tap();
+    await gone(page);
+    const closed = { hero: await wears(page, before.worn) && !(await wears(page, trial)), focus: await focused(page) };
+    await page.getByRole("button", { name: examineName("옷장"), exact: true }).tap();
+    await swatch(wardrobe, trial).tap();
+    await page.keyboard.press("Escape");
+    await gone(page);
+    const escaped = { hero: await wears(page, before.worn) && !(await wears(page, trial)), focus: await focused(page) };
+    const unsaved = (await colorsOf(room, 0)).saved === before.saved && posts.length === 0;
+    check(`${tag} 옷장: 견본을 탭하면 창 안 캐릭터와 거실 캐릭터에 바로 입혀지고, 닫기 탭·Esc면 원래 색으로 돌아오며 저장하지 않고 초점은 A`,
+      Object.values(preview).every(Boolean) && closed.hero && escaped.hero && unsaved
+        && /^BUTTON:A ?살펴보기/.test(closed.focus) && /^BUTTON:A ?살펴보기/.test(escaped.focus),
+      { preview, closed, escaped, unsaved });
+
+    // 입기: 저장되고 캐릭터와 내 양말이 그 색, 초점은 A. 열어 둔 친구 화면의 선반에도 몇 초 안에 보인다. 새로고침해도 남는다.
+    const shelfBefore = await shelfHas(page, kept) || await shelfHas(watcher, kept);
+    await page.getByRole("button", { name: examineName("옷장"), exact: true }).tap();
+    await swatch(wardrobe, kept).tap();
+    const saved = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/color"));
+    await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+    const status = (await saved).status();
+    const started = Date.now();
+    await gone(page);
+    const worn = { hero: await wears(page, kept), shelf: await shelfHas(page, kept), focus: await focused(page), api: (await colorsOf(room, 0)).saved };
+    const seen = await watcher.waitForFunction((hex) => [...document.querySelectorAll(".winter-room__tiles path")].some((p) => p.getAttribute("fill") === hex),
+      lightOf(kept), { timeout: 8000 }).then(() => (Date.now() - started) / 1000, () => null);
+    await page.screenshot({ path: join(shots, `${tag}-wardrobe-worn.png`) });
+    await page.reload();
+    await page.locator(".winter-room__viewport").waitFor();
+    const reloaded = { hero: await wears(page, kept), shelf: await shelfHas(page, kept) };
+    check(`${tag} 옷장: 입기 탭이면 저장(${status})되고 캐릭터와 내 양말이 그 색, 초점은 A, 친구 화면의 선반에 ${seen?.toFixed(1)}초 만에 보이고, 새로고침 뒤에도 그 색`,
+      status === 200 && !shelfBefore && worn.hero && worn.shelf && /^BUTTON:A ?살펴보기/.test(worn.focus) && worn.api === kept
+        && seen !== null && seen < 6 && reloaded.hero && reloaded.shelf,
+      { status, shelfBefore, worn, seen, reloaded });
+
+    // 키보드(친구): 방향키로 걸어가 Space로 열고, 초점은 친구가 입은 색, Tab으로 다음 견본, Enter로 고르면 미리 입혀지고 Esc면 원래 색.
+    const mine = await colorsOf(room, 1);
+    const next = HERO_COLOR_IDS[(HERO_COLOR_IDS.indexOf(mine.worn) + 1) % HERO_COLOR_IDS.length];
+    await walkTo(keyboardDriver(watcher), map, spotOf(map, "wardrobe"));
+    await watcher.keyboard.press(" ");
+    const keyboardWardrobe = watcher.getByRole("dialog", { name: "옷장", exact: true });
+    await keyboardWardrobe.waitFor();
+    const first = await focused(watcher);
+    await watcher.keyboard.press("Tab");
+    const tabbed = await focused(watcher);
+    await watcher.keyboard.press("Enter");
+    const picked = await swatch(keyboardWardrobe, next).getAttribute("aria-pressed");
+    const previewed = await wears(watcher, next);
+    await watcher.keyboard.press("Escape");
+    await gone(watcher);
+    const restored = await wears(watcher, mine.worn) && !(await wears(watcher, next));
+    const back = await focused(watcher);
+    check(`${tag} 옷장 키보드: Space로 열면 초점은 입은 색, Tab으로 다음 견본, Enter로 고르면 미리 입혀지고, Esc면 원래 색이고 초점은 A`,
+      first === `BUTTON:${HERO_COLORS[mine.worn].name}` && tabbed === `BUTTON:${HERO_COLORS[next].name}` && picked === "true" && previewed
+        && restored && /^BUTTON:A ?살펴보기/.test(back) && (await colorsOf(room, 1)).saved === mine.saved,
+      { first, tabbed, picked, previewed, restored, back });
+  } finally {
+    await owner.close();
+    await friend.close();
+  }
+}
+
 const engines = [["chromium", playwright.chromium], ["webkit", playwright.webkit]];
 const sizes = [{ width: 390, height: 844 }, { width: 320, height: 568 }];
 try {
@@ -1340,7 +1483,7 @@ try {
       for (const room of rooms) {
         const tag = `${engineName}-${viewport.width}x${viewport.height}-${room.count}p`;
         if (process.env.GAME_ROOM_ONLY && !new RegExp(process.env.GAME_ROOM_ONLY).test(tag)) continue;
-        for (const journey of [touchJourney, gotoJourney, keyboardJourney, motionJourney, blockedStorageJourney]) {
+        for (const journey of [touchJourney, gotoJourney, keyboardJourney, motionJourney, blockedStorageJourney, wardrobeJourney]) {
           try {
             await journey(engineName, browser, viewport, room, tag);
           } catch (error) {
