@@ -1563,7 +1563,7 @@ async function wardrobeJourney(engineName, browser, viewport, room, tag) {
 // 셋째, 입기 요청이 서버에 닿은 뒤 응답이 늦는 사이 내보내져 들어갈 수 없는 화면이 되면, 늦게 온 응답이 거실을 되살리지 않는다.
 async function wardrobeRosterJourney(engineName, browser, viewport, room, tag) {
   const guests = [];
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     const guest = await playwright.request.newContext({ baseURL: base });
     const joined = await guest.post("/api/rooms/join", { data: { code: room.code, name: `토끼${++room.joined}` } });
     if (joined.status() >= 300) throw new Error(`입장 ${joined.status()}`);
@@ -1614,30 +1614,136 @@ async function wardrobeRosterJourney(engineName, browser, viewport, room, tag) {
     check(`${tag} 옷장(3명): 입기 요청이 멈추면 ${alerted?.toFixed(1)}초 만에 저장하지 못했다고 알리고, 닫기가 다시 눌리며 Esc로 창이 닫힌다`,
       alerted !== null && alerted >= 9 && alerted <= 13 && closable && escaped, { alerted, closable, escaped });
 
-    // 늦게 온 입기 응답: 서버에는 닿았지만 응답을 붙잡아 둔 사이 내보내져 들어갈 수 없는 화면이 된 뒤 응답을 풀어 준다.
-    let release;
-    const held = new Promise((resolve) => { release = resolve; });
-    let reached;
-    const atServer = new Promise((resolve) => { reached = resolve; });
-    await page.route("**/api/rooms/*/color", async (route) => {
-      const response = await route.fetch();
-      reached(response.status());
-      await held;
-      await route.fulfill({ response }).catch(() => {});
-    });
+    // 늦은 입기 응답을 붙잡아 두는 길. 서버에는 닿고(저장됨) 응답만 늦는다.
+    const holdSave = async () => {
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      let reached;
+      const atServer = new Promise((resolve) => { reached = resolve; });
+      await page.route("**/api/rooms/*/color", async (route) => {
+        const response = await route.fetch();
+        reached(response.status());
+        await held;
+        await route.fulfill({ response }).catch(() => {});
+      });
+      return { atServer, release };
+    };
+    // 방 상태 다시 읽기(GET /api/rooms/<id>)를 붙잡는다. 200은 그대로 넘기고, 처음 온 404는 받아 두었다가 풀어 주며,
+    // 그 뒤 다시 읽기는 끝까지 답하지 않는다(다음 다시 읽기가 대신 맞춰 주지 못하게).
+    const holdPolls = async () => {
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      let first;
+      const captured = new Promise((resolve) => { first = resolve; });
+      let caught = false;
+      await page.route((url) => new URL(url).pathname === `/api/rooms/${room.id}`, async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        if (caught) return;
+        const response = await route.fetch();
+        if (response.status() !== 404) return route.fulfill({ response }).catch(() => {});
+        caught = true;
+        first(response.status());
+        await held;
+        await route.fulfill({ response }).catch(() => {});
+      });
+      return { captured, release };
+    };
+    const denied = page.getByRole("heading", { name: "들어갈 수 없는 방" });
+    const wardrobeGone = () => page.locator(".winter-room__wardrobe").waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
+
+    // 다른 기기(방장)가 입장 코드를 바꾼 뒤 늦게 온 입기 응답: 새 코드를 받은 거실이 옛 코드로 돌아가지 않는다.
+    // 입기가 진행 중인 동안에는 다른 견본을 눌러도 고른 견본과 미리보기가 바뀌지 않는다.
+    const rotateSave = await holdSave();
     await open();
     await wardrobe.getByRole("button", { name: HERO_COLORS.lime.name, exact: true }).tap();
     await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
-    const savedStatus = await atServer;
-    await kick(room, guests[1]);
-    const denied = page.getByRole("heading", { name: "들어갈 수 없는 방" });
-    const deniedShown = await denied.waitFor({ timeout: 8000 }).then(() => true, () => false);
-    release();
-    await page.waitForTimeout(1500);
-    const late = { savedStatus, deniedShown, stillDenied: await denied.isVisible(), room: await page.locator(".winter-room__viewport").count() };
+    const rotateStatus = await rotateSave.atServer;
+    // aria-disabled 견본도 사람은 누를 수 있다. Playwright의 누를 수 있는지 기다림을 건너뛰고 탭한다.
+    await wardrobe.getByRole("button", { name: HERO_COLORS.navy.name, exact: true }).tap({ force: true });
+    const locked = {
+      navyPressed: await wardrobe.getByRole("button", { name: HERO_COLORS.navy.name, exact: true }).getAttribute("aria-pressed"),
+      limePressed: await wardrobe.getByRole("button", { name: HERO_COLORS.lime.name, exact: true }).getAttribute("aria-pressed"),
+      disabled: await wardrobe.getByRole("button", { name: HERO_COLORS.navy.name, exact: true }).getAttribute("aria-disabled"),
+      hero: await wears(page, "lime") && !(await wears(page, "navy")),
+    };
+    check(`${tag} 옷장(3명): 입기 요청이 진행 중이면 견본이 aria-disabled이고, 다른 견본을 눌러도 고른 견본(연두)과 미리보기가 그대로`,
+      locked.navyPressed === "false" && locked.limePressed === "true" && locked.disabled === "true" && locked.hero, locked);
+    const rotated = await room.owner.post(`/api/rooms/${room.id}/invite-code`, { data: { code: room.code } });
+    if (rotated.status() !== 200) throw new Error(`코드 바꾸기 ${rotated.status()}`);
+    const oldCode = room.code;
+    room.code = (await rotated.json()).room.code;
+    // 코드를 바꾼 뒤 시작한 다시 읽기 하나를 기다려 거실이 새 코드를 받게 하고, 그 뒤 다시 읽기는 붙잡아 둔다.
+    const fresh = await page.waitForRequest((r) => r.method() === "GET" && new URL(r.url()).pathname === `/api/rooms/${room.id}`, { timeout: 8000 });
+    await fresh.response();
+    await page.waitForTimeout(200);
+    await page.route((url) => new URL(url).pathname === `/api/rooms/${room.id}`, (route) => route.request().method() === "GET" ? undefined : route.fallback());
+    rotateSave.release();
+    const rotateClosed = await wardrobeGone();
+    await page.getByRole("button", { name: "초대하기" }).tap();
+    const shown = (await page.locator(".room-panel--invite .room-code").textContent()).replace(/\D/g, "");
+    await page.getByRole("button", { name: "닫기", exact: true }).tap();
     await page.unrouteAll({ behavior: "ignoreErrors" });
-    check(`${tag} 옷장(3명): 입기 응답(${savedStatus})이 늦는 사이 내보내져 들어갈 수 없는 화면이 되면, 늦게 온 응답이 거실을 되살리지 않는다`,
-      savedStatus === 200 && deniedShown && late.stillDenied && late.room === 0, late);
+    check(`${tag} 옷장(3명): 다른 기기가 입장 코드를 바꾼 뒤 늦게 온 입기 응답(${rotateStatus})이 와도 초대하기의 코드는 새 코드다`,
+      rotateStatus === 200 && rotateClosed && shown === room.code && shown !== oldCode, { rotateClosed, shown: shown === room.code ? "새 코드" : shown === oldCode ? "옛 코드" : shown });
+
+    // 내보내진 뒤의 순서 둘. 가) 늦은 입기 200이 404 다시 읽기 바로 앞에 도착해도 들어갈 수 없는 화면이 된다.
+    const beforeSave = await holdSave();
+    await open();
+    await wardrobe.getByRole("button", { name: HERO_COLORS.mint.name, exact: true }).tap();
+    await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+    const beforeStatus = await beforeSave.atServer;
+    const polls = await holdPolls();
+    await kick(room, guests[1]);
+    const pollStatus = await polls.captured;
+    beforeSave.release();
+    await page.waitForTimeout(400);
+    const releasedAt = Date.now();
+    polls.release();
+    const deniedAfter = await denied.waitFor({ timeout: 2500 }).then(() => (Date.now() - releasedAt) / 1000, () => null);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    check(`${tag} 옷장(3명): 내보내진 뒤 늦은 입기 응답(${beforeStatus})이 404 다시 읽기(${pollStatus}) 바로 앞에 와도 ${deniedAfter?.toFixed(1)}초 만에 들어갈 수 없는 화면`,
+      beforeStatus === 200 && pollStatus === 404 && deniedAfter !== null, { deniedAfter });
+
+    // 나) 들어갈 수 없는 화면이 된 뒤 늦은 입기 응답이 와도 거실을 되살리지 않는다. 셋째 친구의 새 브라우저로 본다.
+    const third = await browser.newContext({
+      viewport, deviceScaleFactor: 2, hasTouch: true, isMobile: engineName === "chromium" ? true : undefined, storageState: await guests[2].context.storageState(),
+    });
+    third.setDefaultTimeout(10_000);
+    await third.addInitScript(() => localStorage.setItem("tadaktadak:living-room-guide", "seen"));
+    try {
+      const other = await third.newPage();
+      await other.goto(`${base}/rooms/${room.id}`);
+      await other.locator(".winter-room__viewport").waitFor();
+      const otherMap = createRoomMap((await shelfOf(room)).length);
+      await walkTo(touchDriver(other), otherMap, spotOf(otherMap, "wardrobe"));
+      await other.getByRole("button", { name: examineName("옷장"), exact: true }).tap();
+      const otherWardrobe = other.getByRole("dialog", { name: "옷장", exact: true });
+      await otherWardrobe.waitFor();
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      let reached;
+      const atServer = new Promise((resolve) => { reached = resolve; });
+      await other.route("**/api/rooms/*/color", async (route) => {
+        const response = await route.fetch();
+        reached(response.status());
+        await held;
+        await route.fulfill({ response }).catch(() => {});
+      });
+      await otherWardrobe.getByRole("button", { name: HERO_COLORS.lime.name, exact: true }).tap();
+      await otherWardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+      const savedStatus = await atServer;
+      await kick(room, guests[2]);
+      const otherDenied = other.getByRole("heading", { name: "들어갈 수 없는 방" });
+      const deniedShown = await otherDenied.waitFor({ timeout: 8000 }).then(() => true, () => false);
+      release();
+      await other.waitForTimeout(1500);
+      const late = { savedStatus, deniedShown, stillDenied: await otherDenied.isVisible(), room: await other.locator(".winter-room__viewport").count() };
+      await other.unrouteAll({ behavior: "ignoreErrors" });
+      check(`${tag} 옷장(3명): 입기 응답(${savedStatus})이 늦는 사이 내보내져 들어갈 수 없는 화면이 된 뒤 응답이 와도 거실을 되살리지 않는다`,
+        savedStatus === 200 && deniedShown && late.stillDenied && late.room === 0, late);
+    } finally {
+      await third.close();
+    }
   } finally {
     await context.close();
     for (const guest of guests) await guest.context.dispose();

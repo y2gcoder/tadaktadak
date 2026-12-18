@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { colorOf, DEFAULT_COLORS, HERO_COLOR_IDS, HERO_COLORS, isHeroColor } from "../shared/hero-colors.ts";
+import { colorOf, colorsFor, DEFAULT_COLORS, HERO_COLOR_IDS, HERO_COLORS, isHeroColor, type HeroColor } from "../shared/hero-colors.ts";
+import { paletteFor } from "../src/features/decorations/sprites.ts";
 
 test("옷장 색은 24가지이고, 이름과 두 단계 색이 서로 겹치지 않는다", () => {
   assert.equal(HERO_COLOR_IDS.length, 24);
@@ -28,4 +29,15 @@ test("저장할 수 있는 값은 24색의 키뿐이고, 마이그레이션의 c
   const sql = readFileSync(new URL("../migrations/0013_participant_colors.sql", import.meta.url), "utf8");
   const listed = [...sql.slice(sql.indexOf("in (")).matchAll(/'([a-z]+)'/g)].map(([, id]) => id);
   assert.deepEqual(listed, HERO_COLOR_IDS);
+});
+
+test("6명을 넘은 방에서도 캐릭터·기본 견본과 장식이 전체 참여자 순서로 같은 기본 색을 쓴다", () => {
+  const participants = Array.from({ length: 8 }, (_, i) => ({ id: `p${i}`, color: null as HeroColor | null }));
+  const eighth = colorsFor(participants, "p7");
+  assert.deepEqual(eighth, { fallback: "teal", worn: "teal" }, "여덟째는 둘째와 같은 순환 자리(청록)");
+  const [fill, shade] = HERO_COLORS.teal.tint;
+  assert.deepEqual(paletteFor("p7", participants), { fill, shade }, "장식도 같은 색");
+  participants[7]!.color = "navy";
+  assert.deepEqual(colorsFor(participants, "p7"), { fallback: "teal", worn: "navy" });
+  assert.equal(colorsFor(participants, "nobody"), null);
 });
