@@ -280,10 +280,12 @@ export function LivingRoom({
     const panel = dialog.current;
     if (!panel) return;
     if (selection && hasDetails && !panel.open) {
-      panel.showModal();
       // 나가기는 방을 떠나는 동작이라 처음 초점을 덜 파괴적인 닫기에 둔다(WAI-ARIA APG 대화창 패턴).
       // Enter·Space를 한 번 더 눌러도 방에 남는다. 다른 대화창은 첫 동작 버튼에 초점이 간다.
-      if ("object" in selection && selection.object === "gate") closeButton.current?.focus();
+      // 연 뒤에 옮기면 그 사이 나가기가 잠깐 초점을 받으므로, 열기 전에 닫기를 autofocus로 지정해 열 때 바로 닫기로 가게 한다.
+      // React의 autoFocus는 속성을 남기지 않고 처음 그릴 때만 초점을 주므로 속성을 직접 단다.
+      closeButton.current?.toggleAttribute("autofocus", "object" in selection && selection.object === "gate");
+      panel.showModal();
     }
     if (!hasDetails && panel.open) panel.close();
   }, [selection, hasDetails]);
@@ -436,6 +438,9 @@ export function LivingRoom({
 
   // 거실 매트에서 마당의 현관문 앞으로, 마당의 현관문에서 거실 매트로 간다. 남은 발자국은 지운다.
   function travel(to: Place) {
+    // 걷던 걸음의 자세 타이머가 남아 있으면 건너간 지도에서도 걷는 자세로 그려지므로 서 있는 자세로 되돌린다.
+    window.clearTimeout(walkTimer.current);
+    setWalking(false);
     const { maps, walker } = latest.current;
     const updated = { place: to, hero: ARRIVALS[to].hero, stride: walker.stride };
     latest.current = { ...latest.current, map: maps[to], walker: updated };
