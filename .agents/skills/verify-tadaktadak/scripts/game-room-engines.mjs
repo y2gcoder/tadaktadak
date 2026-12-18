@@ -11,7 +11,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { colorOf, HERO_COLOR_IDS, HERO_COLORS } from "../../../../shared/hero-colors.ts";
-import { FIXTURES, TILE, YARD_FIXTURES } from "../../../../src/features/living-room/game/room-map.ts";
+import { FIXTURES, pathTo, step, TILE, YARD_FIXTURES } from "../../../../src/features/living-room/game/room-map.ts";
 import {
   createRoomMap, dismissControlsGuide, examineName, GUIDE_TITLE, heroOf, KEYS, keyboardDriver, PAD, SPAWN, spotOf, touchDriver, walkTo, YARD,
 } from "./game-room.mjs";
@@ -2142,18 +2142,24 @@ async function yardJourney(engineName, browser, viewport, room, tag) {
     // 다시 읽기: 마당에 서 있어도, 걸어 다녀도 거실과 같은 것을 3초마다 읽고, 걸음 수만큼 늘지 않는다.
     {
       const idle = await readsWhile(6500);
-      let steps = 0;
-      const walking = await readsWhile(6500, async (until) => {
-        while (Date.now() < until - 400) {
-          await touch.press(steps % 2 ? "down" : "up");
-          steps++;
-        }
+      // 돌길(7열)을 위아래로 오가며 실제로 칸을 옮긴다. 돌아서기만 하는 누르기는 걸음이 아니므로, 캐릭터 칸이 바뀐 횟수를 센다.
+      await page.evaluate(() => {
+        const hero = document.querySelector(".winter-room__hero");
+        window.__moves = 0;
+        new MutationObserver(() => { if (hero.dataset.tile !== window.__lastTile) { window.__moves++; window.__lastTile = hero.dataset.tile; } })
+          .observe(hero, { attributes: true, attributeFilter: ["data-tile"] });
+        window.__lastTile = hero.dataset.tile;
       });
+      let leg = 0;
+      const walking = await readsWhile(6500, async (until) => {
+        while (Date.now() < until - 1200) await walkTo(touch, YARD, leg++ % 2 ? { x: 7, y: 12, facing: "down" } : { x: 7, y: 5, facing: "up" });
+      });
+      const steps = await page.evaluate(() => window.__moves);
       const total = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
       const paths = Object.keys(roomReads);
       const kept = paths.length > 0 && paths.every((path) => (idle[path] ?? 0) >= 2 && (walking[path] ?? 0) >= 2);
       const flat = Object.keys(walking).every((path) => walking[path] <= (idle[path] ?? 0) + 1) && total(walking) <= total(idle) + paths.length;
-      check(`${tag} 마당 터치: 마당에 서 있을 때와 걸어 다닐 때(${steps}걸음) 모두 거실과 같은 다시 읽기가 3초마다 이어지고(6.5초에 2번 이상), 걸음 수만큼 GET이 늘지 않음`,
+      check(`${tag} 마당 터치: 마당에 서 있을 때와 돌길을 오가며 걸을 때(${steps}칸 옮김) 모두 거실과 같은 다시 읽기가 3초마다 이어지고(6.5초에 2번 이상), 걸음 수만큼 GET이 늘지 않음`,
         steps >= 10 && kept && flat, { roomReads, idle, walking, steps });
     }
 
@@ -2424,6 +2430,38 @@ async function yardReducedJourney(engineName, browser, viewport, room, tag) {
     check(`${tag} 마당 동작 줄이기: 눈송이는 보이되 움직이지 않고(버튼 '${button}'), 걸은 두 칸의 발자국은 1.5초에 그대로 진하다가 4초 뒤 모두 사라짐`,
       a.length === 2 && still && early.length === 2 && early.every((o) => o === 1) && late.every((o) => o === 0),
       { a, b, early, late, button });
+
+    // 바로가기를 잇달아 골라 먼 길을 한 번에 옮겨도(동작 줄이기는 고르는 순간 옮긴다) 4초가 안 된 발자국은 하나도 지워지지 않는다.
+    // 왼쪽 아래(1,14)에서 장작더미, 이어서 대문을 고르면 수십 칸을 걷는다. 발자국 수는 걸은 칸 수와 같아야 한다.
+    {
+      await walkTo(keyboardDriver(page), YARD, { x: 1, y: 14, facing: "down" });
+      await page.waitForTimeout(4200);
+      const before = await page.locator(".winter-room__print").count();
+      const opener = page.getByRole("button", { name: GOTO, exact: true });
+      const list = page.getByRole("dialog", { name: GOTO, exact: true });
+      const tiles = [];
+      for (const name of ["장작더미", "대문"]) {
+        await opener.click();
+        await list.waitFor();
+        // 동작 줄이기는 한 번에 옮겨 화면에서 거친 칸을 볼 수 없으므로, 같은 길(pathTo)을 지도 모형으로 걸어 옮긴 칸 수를 센다.
+        let hero = await heroOf(page);
+        let moved = 0;
+        for (const direction of pathTo(YARD, hero, { kind: "object", object: YARD_TARGETS[name] }) ?? []) {
+          const next = step(hero, direction, YARD);
+          if (next.x !== hero.x || next.y !== hero.y) moved++;
+          hero = next;
+        }
+        await trailWhile(page, () => list.getByRole("button", { name, exact: true }).click());
+        tiles.push(moved);
+      }
+      const walked = tiles[0] + tiles[1];
+      const fresh = await printOpacities(page);
+      const visible = fresh.filter((o) => o === 1).length;
+      await page.waitForTimeout(4500);
+      const later = await printOpacities(page);
+      check(`${tag} 마당 동작 줄이기: 바로가기로 장작더미(${tiles[0]}칸)와 대문(${tiles[1]}칸)을 잇달아 골라도 걸은 칸마다 발자국이 남아 모두 보이고(${visible}개), 4초 뒤 모두 사라짐`,
+        walked > 24 && visible === walked && later.every((o) => o === 0), { before, tiles, walked, visible, count: fresh.length, later });
+    }
   } finally {
     await context.close();
   }

@@ -53,8 +53,9 @@ const WALL_OBJECTS = ["window", "photo", "fireplace"] as const satisfies readonl
 const FLOOR_OBJECTS = ["tree", "gifts", "plant", "wardrobe", "armchair", "sofa", "sideTable", "logs", "exit"] as const satisfies readonly MapObject[];
 // 마당의 바로가기 목록은 현관문부터 대문까지 위에서 아래 순서다.
 const YARD_OBJECTS = ["door", "woodpile", "snowman", "lamp", "mailbox", "gate"] as const satisfies readonly MapObject[];
-// 마당에 남는 발자국 수. 발자국은 몇 초 뒤 사라지고(CSS), 오래된 것부터 지운다.
-const MAX_PRINTS = 24;
+// 발자국이 보이는 시간(CSS yard-print와 같다). 개수가 아니라 시간으로 지운다. 바로가기로 먼 길을 한 번에 옮겨도(동작 줄이기)
+// 4초가 안 된 발자국은 남기고, 새 걸음을 남길 때 이 시간이 지난 것만 지운다.
+const PRINT_MS = 4000;
 // 바로가기의 목적지. 양말은 선반 칸이 아니라 사람으로 기억해, 걷는 중 참여자가 바뀌어도 같은 사람의 양말로 간다.
 type Destination = { kind: "object"; object: MapObject } | { kind: "stocking"; participantId: string };
 // 캐릭터를 움직이는 것: 패드나 방향키를 누르고 있거나, 바로가기로 고른 물건까지 저절로 걷는 중이다.
@@ -204,7 +205,7 @@ export function LivingRoom({
   const map = maps[walker.place];
   const latest = useRef({ maps, map, walker, reduced: motion.reduced, mantel: mantelParticipants });
   // 마당에서 걸어 나온 칸의 발자국. 저장하지 않는다.
-  const [prints, setPrints] = useState<ReadonlyArray<{ id: number; x: number; y: number; facing: Direction }>>([]);
+  const [prints, setPrints] = useState<ReadonlyArray<{ id: number; x: number; y: number; facing: Direction; at: number }>>([]);
   const printCount = useRef(0);
   const mapLayer = useRef<HTMLDivElement>(null);
   const heroLayer = useRef<HTMLDivElement>(null);
@@ -535,8 +536,9 @@ export function LivingRoom({
     latest.current = { ...latest.current, walker: updated };
     setWalker(updated);
     if (moved && walker.place === "yard") {
-      const print = { id: ++printCount.current, x: walker.hero.x, y: walker.hero.y, facing: direction };
-      setPrints((list) => [...list.slice(1 - MAX_PRINTS), print]);
+      const at = performance.now();
+      const print = { id: ++printCount.current, x: walker.hero.x, y: walker.hero.y, facing: direction, at };
+      setPrints((list) => [...list.filter((old) => at - old.at < PRINT_MS), print]);
     }
     if (!moved || reduced) return;
     setWalking(true);
