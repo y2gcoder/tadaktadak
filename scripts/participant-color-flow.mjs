@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 옷장 색 저장(#116). smoke.sh가 실행한다.
 // 1) 기존 방 데이터를 담은 SQLite에 0013을 적용해 참여자·세션·장식이 그대로이고 색은 비어 있는지, check가 24색 밖을 막는지 본다.
+//    이어 0014를 적용해 색 저장 순번(color_revision)이 모두 0으로 시작하고 다른 열은 그대로인지 본다.
 // 2) 띄운 Worker·임시 D1에서 내 색만 바뀌는지, 다른 참여자·다른 방·세션 없음·다른 출처·24색 밖 값을 거절하는지,
 //    null로 기본 색에 돌아가는지, 새로고침·개인 코드 재입장 뒤에도 남는지, 친구가 읽는 방 상태에 보이는지, 내보낸 참여자는 못 바꾸는지 본다.
 import assert from "node:assert/strict";
@@ -47,6 +48,12 @@ function verifyMigration() {
     for (const color of ["purple", "ROSE", "", "#ce666c"]) assert.throws(() => save.run(color), /CHECK constraint failed/, color);
     save.run(null);
     console.log("ok    0013 마이그레이션: 기존 방 데이터 그대로, 색은 비어 있고 24색만 저장");
+    const withColors = db.prepare("select * from participants order by id").all();
+    db.exec(readFileSync(new URL("0014_participant_color_revision.sql", dir), "utf8"));
+    const after = db.prepare("select * from participants order by id").all();
+    assert.deepEqual(after.map(({ color_revision: _revision, ...row }) => row), withColors.map((row) => ({ ...row })), "다른 열은 그대로");
+    assert.deepEqual(after.map(({ color_revision }) => color_revision), [0, 0], "색 저장 순번은 0부터");
+    console.log("ok    0014 마이그레이션: 참여자 행 그대로, 색 저장 순번은 0부터");
   } finally {
     db.close();
   }
@@ -97,10 +104,12 @@ async function verifyWorker() {
   const ownerElsewhere = await data(await owner("POST", "/api/rooms/join", { code: foreignRoom.room.code, name: "옷장 방장" }), 201);
   assert.deepEqual(colors(joined), { "옷장 방장": null, "옷장 친구": null }, "처음에는 모두 고르지 않음");
 
+  assert.equal(joined.me.colorRevision, 0, "처음 색 저장 순번은 0");
   const saved = await data(await owner("POST", color, { color: "navy" }), 200);
-  assert.equal(saved.me.color, "navy");
-  assert.deepEqual(colors(saved), { "옷장 방장": "navy", "옷장 친구": null }, "응답은 내 색만 바뀐 방 상태");
-  assert.deepEqual(colors(await data(await friend("GET", room), 200)), { "옷장 방장": "navy", "옷장 친구": null });
+  assert.deepEqual(saved, { color: "navy", colorRevision: 1 }, "응답은 저장한 색과 그 저장의 순번뿐");
+  const afterSave = await data(await friend("GET", room), 200);
+  assert.deepEqual(colors(afterSave), { "옷장 방장": "navy", "옷장 친구": null });
+  assert.deepEqual(afterSave.participants.map(({ colorRevision }) => colorRevision), [1, 0], "방 상태의 참여자마다 순번");
   console.log("ok    내 색만 저장되고 친구가 읽는 방 상태에도 보인다");
 
   for (const body of [{ color: "purple" }, { color: "#5079c0" }, { color: "NAVY" }, { color: "" }, {}, { color: "rose", participantId: joined.me.id }]) {
@@ -115,12 +124,15 @@ async function verifyWorker() {
   assert.deepEqual(colors(await data(await foreign("GET", `/api/rooms/${foreignRoom.room.id}`), 200)), { "다른 방장": null, "옷장 방장": null });
   console.log("ok    24색 밖·다른 참여자 지정·다른 출처·세션 없음·다른 방은 거절하고 아무 색도 바뀌지 않는다");
 
-  for (const each of HERO_COLOR_IDS) assert.equal((await data(await friend("POST", color, { color: each }), 200)).me.color, each);
+  for (const [i, each] of HERO_COLOR_IDS.entries()) {
+    assert.deepEqual(await data(await friend("POST", color, { color: each }), 200), { color: each, colorRevision: i + 1 }, "저장할 때마다 순번이 1씩 오른다");
+  }
   await data(await friend("POST", color, { color: "lime" }), 200);
   assert.deepEqual(colors(await data(await owner("GET", room), 200)), { "옷장 방장": "navy", "옷장 친구": "lime" });
   console.log("ok    24색 모두 저장되고, 같은 색을 여럿이 골라도 된다");
   const cleared = await data(await friend("POST", color, { color: null }), 200);
-  assert.equal(cleared.me.color, null);
+  assert.equal(cleared.color, null);
+  assert.equal((await data(await friend("GET", room), 200)).me.colorRevision, cleared.colorRevision, "방 상태의 내 순번은 마지막 저장의 순번");
   assert.deepEqual(colors(await data(await owner("GET", room), 200)), { "옷장 방장": "navy", "옷장 친구": null });
   await data(await friend("POST", color, { color: "lime" }), 200);
   console.log("ok    null을 보내면 고른 색을 지워 기본 색으로 돌아가고, 다시 고를 수 있다");
@@ -132,8 +144,12 @@ async function verifyWorker() {
   assert.equal((await data(await owner("GET", room), 200)).me.color, "navy", "새로고침 뒤에도 고른 색");
   const mine = (await data(await owner("GET", "/api/me/rooms"), 200)).rooms;
   assert.deepEqual(mine.map(({ id, me }) => [id, me.color]).sort(), [[created.room.id, "navy"], [ownerElsewhere.room.id, null]].sort());
-  await data(await secondDevice("POST", color, { color: "berry" }), 200);
-  assert.equal((await data(await owner("GET", room), 200)).me.color, "berry", "다른 기기에서 바꾼 색이 이 기기에도");
+  const before = (await data(await owner("GET", room), 200)).me.colorRevision;
+  const fromSecond = await data(await secondDevice("POST", color, { color: "berry" }), 200);
+  assert.equal(fromSecond.colorRevision, before + 1, "다른 기기의 저장도 같은 참여자의 순번을 올린다");
+  const again = await data(await owner("GET", room), 200);
+  assert.equal(again.me.color, "berry", "다른 기기에서 바꾼 색이 이 기기에도");
+  assert.equal(again.me.colorRevision, fromSecond.colorRevision);
   console.log("ok    새로고침·다른 기기·개인 코드 재입장에서 같은 색, 다른 방의 내 색은 따로");
 
   await data(await owner("DELETE", `${room}/participants/${joined.me.id}`), 200);
