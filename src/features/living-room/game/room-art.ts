@@ -6,23 +6,23 @@ import { FIXTURES, fixtureDepth, MAP_SIZE, ROWS, STOCKING_COLUMNS, TILE, WALL_RO
 // 거실 지도 전체의 픽셀 그림(288×224). 그리는 규칙은 ART.md에 있다. 좌표는 지도 픽셀이고, 가구 자리는 room-map의 FIXTURES를 따른다.
 // 바닥·벽·벽에 걸린 것은 한 장(BACKDROP)이고, 키가 있는 바닥 물건은 줄마다 앞뒤가 정해지는 층(PROPS)이다.
 
-// 팔레트: 예전 거실 그림(assets/winter-room.png)에서 뽑은 색. 재질마다 밝은 쪽부터 어두운 쪽으로.
-const INK = "#261c27";
-const SHADOW = "#482f36";
-const PAPER = "#fff0d5";
-const CREAM = "#e9c9ab";
-const GOLD = { hi: "#fff3c7", light: "#ffe2a1", mid: "#ffd47d", dark: "#dfa85d", deep: "#a98851" } as const;
-const WOOD = { hi: "#daa17a", light: "#c08b64", mid: "#966049", dark: "#75504a", deep: "#523a36" } as const;
+// 팔레트: 예전 거실 그림(assets/winter-room.png)에서 뽑은 색. 재질마다 밝은 쪽부터 어두운 쪽으로. 마당 그림(yard-art)도 같은 팔레트를 쓴다.
+export const INK = "#261c27";
+export const SHADOW = "#482f36";
+export const PAPER = "#fff0d5";
+export const CREAM = "#e9c9ab";
+export const GOLD = { hi: "#fff3c7", light: "#ffe2a1", mid: "#ffd47d", dark: "#dfa85d", deep: "#a98851" } as const;
+export const WOOD = { hi: "#daa17a", light: "#c08b64", mid: "#966049", dark: "#75504a", deep: "#523a36" } as const;
 const FLOOR = { planks: ["#62423a", "#69483f", "#5e3b39"], seam: "#513837", grain: "#6b4940", contact: "#432e30" } as const;
 const WALL = { cap: "#372b31", lip: "#4b3539", paper: "#234541", stripe: "#294944", shadow: "#172f30", panel: "#62423a", board: "#5e3b39", base: "#432e30" } as const;
 const BRICK = { hi: "#c58168", light: "#b47860", mid: "#9b5f4e", alt: "#a75d56", dark: "#8e5043", mortar: "#62423a" } as const;
-const STONE = { hi: "#d4a077", light: "#ba875f", mid: "#9f735b", dark: "#744c43" } as const;
-const ROSE = { hi: "#ce777e", light: "#aa555f", mid: "#8c4851", dark: "#734856", deep: "#482f36" } as const;
-const GREEN = { hi: "#5e9c5a", light: "#388462", mid: "#2b694a", dark: "#22553f", deep: "#183f33" } as const;
-const TEAL = { hi: "#7dadaa", light: "#6a9c99", mid: "#527c81", dark: "#345564", deep: "#294944" } as const;
+export const STONE = { hi: "#d4a077", light: "#ba875f", mid: "#9f735b", dark: "#744c43" } as const;
+export const ROSE = { hi: "#ce777e", light: "#aa555f", mid: "#8c4851", dark: "#734856", deep: "#482f36" } as const;
+export const GREEN = { hi: "#5e9c5a", light: "#388462", mid: "#2b694a", dark: "#22553f", deep: "#183f33" } as const;
+export const TEAL = { hi: "#7dadaa", light: "#6a9c99", mid: "#527c81", dark: "#345564", deep: "#294944" } as const;
 const WICKER = { hi: "#eac187", light: "#d4a077", mid: "#a98851", dark: "#875939", deep: "#563931" } as const;
-const CLAY = { light: "#cf5939", mid: "#a14f40", dark: "#824637" } as const;
-const NIGHT = { high: "#273b61", mid: "#2e4e62", low: "#355474", deep: "#18282b", tree: "#3b5b68", snow: "#bccace", drift: "#96b2bc" } as const;
+export const CLAY = { light: "#cf5939", mid: "#a14f40", dark: "#824637" } as const;
+export const NIGHT = { high: "#273b61", mid: "#2e4e62", low: "#355474", deep: "#18282b", tree: "#3b5b68", snow: "#bccace", drift: "#96b2bc" } as const;
 
 const WIDTH = MAP_SIZE.width;
 const WALL_BOTTOM = WALL_ROWS * TILE;
@@ -31,12 +31,12 @@ const FRONT_TOP = (ROWS - 1) * TILE;
 const px = (rect: Rect): [number, number, number, number] => [rect.x * TILE, rect.y * TILE, rect.width * TILE, rect.height * TILE];
 
 // 바닥 물건의 바깥 윤곽: 모서리를 1픽셀 깎은 INK 테두리. 부품마다 윤곽을 먼저 다 깔고 나서 칠하면 부품 사이 윤곽은 사라진다.
-const outline = (x: number, y: number, width: number, height: number): Pixel[] => [
+export const outline = (x: number, y: number, width: number, height: number): Pixel[] => [
   [x - 1, y, width + 2, height, INK],
   [x, y - 1, width, height + 2, INK],
 ];
 // 물건 바닥 면을 오른쪽 아래로 2픽셀 민 그림자(물건보다 먼저 칠한다).
-const castShadow = (x: number, y: number, width: number, height: number): Pixel => [x + 2, y + 2, width, height, SHADOW];
+export const castShadow = (x: number, y: number, width: number, height: number): Pixel => [x + 2, y + 2, width, height, SHADOW];
 
 // 바닥: 4픽셀 줄(판 3 + 이음 1)의 가로 널. 널 길이와 색은 줄마다 엇갈린다.
 function floor(): Pixel[] {

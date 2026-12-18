@@ -207,7 +207,7 @@ function lookout() {
   for (let y = 0; y < MAP.rows.length; y++) {
     for (let x = 0; x < MAP.rows[0].length; x++) {
       if (!isWalkable(MAP, x, y) || y * TILE - TILE / 2 < WALL_ROWS * TILE || MAP.spots.some((s) => s.x === x && s.y === y && s.facing === "up")) continue;
-      const view = camera({ x, y, facing: "up" });
+      const view = camera({ x, y, facing: "up" }, MAP);
       if (view.y === 0 && view.x <= minX && view.x + VIEW.width > maxX) return { x, y, facing: "up" };
     }
   }

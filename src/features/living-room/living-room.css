@@ -107,11 +107,11 @@
     0 0 0 2px #a6806f, 0 8px 0 3px #211920;
 }
 
-/* 지도 전체. 화면 안에서 칸 단위로 옮겨지고, 그림 속 물건은 누를 수 없다(살펴보기 버튼으로만 연다). */
+/* 지도 전체(거실 288×224, 마당 256×256). 크기 비율은 LivingRoom이 지도마다 정한다. 화면 안에서 칸 단위로 옮겨지고,
+   그림 속 물건은 누를 수 없다(살펴보기 버튼으로만 연다). */
 .winter-room__map {
   position: absolute;
   inset: 0 auto auto 0;
-  aspect-ratio: 288 / 224;
   pointer-events: none;
   user-select: none;
   transition: transform 150ms steps(8, end);
@@ -122,10 +122,63 @@
   pointer-events: auto;
 }
 
-.winter-room__tiles {
+/* 거실 그림과 그 위 자리들. 마당에 있는 동안 숨겨 두고, 보일 때는 감싼 상자 없이 지도의 층으로 그대로 놓인다. */
+.winter-room__scene:not([hidden]) {
+  display: contents;
+}
+
+.winter-room__tiles,
+.winter-room__yard {
   display: block;
   inline-size: 100%;
   block-size: 100%;
+}
+
+/* 마당에서 걸어 나온 칸의 발자국. 몇 초에 걸쳐 옅어지고, 동작 줄이기에서는 옅어지는 움직임 없이 그때 한 번에 사라진다. */
+.winter-room__print {
+  position: absolute;
+  inset: 0 auto auto 0;
+  animation: yard-print 4s linear forwards;
+}
+
+.winter-room__viewport[data-instant] .winter-room__print {
+  animation: yard-print 4s step-end forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .winter-room__print {
+    animation: yard-print 4s step-end forwards;
+  }
+}
+
+@keyframes yard-print {
+  to {
+    opacity: 0;
+  }
+}
+
+/* 마당에 내리는 눈. 화면에 얹혀 지도와 함께 움직이지 않고, 누르기를 가로채지 않는다. 글상자는 눈 위에 보인다. */
+.winter-room__snowfall {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+
+/* 한 줄씩 내려온다(작은 눈은 한 줄 0.2초, 큰 눈은 0.1초). 화면 높이(144줄)를 내려오면 처음 모양과 같다. */
+.yard-snow--small {
+  animation: yard-snow 28.8s steps(144) infinite;
+}
+
+.yard-snow--large {
+  animation: yard-snow 14.4s steps(144) infinite;
+}
+
+@keyframes yard-snow {
+  to {
+    transform: translateY(144px);
+  }
 }
 
 /* 키가 있는 바닥 물건의 층. 지도와 같은 크기이고 앞뒤는 z-index로 캐릭터와 맞춘다. */
@@ -367,13 +420,14 @@
   animation: room-spark 2.8s step-end infinite;
 }
 
-[data-motion="paused"] :is(.room-ambience__snow, .room-ambience__flame, .room-ambience__spark) {
+[data-motion="paused"] :is(.room-ambience__snow, .room-ambience__flame, .room-ambience__spark, .yard-snow) {
   animation-play-state: paused;
 }
 
 /* 화면이 아직 상태를 반영하기 전에도 기기 설정을 따른다. */
 @media (prefers-reduced-motion: reduce) {
-  .winter-room__tiles :is(.room-ambience__snow, .room-ambience__flame, .room-ambience__spark) {
+  .winter-room__tiles :is(.room-ambience__snow, .room-ambience__flame, .room-ambience__spark),
+  .winter-room__snowfall .yard-snow {
     animation-play-state: paused;
   }
 }

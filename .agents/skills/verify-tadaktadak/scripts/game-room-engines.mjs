@@ -11,9 +11,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { colorOf, HERO_COLOR_IDS, HERO_COLORS } from "../../../../shared/hero-colors.ts";
-import { FIXTURES, TILE } from "../../../../src/features/living-room/game/room-map.ts";
+import { FIXTURES, pathTo, step, TILE, YARD_FIXTURES } from "../../../../src/features/living-room/game/room-map.ts";
 import {
-  createRoomMap, dismissControlsGuide, examineName, GUIDE_TITLE, heroOf, KEYS, keyboardDriver, PAD, SPAWN, spotOf, touchDriver, walkTo,
+  createRoomMap, dismissControlsGuide, examineName, GUIDE_TITLE, heroOf, KEYS, keyboardDriver, PAD, SPAWN, spotOf, touchDriver, walkTo, YARD,
 } from "./game-room.mjs";
 
 if (!process.env.PLAYWRIGHT_CORE) {
@@ -74,13 +74,15 @@ async function prepareRoom(count) {
 }
 
 // 서 있는 자리에서 물건(벽에 걸린 것은 벽 줄 아래 바닥 쪽 일부)이 화면 안에 있고, 글상자가 캐릭터·물건을 가리지 않는지.
-async function layoutAt(page, spot) {
+// 마당(yard)이면 마당 물건 자리와 마당 지도 너비로 잰다.
+async function layoutAt(page, spot, { yard = false } = {}) {
   const view = await page.locator(".winter-room__viewport").boundingBox();
   const map = await page.locator(".winter-room__map").boundingBox();
-  const s = map.width / SCALE_UNIT;
+  const s = map.width / (yard ? YARD.size.width : SCALE_UNIT);
   const rect = spot.target.kind === "stocking"
     ? { x: spot.x, y: 0, width: 1, height: 3 }
-    : FIXTURES[{ fireplace: "firebox", exit: "threshold" }[spot.target.object] ?? spot.target.object];
+    : yard ? YARD_FIXTURES[spot.target.object]
+      : FIXTURES[{ fireplace: "firebox", exit: "threshold" }[spot.target.object] ?? spot.target.object];
   const box = { x: map.x + rect.x * TILE * s, y: map.y + rect.y * TILE * s, width: rect.width * TILE * s, height: rect.height * TILE * s };
   // 트리는 지도 위 끝(벽 줄)부터 서 있어 아래쪽에 서면 꼭대기가 화면 밖으로 나갈 수 있다. 바닥에 닿은 부분만 본다.
   if (spot.target.kind === "object" && spot.target.object === "tree") {
@@ -496,35 +498,6 @@ async function touchJourney(engineName, browser, viewport, room, tag) {
       check(`${tag} 터치: 친구가 단 장식이 ${shown.toFixed(1)}초 만에 지도에 보이고 떼면 사라짐${room.count === 6 ? ", 친구가 남긴 선물 상자도 보임" : ""}`,
         shown < 6 && gift, { shown, gift });
     }
-
-    // 나가는 곳: 매트에서 아래를 보고 A, 처음 초점은 닫기, 닫기로 남기, 나가기로 처음 화면, 다시 들어오면 출발점.
-    {
-      await walkTo(touch, map, spotOf(map, "exit"));
-      await page.waitForTimeout(250);
-      const named = await namedAt(page, "밖으로");
-      const layout = await layoutAt(page, spotOf(map, "exit"));
-      await page.locator(".winter-room__examine").tap();
-      const exit = page.getByRole("dialog", { name: "밖으로", exact: true });
-      await exit.waitFor();
-      const initial = await focused(page);
-      const buttons = await exit.getByRole("button").allTextContents();
-      await page.screenshot({ path: join(shots, `${tag}-touch-exit.png`) });
-      await exit.getByRole("button", { name: "닫기", exact: true }).tap();
-      await noDialog(page);
-      const stayed = page.url() === url;
-      await page.locator(".winter-room__examine").tap();
-      await exit.getByRole("button", { name: "나가기", exact: true }).tap();
-      await page.waitForURL((u) => u.pathname === "/");
-      await page.locator("#my-rooms-title").waitFor();
-      await page.locator(`a[href="/rooms/${room.id}"]`).first().tap();
-      await page.waitForURL(url);
-      await page.locator(".winter-room__viewport").waitFor();
-      const back = await heroOf(page);
-      check(`${tag} 터치: 현관 매트에서 아래를 보면 '밖으로', A로 연 창의 처음 초점은 닫기, 닫기 탭이면 방에 남고 나가기 탭이면 처음 화면, 다시 들어오면 출발점`,
-        named && layout.objectInView && layout.textboxClear && initial === "BUTTON:닫기"
-          && JSON.stringify(buttons) === JSON.stringify(["나가기", "닫기"]) && stayed && JSON.stringify(back) === JSON.stringify(SPAWN),
-        { named, layout, initial, buttons, stayed, back });
-    }
   } finally {
     await context.close();
   }
@@ -661,8 +634,6 @@ async function keyboardJourney(engineName, browser, viewport, room, tag) {
         { target: { stocking: room.shelf.indexOf(friend) }, opens: (p) => p.locator("dialog.card-composer[open]", { hasText: friend }),
           inside: (p) => p.locator("dialog.card-composer[open] textarea").inputValue(),
           second: async (p) => (await p.locator("dialog[open]").count()) === 1 && (await focused(p)) === "H2:카드 쓰기" },
-        { target: "exit", opens: (p) => p.getByRole("dialog", { name: "밖으로", exact: true }),
-          second: (p) => noDialog(p).then(() => new URL(p.url()).pathname === `/rooms/${room.id}`, () => false) },
       ];
       const modes = [["Enter", "A"], ["Enter", "페이지"], [" ", "페이지"], [" ", "A"]];
       for (const item of holds) {
@@ -765,16 +736,6 @@ async function keyboardJourney(engineName, browser, viewport, room, tag) {
       }
       check(`${tag} 키보드: 초점 없이 Space로 연 창문 대화창·사진 액자를 Esc로 닫으면 초점이 A 버튼으로 돌아오고 다음 Tab은 그 뒤로 감`,
         Object.values(returns).every((r) => /^BUTTON:A ?살펴보기/.test(r.focus) && r.next), returns);
-    }
-    {
-      await walkTo(keyboardDriver(page), map, spotOf(map, "exit"));
-      await page.keyboard.press(" ");
-      await page.getByRole("dialog", { name: "밖으로", exact: true }).waitFor();
-      const initial = await focused(page);
-      await page.keyboard.press("Enter");
-      await noDialog(page);
-      check(`${tag} 키보드: 나가는 곳은 처음 초점이 닫기라 Enter를 한 번 더 눌러도 방에 남음`,
-        initial === "BUTTON:닫기" && new URL(page.url()).pathname === `/rooms/${room.id}`, { initial, url: page.url() });
     }
     {
       await walkTo(keyboardDriver(page), map, spotOf(map, "window"));
@@ -964,21 +925,25 @@ async function gotoJourney(engineName, browser, viewport, room, tag) {
       check(`${tag} 바로가기: 걷는 중 패드를 탭하거나 창(목록)을 열면 그 자리에서 멈추고 다시 걷지 않음`, held(stops.pad) && held(stops.dialog), stops);
     }
 
-    // 밖으로: 걸어가 아래를 보고, A 탭으로 나갈지 묻는 창(처음 초점 닫기).
+    // 밖으로: 걸어가 아래를 보고, A 탭이면 창 없이 마당으로 나간다. 현관문으로 돌아와 매트에서 다시 아래(앞쪽 벽)를 본다.
     {
       await opener.tap();
       const trail = await trailWhile(page, () => item("밖으로").tap());
       const arrived = await arrivedAt("exit");
       const live = await liveText(page);
       await page.locator(".winter-room__examine").tap();
-      const exit = page.getByRole("dialog", { name: "밖으로", exact: true });
-      const opened = await exit.waitFor().then(() => true, () => false);
-      const initial = await focused(page);
-      await exit.getByRole("button", { name: "닫기", exact: true }).tap();
-      await noDialog(page);
-      check(`${tag} 바로가기: 밖으로를 고르면 매트까지 걸어가 아래를 보고 알림 '밖으로 앞에 도착', A 탭으로 나가기 창(처음 초점 닫기)`,
-        !trail.timeout && trail.adjacent && arrived && live === "밖으로 앞에 도착" && opened && initial === "BUTTON:닫기",
-        { trail, arrived, live, opened, initial });
+      const out = await page.locator(".winter-room__viewport[data-map='yard']").waitFor().then(() => true, () => false);
+      const dialogs = await page.locator("dialog[open]").count();
+      const outside = await heroOf(page);
+      const outLive = await liveText(page);
+      await touchDriver(page).press("up");
+      await page.locator(".winter-room__examine").tap();
+      await page.locator(".winter-room__viewport[data-map='room']").waitFor();
+      await touchDriver(page).press("down");
+      check(`${tag} 바로가기: 밖으로를 고르면 매트까지 걸어가 아래를 보고 알림 '밖으로 앞에 도착', A 탭이면 창 없이 마당의 현관문 앞(아래를 봄)과 알림 '마당으로 나왔어요'`,
+        !trail.timeout && trail.adjacent && arrived && live === "밖으로 앞에 도착" && out && dialogs === 0
+          && JSON.stringify(outside) === JSON.stringify(YARD.spawn) && outLive === "마당으로 나왔어요",
+        { trail, arrived, live, out, dialogs, outside, outLive });
     }
 
     // 막혔어요: 매트에서 아래(앞쪽 벽)를 탭할 때마다 한 번씩 알리고(같은 문장도 다시 읽게 바뀜), 누르고 있어도 한 번만 알린다.
@@ -1922,6 +1887,595 @@ async function wardrobeRosterJourney(engineName, browser, viewport, room, tag) {
   }
 }
 
+// 앞마당(#118). 판정은 features/game-living-room.md의 game-exit와 game-yard-*다.
+const YARD_THINGS = [
+  ["woodpile", "장작더미", "처마 밑에 장작이 차곡차곡 쌓여 있다. 맨 위에 눈이 소복하다."],
+  ["snowman", "눈사람", "누군가 만들어 둔 눈사람이다. 붉은 목도리가 제법 잘 어울린다."],
+  ["lamp", "가로등", "노란 불빛 아래로 눈송이가 반짝이며 내려앉는다."],
+  ["mailbox", "우체통", "빨간 우체통 위에 눈이 얹혀 있다. 카드는 거실의 양말에 넣으면 된다."],
+];
+const YARD_HINT = "현관문 앞에서 A를 누르면 거실로 들어가요.";
+const YARD_GOTO = ["현관문", "장작더미", "눈사람", "가로등", "우체통", "대문"];
+// 제목(h1)과 그 제목을 이름으로 쓰는 거실 영역(section), 문서 제목.
+const headings = (page) => page.evaluate(() => {
+  const h1 = document.querySelector(".winter-room h1");
+  const section = document.querySelector("section.winter-room");
+  return { heading: h1.textContent, landmark: document.getElementById(section.getAttribute("aria-labelledby"))?.textContent, title: document.title };
+});
+const inYard = (page) => page.locator(".winter-room__viewport[data-map='yard']").waitFor().then(() => true, () => false);
+const inRoom = (page) => page.locator(".winter-room__viewport[data-map='room']").waitFor().then(() => true, () => false);
+// 마당에 내리는 눈 두 겹의 지금 옮김(translateY)과 애니메이션 상태.
+const snowState = (page) => page.evaluate(() => [...document.querySelectorAll(".winter-room__snowfall .yard-snow")].map((g) => ({
+  transform: getComputedStyle(g).transform,
+  states: g.getAnimations().map((a) => a.playState),
+  flakes: g.querySelectorAll("rect").length,
+})));
+const sameTile = (hero, spot) => hero.x === spot.x && hero.y === spot.y && hero.facing === spot.facing;
+const printOpacities = (page) => page.locator(".winter-room__print").evaluateAll((ps) => ps.map((p) => Number(getComputedStyle(p).opacity)));
+const YARD_TARGETS = { 현관문: "door", 장작더미: "woodpile", 눈사람: "snowman", 가로등: "lamp", 우체통: "mailbox", 대문: "gate" };
+// 초점을 받은 요소를 차례로 적는다. 대문 창의 나가기가 열리는 순간 잠깐이라도 초점을 받으면 Enter 한 번에 방을 떠날 수 있으므로,
+// 연 뒤 한 번 보는 것으로는 모자라고 그사이 초점이 지나간 곳을 모두 본다.
+const recordFocus = (page) => page.evaluate(() => {
+  if (!window.__focusTrail) {
+    document.addEventListener("focusin", (e) => window.__focusTrail.push(`${e.target.tagName}:${e.target.textContent.trim()}`), true);
+  }
+  window.__focusTrail = [];
+});
+const focusTrail = (page) => page.evaluate(() => window.__focusTrail);
+// 캐릭터가 tile 칸에 닿는 바로 그 순간(걷기 자세가 남는 한 걸음 150ms 안) A를 눌러 다른 지도로 건너가고,
+// 건너간 뒤 처음 그린 캐릭터와 0.5초 뒤(걷기 자세가 남았다면 이미 풀렸을 때) 캐릭터 그림을 비교한다. 같아야 서 있는 자세로 도착한 것이다.
+const crossAtStep = (page, tile) => page.evaluate((tile) => new Promise((resolve) => {
+  const hero = document.querySelector(".winter-room__hero");
+  const observer = new MutationObserver(() => {
+    if (hero.dataset.tile !== tile) return;
+    observer.disconnect();
+    document.querySelector(".winter-room__examine").click();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const now = hero.innerHTML;
+      const arrived = { map: document.querySelector(".winter-room__viewport").dataset.map, tile: hero.dataset.tile, facing: hero.dataset.facing };
+      setTimeout(() => resolve({ ...arrived, standing: now === hero.innerHTML }), 500);
+    }));
+  });
+  observer.observe(hero, { attributes: true, attributeFilter: ["data-tile"] });
+  setTimeout(() => { observer.disconnect(); resolve({ timeout: true }); }, 9000);
+}), tile);
+// 지금 화면의 카메라 가장자리(지도 끝과 화면 끝 사이 거리, 0이면 그쪽 끝에 멈춤).
+async function edges(page) {
+  const v = await page.locator(".winter-room__viewport").boundingBox();
+  const m = await page.locator(".winter-room__map").boundingBox();
+  return { left: m.x - v.x, top: m.y - v.y, right: v.x + v.width - (m.x + m.width), bottom: v.y + v.height - (m.y + m.height) };
+}
+
+// 터치(방장): 매트에서 창 없이 나가기, 마당 배치, 눈과 움직임 멈추기, 발자국, 카메라 네 모서리, 물건 모두, 대문 창, 바로가기,
+// 현관문으로 들어오기, 걷는 동안 쓰기 요청 없음, 대문의 나가기와 다시 들어오기, 마당에서 제목 줄 처음 화면으로.
+async function yardJourney(engineName, browser, viewport, room, tag) {
+  const context = await browser.newContext({
+    viewport, deviceScaleFactor: 2, hasTouch: true, isMobile: engineName === "chromium" ? true : undefined, storageState: room.states[0],
+  });
+  context.setDefaultTimeout(10_000);
+  await context.addInitScript(() => localStorage.setItem("tadaktadak:living-room-guide", "seen"));
+  const page = await context.newPage();
+  const touch = touchDriver(page);
+  const url = `${base}/rooms/${room.id}`;
+  const roomMap = createRoomMap(room.count);
+  const writes = [];
+  const reads = [];
+  page.on("request", (r) => {
+    if (!r.url().includes("/api/")) return;
+    if (r.method() === "GET") reads.push(new URL(r.url()).pathname);
+    else writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
+  });
+  // 창(ms) 동안 들어온 GET을 경로별로 센다. during을 주면 그동안 그것을 하고, 창이 끝날 때까지 기다린다.
+  const readsWhile = async (ms, during = async () => {}) => {
+    const from = reads.length;
+    const until = Date.now() + ms;
+    await during(until);
+    await page.waitForTimeout(Math.max(0, until - Date.now()));
+    const counts = {};
+    for (const path of reads.slice(from)) counts[path] = (counts[path] ?? 0) + 1;
+    return counts;
+  };
+  try {
+    await page.goto(url);
+    await page.locator(".winter-room__viewport").waitFor();
+    await page.waitForTimeout(1000);
+    // 거실에서 3초 다시 읽기가 무엇을 읽는지 먼저 센다. 마당에서도 같은 것을 같은 빠르기로 읽어야 한다.
+    const roomReads = await readsWhile(6500);
+
+    // 거실의 아래 안내. 마당에서는 마당 안내로 바뀌었다가 거실로 들어오면 이 문구로 돌아와야 한다.
+    const hintOf = () => page.locator(".winter-room__hint").textContent();
+    const roomHint = await hintOf();
+
+    // 매트에서 아래를 보고 A: 창 없이 마당의 현관문 앞, 아래를 봄, 알림.
+    {
+      await walkTo(touch, roomMap, spotOf(roomMap, "exit"));
+      await page.waitForTimeout(250);
+      const named = await namedAt(page, "밖으로");
+      const layout = await layoutAt(page, spotOf(roomMap, "exit"));
+      await page.locator(".winter-room__examine").tap();
+      const out = await inYard(page);
+      await page.waitForTimeout(300);
+      const dialogs = await page.locator("dialog[open]").count();
+      const hero = await heroOf(page);
+      const live = await liveText(page);
+      const focus = await focused(page);
+      const textbox = await page.locator(".winter-room__textbox").count();
+      const titles = await headings(page);
+      const headingRole = await page.getByRole("heading", { name: "눈 내리는 마당", exact: true }).count();
+      const hint = await hintOf();
+      await page.screenshot({ path: join(shots, `${tag}-yard-arrive.png`) });
+      check(`${tag} 마당 터치: 매트에서 아래를 보면 '밖으로', A 탭이면 창 없이 마당의 현관문 앞(7,3)에서 아래를 보고, 알림 '마당으로 나왔어요', 초점은 A, 앞에 살펴볼 것 없음, 제목과 영역 이름은 '눈 내리는 마당', 문서 제목은 그대로 '타닥타닥'`,
+        named && layout.objectInView && layout.textboxClear && out && dialogs === 0 && JSON.stringify(hero) === JSON.stringify(YARD.spawn)
+          && live === "마당으로 나왔어요" && /^BUTTON:A ?살펴보기/.test(focus) && textbox === 0
+          && titles.heading === "눈 내리는 마당" && titles.landmark === "눈 내리는 마당" && titles.title === "타닥타닥" && headingRole === 1,
+        { named, layout, out, dialogs, hero, live, focus, textbox, titles, headingRole });
+      check(`${tag} 마당 터치: 마당에서 아래 안내는 거실 물건 대신 '${YARD_HINT}'(거실 안내 '${roomHint}'와 다름)`,
+        hint === YARD_HINT && roomHint !== YARD_HINT, { hint, roomHint });
+    }
+
+    // 배치: 마당도 화면보다 크고, 패드·A·바로가기 44px 이상, 지도와 안 겹침, 가로로 안 넘침, 눈 층은 누르기를 가로채지 않음, 글자 선택 막기는 거실과 같음.
+    {
+      const view = await page.locator(".winter-room__viewport").boundingBox();
+      const mapBox = await page.locator(".winter-room__map").boundingBox();
+      const controls = [];
+      for (const name of [...Object.values(PAD), /^A 살펴보기/, GOTO]) controls.push(await page.getByRole("button", { name }).first().boundingBox());
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+      const snow = await page.locator(".winter-room__snowfall").evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        const v = e.parentElement.getBoundingClientRect();
+        return { pointer: getComputedStyle(e).pointerEvents, covers: Math.abs(r.width - v.width) < 1 && Math.abs(r.height - v.height) < 1, hidden: e.getAttribute("aria-hidden") };
+      });
+      const select = await page.evaluate(() => [".winter-room__pad-button", ".winter-room__examine", ".winter-room__goto"]
+        .map((sel) => getComputedStyle(document.querySelector(sel)).webkitUserSelect));
+      check(`${tag} 마당 터치: 마당 지도가 화면보다 크고, 패드·A·바로가기가 44px 이상이며 지도와 겹치지 않고, 가로로 넘치지 않으며, 내리는 눈 층은 화면을 덮되 누르기를 가로채지 않고(pointer-events none, aria-hidden), 글자 선택은 거실처럼 막힘`,
+        mapBox.width > view.width + 1 && mapBox.height > view.height + 1
+          && controls.every((b) => b.width >= 44 && b.height >= 44 && !intersects(b, view)) && !overflow
+          && snow.pointer === "none" && snow.covers && snow.hidden === "true" && select.every((v) => v === "none"),
+        { view, mapBox, controls, overflow, snow, select });
+    }
+
+    // 눈: 두 겹 모두 움직이고, 움직임 멈추기를 누르면 그 자리에 멈추며, 다시 켜면 움직인다.
+    {
+      const a = await snowState(page);
+      await page.waitForTimeout(700);
+      const b = await snowState(page);
+      const motion = page.locator(".winter-room__motion");
+      await motion.tap();
+      await page.waitForTimeout(150);
+      const c = await snowState(page);
+      await page.waitForTimeout(700);
+      const d = await snowState(page);
+      await motion.tap();
+      await page.waitForTimeout(700);
+      const e = await snowState(page);
+      const moving = a.every((layer, i) => layer.transform !== b[i].transform && layer.states.includes("running") && layer.flakes > 0);
+      const paused = c.every((layer, i) => layer.transform === d[i].transform && layer.states.every((st) => st === "paused") && layer.flakes > 0);
+      const resumed = d.every((layer, i) => layer.transform !== e[i].transform);
+      check(`${tag} 마당 터치: 눈 두 겹이 내리고, 움직임 멈추기를 탭하면 눈송이가 보인 채 그 자리에 멈추고, 다시 켜면 다시 내림`,
+        a.length === 2 && moving && paused && resumed, { a, b, c, d, e });
+    }
+
+    // 발자국: 걸은 칸에 남고(걸은 칸 수만큼), 4초쯤 지나면 모두 사라진다. 처음 화면 저장은 없다.
+    {
+      await touch.press("down");
+      await touch.press("down");
+      await touch.press("right");
+      await touch.press("right");
+      await page.waitForTimeout(250);
+      const tiles = await page.locator(".winter-room__print").evaluateAll((ps) => ps.length);
+      const fresh = await printOpacities(page);
+      await page.screenshot({ path: join(shots, `${tag}-yard-prints.png`) });
+      await page.waitForTimeout(4500);
+      const later = await printOpacities(page);
+      check(`${tag} 마당 터치: 걸은 칸마다 발자국이 남고(${tiles}개) 처음에는 보이다가 4초 뒤 모두 사라짐`,
+        tiles === 3 && fresh.every((o) => o > 0.5) && later.every((o) => o === 0), { tiles, fresh, later });
+    }
+
+    // 카메라: 네 모서리에서 지도 끝에 멈추고, 가운데에서는 캐릭터를 따라간다.
+    {
+      const corners = {};
+      for (const [name, spot] of [["왼쪽 위", { x: 1, y: 3, facing: "up" }], ["오른쪽 위", { x: 14, y: 4, facing: "up" }],
+        ["오른쪽 아래", { x: 14, y: 14, facing: "down" }], ["왼쪽 아래", { x: 1, y: 14, facing: "down" }], ["가운데", { x: 8, y: 8, facing: "down" }]]) {
+        await walkTo(touch, YARD, spot);
+        await page.waitForTimeout(250);
+        corners[name] = await edges(page);
+      }
+      const hero = await page.locator(".winter-room__hero").boundingBox();
+      const v = await page.locator(".winter-room__viewport").boundingBox();
+      const centered = Math.abs(hero.x + hero.width / 2 - (v.x + v.width / 2)) <= hero.width;
+      const at = (e, keys) => keys.every((k) => Math.abs(e[k]) < 1);
+      await page.screenshot({ path: join(shots, `${tag}-yard-middle.png`) });
+      check(`${tag} 마당 터치: 카메라가 네 모서리에서 지도 끝에 멈추고, 가운데(8,8)에서는 캐릭터를 따라감`,
+        at(corners["왼쪽 위"], ["left", "top"]) && at(corners["오른쪽 위"], ["right", "top"]) && at(corners["오른쪽 아래"], ["right", "bottom"])
+          && at(corners["왼쪽 아래"], ["left", "bottom"]) && corners["가운데"].left < -1 && corners["가운데"].top < -1
+          && corners["가운데"].right < -1 && corners["가운데"].bottom < -1 && centered,
+        { corners, centered });
+    }
+
+    // 물건 모두: 걸어가 이름(글상자·A·알림), 배치, A 탭으로 한두 문장과 닫기만 있는 창, 열린 동안 걷지 않음, 닫기 탭 뒤 초점은 A이고 다시 걸음.
+    for (const [target, name, line] of YARD_THINGS) {
+      const spot = spotOf(YARD, target);
+      await walkTo(touch, YARD, spot);
+      await page.waitForTimeout(250);
+      const named = await namedAt(page, name);
+      const layout = await layoutAt(page, spot, { yard: true });
+      await page.locator(".winter-room__examine").tap();
+      const dialog = page.getByRole("dialog", { name, exact: true });
+      await dialog.waitFor();
+      const said = (await dialog.locator("p").first().textContent()) === line
+        && JSON.stringify(await dialog.getByRole("button").allTextContents()) === JSON.stringify(["닫기"]);
+      const onTop = await dialogOnTop(page, dialog);
+      const before = await heroOf(page);
+      await page.keyboard.press(KEYS.left);
+      const stayed = await heroOf(page);
+      await page.screenshot({ path: join(shots, `${tag}-yard-open-${target}.png`) });
+      await dialog.getByRole("button", { name: "닫기", exact: true }).tap();
+      await noDialog(page);
+      const focus = await focused(page);
+      const turn = spot.facing === "down" ? "up" : "down";
+      await touch.press(turn);
+      const resumed = (await heroOf(page)).facing === turn;
+      check(`${tag} 마당 터치 ${name}: 걸어가면 글상자·A 버튼·알림이 이름을 알리고, 물건과 캐릭터가 화면 안이며 글상자가 가리지 않고, A 탭으로 한두 문장과 닫기만 있는 창, 패드가 창을 가리지 않고, 열린 동안 걷지 않고, 닫기 탭 뒤 초점은 A이고 다시 걸음`,
+        named && layout.objectInView && layout.heroInView && layout.textboxClear && said && onTop
+          && JSON.stringify(before) === JSON.stringify(stayed) && /^BUTTON:A ?살펴보기/.test(focus) && resumed,
+        { named, layout, said, onTop, stayed, focus, resumed });
+    }
+
+    // 대문: 이름, A 탭으로 나가기 창(나가기·닫기, 처음 초점 닫기), 닫기 탭이면 마당에 남음.
+    {
+      const spot = spotOf(YARD, "gate");
+      await walkTo(touch, YARD, spot);
+      await page.waitForTimeout(250);
+      const named = await namedAt(page, "대문");
+      const layout = await layoutAt(page, spot, { yard: true });
+      await recordFocus(page);
+      await page.locator(".winter-room__examine").tap();
+      const gate = page.getByRole("dialog", { name: "대문", exact: true });
+      await gate.waitFor();
+      const initial = await focused(page);
+      const trail = await focusTrail(page);
+      const buttons = await gate.getByRole("button").allTextContents();
+      const onTop = await dialogOnTop(page, gate);
+      await page.screenshot({ path: join(shots, `${tag}-yard-gate.png`) });
+      await gate.getByRole("button", { name: "닫기", exact: true }).tap();
+      await noDialog(page);
+      const stayed = page.url() === url && await inYard(page) && sameTile(await heroOf(page), spot);
+      const focus = await focused(page);
+      check(`${tag} 마당 터치: 대문 앞에서 이름 '대문', A 탭으로 연 창은 나가기·닫기 순서이고 처음 초점은 닫기(여는 동안 나가기는 한 번도 초점을 받지 않음), 닫기 탭이면 마당에 남고 초점은 A`,
+        named && layout.objectInView && layout.textboxClear && initial === "BUTTON:닫기" && trail.includes("BUTTON:닫기") && !trail.includes("BUTTON:나가기")
+          && JSON.stringify(buttons) === JSON.stringify(["나가기", "닫기"]) && onTop && stayed && /^BUTTON:A ?살펴보기/.test(focus),
+        { named, layout, initial, trail, buttons, onTop, stayed, focus });
+    }
+
+    // 다시 읽기: 마당에 서 있어도, 걸어 다녀도 거실과 같은 것을 3초마다 읽고, 걸음 수만큼 늘지 않는다.
+    {
+      const idle = await readsWhile(6500);
+      // 돌길(7열)을 위아래로 오가며 실제로 칸을 옮긴다. 돌아서기만 하는 누르기는 걸음이 아니므로, 캐릭터 칸이 바뀐 횟수를 센다.
+      await page.evaluate(() => {
+        const hero = document.querySelector(".winter-room__hero");
+        window.__moves = 0;
+        new MutationObserver(() => { if (hero.dataset.tile !== window.__lastTile) { window.__moves++; window.__lastTile = hero.dataset.tile; } })
+          .observe(hero, { attributes: true, attributeFilter: ["data-tile"] });
+        window.__lastTile = hero.dataset.tile;
+      });
+      let leg = 0;
+      const walking = await readsWhile(6500, async (until) => {
+        while (Date.now() < until - 1200) await walkTo(touch, YARD, leg++ % 2 ? { x: 7, y: 12, facing: "down" } : { x: 7, y: 5, facing: "up" });
+      });
+      const steps = await page.evaluate(() => window.__moves);
+      const total = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
+      const paths = Object.keys(roomReads);
+      const kept = paths.length > 0 && paths.every((path) => (idle[path] ?? 0) >= 2 && (walking[path] ?? 0) >= 2);
+      const flat = Object.keys(walking).every((path) => walking[path] <= (idle[path] ?? 0) + 1) && total(walking) <= total(idle) + paths.length;
+      check(`${tag} 마당 터치: 마당에 서 있을 때와 돌길을 오가며 걸을 때(${steps}칸 옮김) 모두 거실과 같은 다시 읽기가 3초마다 이어지고(6.5초에 2번 이상), 걸음 수만큼 GET이 늘지 않음`,
+        steps >= 10 && kept && flat, { roomReads, idle, walking, steps });
+    }
+
+    // 바로가기: 마당 물건만 위에서 아래 순서로, 고르면 한 칸씩 걸어가 바라보고 도착 알림. 현관문을 고르고 A면 거실 매트에서 위를 봄.
+    {
+      const opener = page.getByRole("button", { name: GOTO, exact: true });
+      const list = page.getByRole("dialog", { name: GOTO, exact: true });
+      await opener.tap();
+      await list.waitFor();
+      const labels = await list.getByRole("listitem").getByRole("button").allTextContents();
+      const sizes = await list.getByRole("button").evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect()).map((r) => [r.width, r.height]));
+      const initial = await focused(page);
+      await page.screenshot({ path: join(shots, `${tag}-yard-goto-list.png`) });
+      check(`${tag} 마당 바로가기: 목록은 ${YARD_GOTO.join("·")} 순서(44px 이상, 처음 초점 현관문)`,
+        JSON.stringify(labels) === JSON.stringify(YARD_GOTO) && sizes.every(([w, h]) => w >= 44 && h >= 44) && initial === "BUTTON:현관문",
+        { labels, sizes, initial });
+      await list.getByRole("button", { name: "닫기", exact: true }).tap();
+
+      // 여섯 항목을 모두 실제로 골라 도착하고 A까지 누른다. 현관문은 거실로 들어가므로 마지막이다.
+      for (const name of [...YARD_GOTO.filter((n) => n !== "현관문"), "현관문"]) {
+        const object = YARD_TARGETS[name];
+        await opener.tap();
+        await list.waitFor();
+        const trail = await trailWhile(page, () => list.getByRole("button", { name, exact: true }).tap());
+        const live = await liveText(page);
+        const hero = await heroOf(page);
+        const arrived = YARD.spots.some((sp) => sp.target.object === object && sameTile(hero, sp));
+        const atName = await page.getByRole("button", { name: examineName(name), exact: true }).count();
+        const walked = !trail.timeout && trail.adjacent && trail.tiles.length > 1 && live === `${name} 앞에 도착` && arrived && atName === 1;
+        if (name === "현관문") {
+          await page.locator(".winter-room__examine").tap();
+          const back = await inRoom(page);
+          await page.waitForTimeout(300);
+          const inside = await heroOf(page);
+          const backLive = await liveText(page);
+          const dialogs = await page.locator("dialog[open]").count();
+          const prints = await page.locator(".winter-room__print").count();
+          const titles = await headings(page);
+          const hint = await hintOf();
+          check(`${tag} 마당 바로가기 현관문: 고르면 한 칸씩 걸어 '현관문 앞에 도착', A 탭이면 창 없이 거실 매트(8,12)에서 위를 보고 알림 '거실로 들어왔어요', 발자국은 지워지고 제목·영역 이름은 다시 '겨울 거실', 아래 안내도 거실 안내로 돌아옴`,
+            walked && back && JSON.stringify(inside) === JSON.stringify(SPAWN) && backLive === "거실로 들어왔어요" && dialogs === 0 && prints === 0
+              && titles.heading === "겨울 거실" && titles.landmark === "겨울 거실" && titles.title === "타닥타닥" && hint === roomHint,
+            { trail, live, hero, atName, back, inside, backLive, dialogs, prints, titles, hint });
+          continue;
+        }
+        await page.locator(".winter-room__examine").tap();
+        const dialog = page.getByRole("dialog", { name, exact: true });
+        const opened = await dialog.waitFor().then(() => true, () => false);
+        const buttons = opened ? await dialog.getByRole("button").allTextContents() : [];
+        const line = YARD_THINGS.find(([target]) => target === object)?.[2];
+        const said = line ? (await dialog.locator("p").first().textContent()) === line : true;
+        if (opened) await dialog.getByRole("button", { name: "닫기", exact: true }).tap();
+        await noDialog(page);
+        const stayed = await inYard(page);
+        const want = name === "대문" ? ["나가기", "닫기"] : ["닫기"];
+        check(`${tag} 마당 바로가기 ${name}: 고르면 한 칸씩 걸어 '${name} 앞에 도착'하고 ${name}을 바라보며, A 탭이면 ${name} 창(${want.join("·")})이 열리고 닫으면 마당에 남음`,
+          walked && opened && said && JSON.stringify(buttons) === JSON.stringify(want) && stayed,
+          { trail, live, hero, atName, opened, said, buttons, stayed });
+      }
+    }
+
+    check(`${tag} 마당 터치: 마당을 걷고 살펴보는 동안 새 API 쓰기 요청이 없음(움직임 멈추기 저장도 기기에만)`, writes.length === 0, writes);
+
+    // 대문의 나가기: 처음 화면으로 가고, 목록에서 다시 들어오면 거실 매트(출발점).
+    {
+      await walkTo(touch, roomMap, spotOf(roomMap, "exit"));
+      await page.locator(".winter-room__examine").tap();
+      await inYard(page);
+      await walkTo(touch, YARD, spotOf(YARD, "gate"));
+      await page.locator(".winter-room__examine").tap();
+      await page.getByRole("dialog", { name: "대문", exact: true }).getByRole("button", { name: "나가기", exact: true }).tap();
+      await page.waitForURL((u) => u.pathname === "/");
+      await page.locator("#my-rooms-title").waitFor();
+      await page.locator(`a[href="/rooms/${room.id}"]`).first().tap();
+      await page.waitForURL(url);
+      await page.locator(".winter-room__viewport").waitFor();
+      const back = await heroOf(page);
+      const place = await page.locator(".winter-room__viewport").getAttribute("data-map");
+      check(`${tag} 마당 터치: 대문 창의 나가기 탭이면 처음 화면, 목록에서 다시 들어오면 거실 매트(출발점, 위를 봄)`,
+        JSON.stringify(back) === JSON.stringify(SPAWN) && place === "room", { back, place });
+    }
+
+    // 제목 줄의 처음 화면으로는 마당에서도 된다. 새로고침하면 거실 매트에서 시작한다.
+    {
+      await walkTo(touch, roomMap, spotOf(roomMap, "exit"));
+      await page.locator(".winter-room__examine").tap();
+      await inYard(page);
+      await touch.press("down");
+      await page.reload();
+      await page.locator(".winter-room__viewport").waitFor();
+      const reloaded = { hero: await heroOf(page), place: await page.locator(".winter-room__viewport").getAttribute("data-map") };
+      await walkTo(touch, roomMap, spotOf(roomMap, "exit"));
+      await page.locator(".winter-room__examine").tap();
+      await inYard(page);
+      await page.getByRole("link", { name: "처음 화면으로" }).tap();
+      await page.waitForURL((u) => u.pathname === "/");
+      const home = new URL(page.url()).pathname;
+      check(`${tag} 마당 터치: 마당에서 새로고침하면 거실 매트에서 시작하고, 마당에서 제목 줄 '처음 화면으로'를 탭하면 처음 화면`,
+        JSON.stringify(reloaded.hero) === JSON.stringify(SPAWN) && reloaded.place === "room" && home === "/", { reloaded, home });
+    }
+  } finally {
+    await context.close();
+  }
+}
+
+// 키보드(첫 친구): 매트에서 Space로 나가고, 방향키·WASD로 마당의 모든 물건과 현관문·대문에 닿아 Enter·Space로 연다.
+// 대문은 처음 초점이 닫기라 Enter를 한 번 더 눌러도 마당에 남고, Enter를 누르고 있다 떼도 나가기가 눌리지 않는다.
+// 매트·현관문에서 Enter를 누르고 있어도 한 번만 오간다.
+async function yardKeyboardJourney(engineName, browser, viewport, room, tag) {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 2, storageState: room.states[1] });
+  context.setDefaultTimeout(10_000);
+  await context.addInitScript(() => localStorage.setItem("tadaktadak:living-room-guide", "seen"));
+  const page = await context.newPage();
+  const roomMap = createRoomMap(room.count);
+  const holdEnter = async () => {
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(100);
+    for (let i = 0; i < 5; i++) {
+      await page.keyboard.down("Enter");
+      await page.waitForTimeout(35);
+    }
+    await page.keyboard.up("Enter");
+    await page.waitForTimeout(250);
+  };
+  try {
+    await page.goto(`${base}/rooms/${room.id}`);
+    await page.locator(".winter-room__viewport").waitFor();
+    await walkTo(keyboardDriver(page), roomMap, spotOf(roomMap, "exit"));
+    await holdEnter();
+    const out = { place: await page.locator(".winter-room__viewport").getAttribute("data-map"), hero: await heroOf(page), live: await liveText(page), ...(await headings(page)) };
+    check(`${tag} 마당 키보드: 매트에서 Enter를 누르고 있다 떼도 한 번만 나가 마당의 현관문 앞, 알림 '마당으로 나왔어요', 제목 '눈 내리는 마당'`,
+      out.place === "yard" && JSON.stringify(out.hero) === JSON.stringify(YARD.spawn) && out.live === "마당으로 나왔어요" && out.heading === "눈 내리는 마당", out);
+
+    let wasd = false;
+    let first = true;
+    for (const [target, name] of YARD_THINGS) {
+      const spot = spotOf(YARD, target);
+      await walkTo(keyboardDriver(page, { wasd }), YARD, spot);
+      wasd = !wasd;
+      const named = await namedAt(page, name);
+      const scroll = await page.evaluate(() => scrollY);
+      await page.keyboard.press(first ? "Enter" : " ");
+      const dialog = page.getByRole("dialog", { name, exact: true });
+      await dialog.waitFor();
+      const scrolled = (await page.evaluate(() => scrollY)) !== scroll;
+      await page.keyboard.press(KEYS.left);
+      const stayed = await heroOf(page);
+      await page.keyboard.press("Escape");
+      await noDialog(page);
+      const focus = await focused(page);
+      check(`${tag} 마당 키보드 ${name}: 방향키·WASD로 걸어가 이름을 듣고 ${first ? "Enter" : "Space"}로 열고(스크롤 없음), 열린 동안 걷지 않고, Esc 뒤 초점은 A`,
+        named && !scrolled && sameTile(stayed, spot) && /^BUTTON:A ?살펴보기/.test(focus),
+        { named, scrolled, stayed, focus });
+      first = false;
+    }
+
+    {
+      await walkTo(keyboardDriver(page), YARD, spotOf(YARD, "gate"));
+      const named = await namedAt(page, "대문");
+      await recordFocus(page);
+      await page.keyboard.press(" ");
+      const gate = page.getByRole("dialog", { name: "대문", exact: true });
+      await gate.waitFor();
+      const initial = await focused(page);
+      const trail = await focusTrail(page);
+      await page.keyboard.press("Enter");
+      await noDialog(page);
+      const stayed = new URL(page.url()).pathname === `/rooms/${room.id}` && await inYard(page);
+      const runs = {};
+      for (const where of ["A", "페이지"]) {
+        if (where === "A") await page.locator(".winter-room__examine").focus();
+        else await page.evaluate(() => document.activeElement?.blur());
+        await holdEnter();
+        const only = (await page.locator("dialog[open]").count()) === 1 && await gate.isVisible();
+        const still = new URL(page.url()).pathname === `/rooms/${room.id}`;
+        await page.keyboard.press("Enter");
+        await noDialog(page);
+        runs[where] = { only, still, after: new URL(page.url()).pathname === `/rooms/${room.id}` && await inYard(page) };
+      }
+      check(`${tag} 마당 키보드: 대문 앞에서 Space로 연 창의 처음 초점은 닫기라 Enter를 한 번 더 눌러도 마당에 남고, Enter를 누르고 있다 떼면(A 초점·페이지 모두) 창만 열리고 나가기는 눌리지 않음`,
+        named && initial === "BUTTON:닫기" && trail.includes("BUTTON:닫기") && !trail.includes("BUTTON:나가기") && stayed
+          && Object.values(runs).every((r) => r.only && r.still && r.after), { named, initial, trail, stayed, runs });
+
+      // 창 안에서 누른 키: 대문 창의 닫기에서 Enter를 누른 채 있으면 창이 닫히고 초점이 A로 와도 자동 반복이 대문 창을 다시 열지 않고,
+      // 떼어도 나가기가 눌리지 않는다(옷장 창과 같은 가드).
+      await page.keyboard.press(" ");
+      await gate.waitFor();
+      await page.keyboard.down("Enter");
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.down("Enter");
+        await page.waitForTimeout(60);
+      }
+      await page.waitForTimeout(300);
+      const reopened = await page.locator("dialog[open]").count();
+      await page.keyboard.up("Enter");
+      await page.waitForTimeout(150);
+      const held = {
+        reopened, afterUp: await page.locator("dialog[open]").count(), focus: await focused(page),
+        home: new URL(page.url()).pathname === `/rooms/${room.id}` && await inYard(page),
+      };
+      check(`${tag} 마당 키보드: 대문 창의 닫기에서 Enter를 누른 채 있어도 닫힌 뒤 자동 반복이 대문 창을 다시 열지 않고, 마당에 남으며 초점은 A`,
+        held.reopened === 0 && held.afterUp === 0 && held.home && /^BUTTON:A ?살펴보기/.test(held.focus), held);
+    }
+
+    {
+      await walkTo(keyboardDriver(page, { wasd: true }), YARD, spotOf(YARD, "door"));
+      const named = await namedAt(page, "현관문");
+      const before = await page.evaluate(() => scrollY);
+      await holdEnter();
+      const back = { place: await page.locator(".winter-room__viewport").getAttribute("data-map"), hero: await heroOf(page), live: await liveText(page), ...(await headings(page)) };
+      const scroll = (await page.evaluate(() => scrollY)) - before;
+      check(`${tag} 마당 키보드: WASD로 현관문 앞에 가서 이름을 듣고, Enter를 누르고 있다 떼도 한 번만 들어와 거실 매트에서 위를 보고 알림 '거실로 들어왔어요', 제목 '겨울 거실'(스크롤 없음)`,
+        named && back.place === "room" && JSON.stringify(back.hero) === JSON.stringify(SPAWN) && back.live === "거실로 들어왔어요" && back.heading === "겨울 거실" && scroll === 0,
+        { named, back, scroll });
+    }
+
+    // 걷는 중 건너기: 위 방향키를 누른 채 현관문 앞 칸(7,3)에 닿는 바로 그 걸음에 A를 누르면, 걷기 자세를 들고 가지 않고
+    // 거실 매트에서 위를 보고 서 있는 자세로 바로 그려진다. 반대로 매트에서 아래로 걸어 나가도 마찬가지다.
+    {
+      await walkTo(keyboardDriver(page), roomMap, spotOf(roomMap, "exit"));
+      await page.keyboard.press(" ");
+      await inYard(page);
+      await walkTo(keyboardDriver(page), YARD, { x: 7, y: 7, facing: "up" });
+      const crossing = crossAtStep(page, "7,3");
+      await page.keyboard.down(KEYS.up);
+      const inward = await crossing;
+      await page.keyboard.up(KEYS.up);
+      await walkTo(keyboardDriver(page), roomMap, { x: 8, y: 9, facing: "down" });
+      const leaving = crossAtStep(page, "8,12");
+      await page.keyboard.down(KEYS.down);
+      const outward = await leaving;
+      await page.keyboard.up(KEYS.down);
+      check(`${tag} 마당 키보드: 걷는 중 현관문·매트에 닿는 바로 그 걸음에 A를 누르면 건너간 뒤 처음 그린 캐릭터부터 서 있는 자세(거실 매트 8,12 위·마당 현관문 앞 7,3 아래)`,
+        inward.map === "room" && inward.tile === "8,12" && inward.facing === "up" && inward.standing
+          && outward.map === "yard" && outward.tile === "7,3" && outward.facing === "down" && outward.standing,
+        { inward, outward });
+    }
+  } finally {
+    await context.close();
+  }
+}
+
+// 동작 줄이기: 마당의 눈은 보이되 움직이지 않고, 발자국은 옅어지는 움직임 없이 남았다가 4초 뒤 한 번에 사라진다.
+async function yardReducedJourney(engineName, browser, viewport, room, tag) {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 2, reducedMotion: "reduce", storageState: room.states[1] });
+  context.setDefaultTimeout(10_000);
+  await context.addInitScript(() => localStorage.setItem("tadaktadak:living-room-guide", "seen"));
+  const page = await context.newPage();
+  const roomMap = createRoomMap(room.count);
+  try {
+    await page.goto(`${base}/rooms/${room.id}`);
+    await page.locator(".winter-room__viewport").waitFor();
+    await walkTo(keyboardDriver(page), roomMap, spotOf(roomMap, "exit"));
+    await page.keyboard.press(" ");
+    await inYard(page);
+    const button = await page.locator(".winter-room__motion").textContent();
+    const a = await snowState(page);
+    await page.waitForTimeout(800);
+    const b = await snowState(page);
+    await page.keyboard.press(KEYS.down);
+    await page.keyboard.press(KEYS.down);
+    await page.waitForTimeout(1500);
+    const early = await printOpacities(page);
+    await page.screenshot({ path: join(shots, `${tag}-yard-reduced.png`) });
+    await page.waitForTimeout(3000);
+    const late = await printOpacities(page);
+    const still = a.every((layer, i) => layer.transform === b[i].transform && layer.flakes > 0 && layer.states.every((st) => st === "paused"));
+    check(`${tag} 마당 동작 줄이기: 눈송이는 보이되 움직이지 않고(버튼 '${button}'), 걸은 두 칸의 발자국은 1.5초에 그대로 진하다가 4초 뒤 모두 사라짐`,
+      a.length === 2 && still && early.length === 2 && early.every((o) => o === 1) && late.every((o) => o === 0),
+      { a, b, early, late, button });
+
+    // 바로가기를 잇달아 골라 먼 길을 한 번에 옮겨도(동작 줄이기는 고르는 순간 옮긴다) 4초가 안 된 발자국은 하나도 지워지지 않는다.
+    // 왼쪽 아래(1,14)에서 장작더미, 이어서 대문을 고르면 수십 칸을 걷는다. 발자국 수는 걸은 칸 수와 같아야 한다.
+    {
+      await walkTo(keyboardDriver(page), YARD, { x: 1, y: 14, facing: "down" });
+      await page.waitForTimeout(4200);
+      const before = await page.locator(".winter-room__print").count();
+      const opener = page.getByRole("button", { name: GOTO, exact: true });
+      const list = page.getByRole("dialog", { name: GOTO, exact: true });
+      const tiles = [];
+      for (const name of ["장작더미", "대문"]) {
+        await opener.click();
+        await list.waitFor();
+        // 동작 줄이기는 한 번에 옮겨 화면에서 거친 칸을 볼 수 없으므로, 같은 길(pathTo)을 지도 모형으로 걸어 옮긴 칸 수를 센다.
+        let hero = await heroOf(page);
+        let moved = 0;
+        for (const direction of pathTo(YARD, hero, { kind: "object", object: YARD_TARGETS[name] }) ?? []) {
+          const next = step(hero, direction, YARD);
+          if (next.x !== hero.x || next.y !== hero.y) moved++;
+          hero = next;
+        }
+        await trailWhile(page, () => list.getByRole("button", { name, exact: true }).click());
+        tiles.push(moved);
+      }
+      const walked = tiles[0] + tiles[1];
+      const fresh = await printOpacities(page);
+      const visible = fresh.filter((o) => o === 1).length;
+      await page.waitForTimeout(4500);
+      const later = await printOpacities(page);
+      check(`${tag} 마당 동작 줄이기: 바로가기로 장작더미(${tiles[0]}칸)와 대문(${tiles[1]}칸)을 잇달아 골라도 걸은 칸마다 발자국이 남아 모두 보이고(${visible}개), 4초 뒤 모두 사라짐`,
+        walked > 24 && visible === walked && later.every((o) => o === 0), { before, tiles, walked, visible, count: fresh.length, later });
+    }
+  } finally {
+    await context.close();
+  }
+}
+
 const engines = [["chromium", playwright.chromium], ["webkit", playwright.webkit]];
 const sizes = [{ width: 390, height: 844 }, { width: 320, height: 568 }];
 try {
@@ -1935,7 +2489,9 @@ try {
       for (const room of rooms) {
         const tag = `${engineName}-${viewport.width}x${viewport.height}-${room.count}p`;
         if (process.env.GAME_ROOM_ONLY && !new RegExp(process.env.GAME_ROOM_ONLY).test(tag)) continue;
-        for (const journey of [touchJourney, gotoJourney, keyboardJourney, motionJourney, blockedStorageJourney, wardrobeJourney]) {
+        for (const journey of [touchJourney, gotoJourney, keyboardJourney, motionJourney, blockedStorageJourney, wardrobeJourney, yardJourney, yardKeyboardJourney, yardReducedJourney]) {
+          // GAME_ROOM_ONLY(조합 이름)와 GAME_ROOM_JOURNEYS(여정 함수 이름) 정규식으로 일부만 돌릴 수 있다. 판정은 전부 돌린 결과로 한다.
+          if (process.env.GAME_ROOM_JOURNEYS && !new RegExp(process.env.GAME_ROOM_JOURNEYS).test(journey.name)) continue;
           try {
             await journey(engineName, browser, viewport, room, tag);
           } catch (error) {
