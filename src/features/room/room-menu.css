@@ -33,9 +33,12 @@
   color: var(--room-ink);
 }
 
-/* 휴대폰에서 메뉴 버튼과 방문을 길게 눌러도 글자가 선택되거나 복사 메뉴가 뜨지 않게 한다(거실 조작 줄과 같다). */
-.room-menu__button,
-.room-door {
+/* 휴대폰에서 메뉴 버튼과 방문을 길게 눌러도 글자가 선택되거나 복사 메뉴가 뜨지 않게 한다.
+   iOS Safari는 버튼에만 걸면 버튼 글자를 고르므로 거실 조작 줄처럼 메뉴 줄 전체와 안쪽 요소에 건다. */
+.room-menu,
+.room-menu *,
+.room-door,
+.room-door * {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
