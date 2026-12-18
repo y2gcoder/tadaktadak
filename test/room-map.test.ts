@@ -273,7 +273,7 @@ function follow(map: RoomMap, from: Hero, presses: readonly Direction[]): { hero
   return { hero, moves };
 }
 
-test("물건으로 가기: 1~6명 모두 출발점과 방 곳곳에서 걸린 모든 물건까지 가장 가까운 자리로 가서 그 물건을 바라본다", () => {
+test("바로가기: 1~6명 모두 출발점과 방 곳곳에서 걸린 모든 물건까지 가장 가까운 자리로 가서 그 물건을 바라본다", () => {
   const starts: Hero[] = [SPAWN, { x: 0, y: 12, facing: "left" }, { x: 17, y: 5, facing: "down" }, { x: 9, y: 3, facing: "up" }];
   for (const count of STOCKING_COUNTS) {
     const map = createRoomMap(count);
@@ -297,13 +297,13 @@ test("물건으로 가기: 1~6명 모두 출발점과 방 곳곳에서 걸린 �
   }
 });
 
-test("물건으로 가기: 이미 그 물건을 보고 있으면 누를 것이 없고, 그 자리에서 다른 쪽을 보면 돌아서기만 한다", () => {
+test("바로가기: 이미 그 물건을 보고 있으면 누를 것이 없고, 그 자리에서 다른 쪽을 보면 돌아서기만 한다", () => {
   const map = createRoomMap(2);
   assert.deepEqual(pathTo(map, SPAWN, object("exit")), ["down"]);
   assert.deepEqual(pathTo(map, { ...SPAWN, facing: "down" }, object("exit")), []);
 });
 
-test("물건으로 가기: 선반에 없는 양말 칸에는 길이 없다", () => {
+test("바로가기: 선반에 없는 양말 칸에는 길이 없다", () => {
   const map = createRoomMap(2);
   assert.equal(pathTo(map, SPAWN, { kind: "stocking", slot: 2 }), null);
   assert.ok(pathTo(map, SPAWN, { kind: "stocking", slot: 1 }));

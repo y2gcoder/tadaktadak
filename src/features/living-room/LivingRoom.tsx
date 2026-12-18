@@ -26,12 +26,12 @@ const objects = {
 
 type RoomObject = keyof typeof objects;
 type Selection = { object: RoomObject } | { participantId: string };
-// 물건으로 가기 목록에서 내 양말 다음에 오는 물건 순서. 친구 양말은 벽난로 뒤에 온다.
+// 바로가기 목록에서 내 양말 다음에 오는 물건 순서. 친구 양말은 벽난로 뒤에 온다.
 const WALL_OBJECTS = ["window", "photo", "fireplace"] as const satisfies readonly MapObject[];
 const FLOOR_OBJECTS = ["tree", "gifts", "plant", "armchair", "sofa", "sideTable", "logs", "exit"] as const satisfies readonly MapObject[];
-// 물건으로 가기의 목적지. 양말은 선반 칸이 아니라 사람으로 기억해, 걷는 중 참여자가 바뀌어도 같은 사람의 양말로 간다.
+// 바로가기의 목적지. 양말은 선반 칸이 아니라 사람으로 기억해, 걷는 중 참여자가 바뀌어도 같은 사람의 양말로 간다.
 type Destination = { kind: "object"; object: MapObject } | { kind: "stocking"; participantId: string };
-// 캐릭터를 움직이는 것: 패드나 방향키를 누르고 있거나, 물건으로 가기로 고른 물건까지 저절로 걷는 중이다.
+// 캐릭터를 움직이는 것: 패드나 방향키를 누르고 있거나, 바로가기로 고른 물건까지 저절로 걷는 중이다.
 type Motion = { kind: "held"; direction: Direction; timer: number } | { kind: "auto"; timer: number };
 // 저절로 걷는 동안 A가 대신 보이는 글. 지나가는 물건은 열지 않는다.
 const EN_ROUTE = "이동 중…";
@@ -374,7 +374,7 @@ export function LivingRoom({
     setNotice(({ count }) => ({ text, count: count + 1 }));
   }
 
-  // 물건으로 가기 목록 순서: 내 양말, 벽의 물건, 친구 양말, 바닥의 물건과 나가는 곳.
+  // 바로가기 목록 순서: 내 양말, 벽의 물건, 친구 양말, 바닥의 물건과 나가는 곳.
   function destinations(): Array<{ destination: Destination; name: string; own?: true }> {
     const stocking = (participant: LivingRoomParticipant) => ({
       destination: { kind: "stocking", participantId: participant.id } as const,
@@ -577,7 +577,7 @@ export function LivingRoom({
               </span>
             </button>
             <button ref={gotoButton} type="button" className="winter-room__goto" aria-haspopup="dialog" onClick={openGoto}>
-              물건으로 가기
+              바로가기
             </button>
           </div>
           {/* 같은 문장을 이어서 알릴 때(막힌 벽에 다시 누르기 등)는 보이지 않는 글자 하나를 번갈아 붙여 다시 읽게 한다. */}
@@ -661,7 +661,7 @@ export function LivingRoom({
           if (gotoReturn.current) gotoButton.current?.focus({ preventScroll: true });
         }}
       >
-        <h2 id={gotoTitleId}>물건으로 가기</h2>
+        <h2 id={gotoTitleId}>바로가기</h2>
         {/* list-style을 없앤 목록은 WebKit(VoiceOver)이 목록으로 읽지 않으므로 역할을 적는다. */}
         <ul className="winter-room__goto-list" role="list">
           {destinations().map(({ destination, name, own }) => (
@@ -693,7 +693,7 @@ export function LivingRoom({
             <ul className="winter-room__guide-steps">
               <li>화면 아래 방향 패드를 누르면 걸어요. 누르고 있으면 계속 걸어요.</li>
               <li>물건 앞에 서서 A(살펴보기)를 누르면 살펴볼 수 있어요.</li>
-              <li>물건으로 가기에서 물건을 고르면 그 앞까지 걸어가요.</li>
+              <li>바로가기에서 물건을 고르면 그 앞까지 걸어가요.</li>
               <li>열린 창은 닫기를 눌러 닫아요.</li>
             </ul>
             <p className="winter-room__guide-keys">키보드로는 방향키나 WASD로 걷고, Space·Enter로 살펴보고, Esc로 닫아요.</p>
