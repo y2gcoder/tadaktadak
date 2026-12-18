@@ -11,7 +11,8 @@ export function Wardrobe({ saved, fallback, onPreview, onSave, onClose }: {
   saved: HeroColor | null;
   // 선반 순서의 기본 색.
   fallback: HeroColor;
-  onPreview: (color: HeroColor | null) => void;
+  // 미리 입힐 견본. "default"는 기본 색 칸(색은 받는 쪽이 지금 선반 자리로 계산한다), null은 미리보기를 끝낸다.
+  onPreview: (color: HeroColor | "default" | null) => void;
   onSave: (color: HeroColor | null) => Promise<void>;
   onClose: () => void;
 }) {
@@ -39,7 +40,7 @@ export function Wardrobe({ saved, fallback, onPreview, onSave, onClose }: {
   function pick(color: HeroColor | null) {
     setPicked(color);
     setFailed(false);
-    onPreview(color ?? fallback);
+    onPreview(color ?? "default");
   }
 
   async function save() {

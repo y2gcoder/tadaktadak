@@ -30,6 +30,9 @@ const ROOM_REQUEST_TIMEOUT_MS = 10_000;
 export function RoomScreen({ roomId }: { roomId: string }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const revision = useRef(0);
+  // 쓰기 응답이 늦게 오는 사이 다시 읽기가 들어갈 수 없는 화면(내보내짐)이나 다른 참여자로 바꿨을 수 있다. 그때 온 응답은 버린다.
+  const current = useRef(load);
+  current.current = load;
 
   useEffect(() => {
     let active = true;
@@ -126,6 +129,8 @@ export function RoomScreen({ roomId }: { roomId: string }) {
       key={load.room.me.id}
       state={load.room}
       onRoomChange={(room) => {
+        const now = current.current;
+        if (now.state !== "ready" || now.room.me.id !== room.me.id) return;
         revision.current += 1;
         setLoad({ state: "ready", room });
       }}
@@ -237,7 +242,16 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
         }
         onOpenPhoto={() => photo.open(true)}
         onWriteCard={composer.open}
-        onSaveColor={async (color) => onRoomChange(await api.saveColor(room.id, { color }))}
+        onSaveColor={async (color) => {
+          // 다른 쓰기와 같이 10초 안에 답이 없으면 그만두고 실패로 알린다. 옷장 창은 닫기·Esc로 다시 나갈 수 있다.
+          const controller = new AbortController();
+          const timeout = window.setTimeout(() => controller.abort(), ROOM_REQUEST_TIMEOUT_MS);
+          try {
+            onRoomChange(await api.saveColor(room.id, { color }, controller.signal));
+          } finally {
+            window.clearTimeout(timeout);
+          }
+        }}
         treeDecorations={tree.layer}
         onDecorateTree={tree.open}
         onReadCards={() => inbox.open(true)}

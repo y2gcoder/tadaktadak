@@ -157,7 +157,8 @@ export function LivingRoom({
   const [selection, setSelection] = useState<Selection | null>(null);
   // 옷장 창이 열려 있는지와, 그 창에서 미리 입혀 본 색(입기 전).
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
-  const [preview, setPreview] = useState<HeroColor | null>(null);
+  // 옷장에서 미리 입혀 본 견본. "default"는 기본 색 칸이고, 색은 그릴 때마다 지금 선반 자리로 계산한다.
+  const [preview, setPreview] = useState<HeroColor | "default" | null>(null);
   const motion = useRoomMotion();
   // 선반에는 양말을 6개까지 건다. 정원이 생기기 전에 6명을 넘은 방의 나머지 양말은 벽난로 대화창에서 고른다.
   const mantelParticipants = participants.slice(0, ROOM_PARTICIPANT_LIMIT);
@@ -165,9 +166,9 @@ export function LivingRoom({
   const stockingCount = mantelParticipants.length;
   const myIndex = mantelParticipants.findIndex(({ id }) => id === currentParticipantId);
   // 3초마다 다시 읽은 참여자 목록이 새 배열이어도 양말 색이 같으면 지도 그림을 다시 그리지 않는다.
-  const stockingKey = mantelParticipants.map(({ color }, index) => colorOf(color, index)).join();
+  const stockingKey = mantelParticipants.map(({ id, color }, index) => `${id}:${colorOf(color, index)}`).join();
   const stockings = useMemo(
-    () => mantelParticipants.map(({ color }, index): MapStocking => ({ color: colorOf(color, index), own: index === myIndex })),
+    () => mantelParticipants.map(({ id, color }, index): MapStocking => ({ id, color: colorOf(color, index), own: index === myIndex })),
     [stockingKey, myIndex],
   );
   const me = participants.find(({ id }) => id === currentParticipantId);
@@ -189,7 +190,9 @@ export function LivingRoom({
   const padPress = useRef<{ pointerId: number; button: HTMLElement } | null>(null);
   // 지금 누르고 있는 A 키(Space·Enter)들과, 누르고 있는 동안 A가 창이나 화면을 연 키들. 연 키는 저마다 떼기 전까지 자동 반복과
   // 떼는 순간의 누르기가 새로 열린 창 안의 버튼(장식 달기·닫기 등)을 누르지 않게 막는다. 다시 누르면 평소대로 눌린다.
-  const aKeys = useRef({ held: new Set<string>(), opened: new Set<string>() });
+  // pressedOn: 키를 처음 누를 때 초점이 있던 곳. 누른 채 초점이 옮겨 가면(창 안 닫기를 눌러 A로 돌아오는 등) 자동 반복이
+  // 새로 초점을 받은 버튼(A)을 누르지 않게 막는다.
+  const aKeys = useRef({ held: new Set<string>(), opened: new Set<string>(), pressedOn: new Map<string, Element | null>() });
   const { hero } = walker;
   const view = camera(hero);
   const target = facingTarget(hero, map);
@@ -268,7 +271,8 @@ export function LivingRoom({
       if (!event.repeat) {
         keys.held.add(event.key);
         keys.opened.delete(event.key);
-      } else if (keys.opened.has(event.key)) {
+        keys.pressedOn.set(event.key, document.activeElement);
+      } else if (keys.opened.has(event.key) || keys.pressedOn.get(event.key) !== document.activeElement) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -276,6 +280,7 @@ export function LivingRoom({
     function guardUp(event: KeyboardEvent) {
       const keys = aKeys.current;
       keys.held.delete(event.key);
+      keys.pressedOn.delete(event.key);
       if (!keys.opened.delete(event.key)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -528,7 +533,7 @@ export function LivingRoom({
                 zIndex: heroDepth(hero),
               }}
             >
-              <Hero facing={hero.facing} walking={walking} stride={walker.stride} color={preview ?? worn} />
+              <Hero facing={hero.facing} walking={walking} stride={walker.stride} color={preview === "default" ? fallback : preview ?? worn} />
             </div>
           </div>
           {targetName && !enRoute && (

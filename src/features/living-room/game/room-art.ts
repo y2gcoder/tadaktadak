@@ -327,18 +327,18 @@ const STOCKING = [
 ];
 const STOCKING_TOP = MANTEL_Y + 7;
 
-export type MapStocking = { color: HeroColor; own: boolean };
+// id: 양말 주인(참여자 ID). 화면은 양말마다 따로 묶어 그 주인을 표시한다.
+export type MapStocking = { id: string; color: HeroColor; own: boolean };
 
-export function stockingPixels(stockings: readonly MapStocking[]): Pixel[] {
-  return stockings.slice(0, STOCKING_COLUMNS.length).flatMap(({ color, own }, slot) => {
-    const x = STOCKING_COLUMNS[slot]! * TILE + 2;
-    const [light, dark] = HERO_COLORS[color].tint;
-    return [
-      [x + 5, MANTEL_Y + 5, 2, 2, GOLD.dark] as Pixel,
-      [x + 5, MANTEL_Y + 5, 1, 1, GOLD.mid] as Pixel,
-      ...sprite(STOCKING, { F: light, S: dark, W: PAPER, w: CREAM, h: CREAM, o: INK, "*": own ? GOLD.dark : PAPER }, x, STOCKING_TOP),
-    ];
-  });
+// 선반 slot번째 칸에 건 양말 하나(고리와 양말).
+export function stockingPixels({ color, own }: MapStocking, slot: number): Pixel[] {
+  const x = STOCKING_COLUMNS[slot]! * TILE + 2;
+  const [light, dark] = HERO_COLORS[color].tint;
+  return [
+    [x + 5, MANTEL_Y + 5, 2, 2, GOLD.dark],
+    [x + 5, MANTEL_Y + 5, 1, 1, GOLD.mid],
+    ...sprite(STOCKING, { F: light, S: dark, W: PAPER, w: CREAM, h: CREAM, o: INK, "*": own ? GOLD.dark : PAPER }, x, STOCKING_TOP),
+  ];
 }
 
 // 선물 자리: 붉은 리본 테두리를 두른 초록 누빔 천(평평함, 앞 가장자리 1픽셀 두께)과 뒤쪽 가장자리의 금색 나비매듭.
