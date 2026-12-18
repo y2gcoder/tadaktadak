@@ -2335,6 +2335,27 @@ async function yardKeyboardJourney(engineName, browser, viewport, room, tag) {
       check(`${tag} 마당 키보드: 대문 앞에서 Space로 연 창의 처음 초점은 닫기라 Enter를 한 번 더 눌러도 마당에 남고, Enter를 누르고 있다 떼면(A 초점·페이지 모두) 창만 열리고 나가기는 눌리지 않음`,
         named && initial === "BUTTON:닫기" && trail.includes("BUTTON:닫기") && !trail.includes("BUTTON:나가기") && stayed
           && Object.values(runs).every((r) => r.only && r.still && r.after), { named, initial, trail, stayed, runs });
+
+      // 창 안에서 누른 키: 대문 창의 닫기에서 Enter를 누른 채 있으면 창이 닫히고 초점이 A로 와도 자동 반복이 대문 창을 다시 열지 않고,
+      // 떼어도 나가기가 눌리지 않는다(옷장 창과 같은 가드).
+      await page.keyboard.press(" ");
+      await gate.waitFor();
+      await page.keyboard.down("Enter");
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.down("Enter");
+        await page.waitForTimeout(60);
+      }
+      await page.waitForTimeout(300);
+      const reopened = await page.locator("dialog[open]").count();
+      await page.keyboard.up("Enter");
+      await page.waitForTimeout(150);
+      const held = {
+        reopened, afterUp: await page.locator("dialog[open]").count(), focus: await focused(page),
+        home: new URL(page.url()).pathname === `/rooms/${room.id}` && await inYard(page),
+      };
+      check(`${tag} 마당 키보드: 대문 창의 닫기에서 Enter를 누른 채 있어도 닫힌 뒤 자동 반복이 대문 창을 다시 열지 않고, 마당에 남으며 초점은 A`,
+        held.reopened === 0 && held.afterUp === 0 && held.home && /^BUTTON:A ?살펴보기/.test(held.focus), held);
     }
 
     {
