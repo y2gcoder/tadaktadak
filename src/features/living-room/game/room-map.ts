@@ -13,7 +13,7 @@ export type Direction = "up" | "down" | "left" | "right";
 // 살펴볼 수 있는 물건. 가구는 대화창에 한두 문장만 보여 준다.
 export type RoomObject =
   | "window" | "photo" | "tree" | "fireplace" | "gifts"
-  | "plant" | "armchair" | "sofa" | "sideTable" | "logs" | "exit";
+  | "plant" | "wardrobe" | "armchair" | "sofa" | "sideTable" | "logs" | "exit";
 export type Target = { kind: "object"; object: RoomObject } | { kind: "stocking"; slot: number };
 export type Hero = { x: number; y: number; facing: Direction };
 // 칸 단위 사각형.
@@ -24,7 +24,7 @@ export type Spot = { x: number; y: number; facing: Direction; target: Target };
 
 export type Fixture =
   | "window" | "photo" | "fireplace" | "firebox" | "tree" | "gifts"
-  | "plant" | "armchair" | "sofa" | "sideTable" | "logs" | "rug" | "mat" | "threshold";
+  | "plant" | "wardrobe" | "armchair" | "sofa" | "sideTable" | "logs" | "rug" | "mat" | "threshold";
 
 // 벽에 걸린 것(창문·액자·벽난로)은 벽 줄 안에 있고, 나머지는 바닥에 놓인다. 깔개(rug)와 현관 매트(mat)는 밟을 수 있다.
 // 문턱(threshold)은 매트 뒤 앞쪽 벽 칸이고, 매트에서 그쪽을 보면 밖으로 나간다.
@@ -37,6 +37,8 @@ export const FIXTURES: Readonly<Record<Fixture, Rect>> = {
   tree: { x: 15, y: 0, width: 3, height: 5 },
   gifts: { x: 15, y: 8, width: 3, height: 1 },
   plant: { x: 0, y: 3, width: 1, height: 1 },
+  // 옷장은 왼쪽 벽에 붙어 화분과 안락의자 사이에 선다. 오른쪽(1열)이 비어 있어 다른 물건으로 가는 길을 막지 않는다.
+  wardrobe: { x: 0, y: 5, width: 1, height: 2 },
   armchair: { x: 0, y: 8, width: 2, height: 1 },
   sofa: { x: 3, y: 10, width: 4, height: 1 },
   sideTable: { x: 0, y: 11, width: 1, height: 1 },
@@ -46,7 +48,7 @@ export const FIXTURES: Readonly<Record<Fixture, Rect>> = {
   threshold: { x: 8, y: 13, width: 2, height: 1 },
 };
 
-const FLOOR_OBSTACLES: readonly Fixture[] = ["tree", "gifts", "plant", "armchair", "sofa", "sideTable", "logs"];
+const FLOOR_OBSTACLES: readonly Fixture[] = ["tree", "gifts", "plant", "wardrobe", "armchair", "sofa", "sideTable", "logs"];
 
 // 벽난로 선반에 양말을 거는 열. 왼쪽 세 칸, 화구 두 칸을 건너 오른쪽 세 칸이고 왼쪽부터 채운다.
 export const STOCKING_COLUMNS = [6, 7, 8, 11, 12, 13] as const;
@@ -80,6 +82,7 @@ const APPROACHES: ReadonlyArray<readonly [RoomObject, Fixture, readonly Side[]]>
   ["tree", "tree", ["left", "below"]],
   ["gifts", "gifts", ["left", "above", "below"]],
   ["plant", "plant", ["right", "below"]],
+  ["wardrobe", "wardrobe", ["right"]],
   ["armchair", "armchair", ["above", "below", "right"]],
   ["sofa", "sofa", ["above", "below", "left", "right"]],
   ["sideTable", "sideTable", ["above", "below", "right"]],

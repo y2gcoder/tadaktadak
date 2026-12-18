@@ -8,6 +8,7 @@ import {
   type ParticipantRole,
   type RoomState,
 } from "../shared/rooms";
+import type { HeroColor } from "../shared/hero-colors";
 import type { Photo } from "../shared/photos";
 import { issuePersonalCode } from "../shared/personal-code";
 import { isRoomCreateRequestId, ROOM_CREATE_REQUEST_ID } from "../shared/room-create-observability";
@@ -24,7 +25,7 @@ const CODE_SPACE = 100_000_000;
 const CODE_SAMPLE_LIMIT = Math.floor(2 ** 32 / CODE_SPACE) * CODE_SPACE;
 export const CODE_ISSUE_ATTEMPTS = 5;
 
-type ParticipantRow = { id: string; name: string; role: ParticipantRole };
+type ParticipantRow = { id: string; name: string; role: ParticipantRole; color: HeroColor | null };
 
 // POST /api/rooms {name} → 방과 방장 참여자를 만들고 이 브라우저 세션에 묶는다.
 export async function createRoom(request: Request, env: Env): Promise<Response> {
@@ -166,7 +167,7 @@ export async function listMyRooms(request: Request, env: Env): Promise<Response>
   const session = await readSession(env.DB, request);
   if (!session) return json({ rooms: [] } satisfies MyRoomsResponse);
   const { results } = await env.DB.prepare(
-    `select ps.room_id, p.id, p.name, p.role, p.joined_at
+    `select ps.room_id, p.id, p.name, p.role, p.color, p.joined_at
        from participant_sessions ps join participants p on p.id = ps.participant_id
       where ps.session_id = ? and p.removed_at is null
       order by p.joined_at desc`,
@@ -181,7 +182,7 @@ export async function listMyRooms(request: Request, env: Env): Promise<Response>
 // 권한, 초대 코드(코드로 들어올 때), 참여자 목록을 같은 스냅샷에서 읽는다.
 export async function loadRoomState(db: D1Database, session: Session, roomId: string, code?: string): Promise<RoomState | null> {
   const { results } = await db.prepare(
-    `select r.code, r.created_at, ps.participant_id as me_id, p.id, p.name, p.role,
+    `select r.code, r.created_at, ps.participant_id as me_id, p.id, p.name, p.role, p.color,
             case when p.id = ps.participant_id then (${PHOTO_LIST_SQL}) end as photos,
             case when p.id = ps.participant_id then ${WINTER_2026_CAN_RETURN} end as winter_return_open
        from participant_sessions ps
@@ -257,5 +258,5 @@ export function tooManyAttempts(retryAfterSeconds: number): Response {
 }
 
 function toParticipant(row: ParticipantRow): Participant {
-  return { id: row.id, name: row.name, role: row.role };
+  return { id: row.id, name: row.name, role: row.role, color: row.color };
 }

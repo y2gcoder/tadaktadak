@@ -114,6 +114,8 @@ node scripts/decoration-flow.mjs "$base" || fail "트리 장식 여정 점검 �
 # 트리 아래 선물(#25): 고정 시각 공개 경계와 실행 시점 Worker·D1의 남기기·목록·권한. 모두 ok여야 통과.
 node scripts/gift-flow.mjs "$base" "$mode" || fail "선물 여정 점검 실패"
 node scripts/room-management-flow.mjs "$base" "$mode" || fail "방장 관리 여정 점검 실패"
+# 옷장 색(#116): 0013 마이그레이션, 내 색만 저장, 권한·출처·24색 밖 거절, 재방문·개인 코드 재입장 유지. 모두 ok여야 통과.
+node scripts/participant-color-flow.mjs "$base" || fail "옷장 색 여정 점검 실패"
 node scripts/photo-storage-flow.mjs "$base" "$state" || fail "사진 저장소 이전 점검 실패"
 if [[ $mode == preview ]]; then
   node scripts/winter-2026-flow.mjs || fail "겨울 시즌 참여 집계 점검 실패"

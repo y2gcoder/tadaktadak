@@ -237,6 +237,7 @@ function RoomView({ state, onRoomChange, onPhotosChange }: {
         }
         onOpenPhoto={() => photo.open(true)}
         onWriteCard={composer.open}
+        onSaveColor={async (color) => onRoomChange(await api.saveColor(room.id, { color }))}
         treeDecorations={tree.layer}
         onDecorateTree={tree.open}
         onReadCards={() => inbox.open(true)}

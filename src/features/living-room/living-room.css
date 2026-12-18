@@ -512,3 +512,73 @@
     font-size: 0.875rem;
   }
 }
+
+/* 옷장(#116): 휴대폰 세로 320×568에서도 견본 24개와 입기·닫기가 한 화면에 들도록 창을 넓게 쓰고, 넘치면 창 안이 스크롤된다. */
+.winter-room__wardrobe {
+  inline-size: min(calc(100% - 1.5rem), 24rem);
+  max-block-size: calc(100% - 1.5rem);
+  padding: 1rem;
+  overflow-y: auto;
+}
+
+.winter-room__wardrobe-head {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.winter-room__wardrobe-head p {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.winter-room__wardrobe-preview {
+  flex: none;
+  inline-size: 3rem;
+  block-size: 4.5rem;
+  image-rendering: pixelated;
+}
+
+.winter-room__wardrobe .winter-room__wardrobe-picked {
+  margin-block-start: 0.25rem;
+  color: var(--room-gold);
+}
+
+/* 24색이 줄마다 고르게 나뉘도록 좁은 화면은 4열×6줄, 390px 같은 화면은 6열×4줄(색상환 차례로 한 줄이 한 계열)이다. */
+.winter-room__swatches {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.375rem;
+  margin-block-start: 0.75rem;
+}
+
+@media (min-width: 22.5rem) {
+  .winter-room__swatches {
+    grid-template-columns: repeat(6, 1fr);
+  }
+}
+
+/* 견본 하나는 44px 이상이다. 위는 밝은 단계, 아래 띠는 어두운 단계로 모자·목도리에 입혀질 두 색을 함께 보인다. */
+.winter-room .winter-room__swatch {
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  padding: 0;
+  border: 2px solid var(--room-ink);
+  box-shadow: 0 0 0 2px #795c5f;
+  background: linear-gradient(var(--swatch-light) 65%, var(--swatch-dark) 65%);
+}
+
+.winter-room .winter-room__swatch[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px var(--room-gold);
+  outline: 2px solid var(--room-paper);
+  outline-offset: -6px;
+}
+
+.winter-room__wardrobe .winter-room__dialog-actions {
+  margin-block-start: 1rem;
+}
+
+.winter-room__wardrobe-error {
+  margin: 0.75rem 0 0;
+  font-size: 0.875rem;
+}

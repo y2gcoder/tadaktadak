@@ -1,8 +1,9 @@
+import { HERO_COLORS, type HeroColor } from "../../../../shared/hero-colors.ts";
 import { mirror, sprite, type Pixel } from "./pixels.ts";
 import type { Direction } from "./room-map.ts";
 
 // 내 캐릭터(16×24, 한 칸 너비에 한 칸 반 높이). 그리는 규칙은 ART.md를 따른다(빛은 왼쪽 위, 바깥 윤곽만 INK).
-// 털모자와 목도리, 장갑은 내 양말 색이다. 글자 하나가 한 픽셀이다.
+// 털모자와 목도리, 장갑은 내 양말 색(옷장에서 고른 색, 없으면 선반 순서의 기본 색, shared/hero-colors.ts)이다. 글자 하나가 한 픽셀이다.
 // o: 윤곽, T·t: 양말 색(밝은·어두운), W·w: 흰 털, H·h: 머리카락, S·s: 피부, R: 볼, C·c: 외투, L: 바지, B·b: 신발.
 export const HERO_SIZE = { width: 16, height: 24 } as const;
 
@@ -107,18 +108,6 @@ export const FRAMES: Readonly<Record<Direction, Frames>> = {
   right: side(mirror),
 };
 
-// 양말의 밝은·어두운 색. 선반 순서(참여자 순서)대로 쓰고, 내 캐릭터의 모자와 목도리는 내 양말 색이다.
-export const TINTS = {
-  rose: ["#ce666c", "#9d4657"],
-  teal: ["#6a9c99", "#417883"],
-  gold: ["#dfa364", "#a56e52"],
-  plum: ["#aa88ab", "#755d8d"],
-  green: ["#5e9c5a", "#3f6e3d"],
-  sky: ["#7894a6", "#536e86"],
-} as const;
-export type HeroTint = keyof typeof TINTS;
-export const STOCKING_TINTS = Object.keys(TINTS) as HeroTint[];
-
 const FIXED: Readonly<Record<string, string>> = {
   o: "#261c27",
   W: "#fff0d5",
@@ -141,7 +130,7 @@ export function heroFrame(facing: Direction, walking: boolean, stride: number): 
   return walking ? steps[stride % 2]! : stand;
 }
 
-export function heroPixels(rows: readonly string[], tint: HeroTint, x = 0, y = 0): Pixel[] {
-  const [light, dark] = TINTS[tint];
+export function heroPixels(rows: readonly string[], color: HeroColor, x = 0, y = 0): Pixel[] {
+  const [light, dark] = HERO_COLORS[color].tint;
   return sprite(rows, { ...FIXED, T: light, t: dark }, x, y);
 }

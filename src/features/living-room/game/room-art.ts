@@ -1,5 +1,5 @@
 import { TREE_AREA, TREE_BOUNDS, treeHalfWidth } from "../../../../shared/decorations.ts";
-import { TINTS, type HeroTint } from "./hero-art.ts";
+import { HERO_COLORS, type HeroColor } from "../../../../shared/hero-colors.ts";
 import { sprite, type Pixel } from "./pixels.ts";
 import { FIXTURES, fixtureDepth, MAP_SIZE, ROWS, STOCKING_COLUMNS, TILE, WALL_ROWS, type Fixture, type Rect } from "./room-map.ts";
 
@@ -327,12 +327,12 @@ const STOCKING = [
 ];
 const STOCKING_TOP = MANTEL_Y + 7;
 
-export type MapStocking = { tint: HeroTint; own: boolean };
+export type MapStocking = { color: HeroColor; own: boolean };
 
 export function stockingPixels(stockings: readonly MapStocking[]): Pixel[] {
-  return stockings.slice(0, STOCKING_COLUMNS.length).flatMap(({ tint, own }, slot) => {
+  return stockings.slice(0, STOCKING_COLUMNS.length).flatMap(({ color, own }, slot) => {
     const x = STOCKING_COLUMNS[slot]! * TILE + 2;
-    const [light, dark] = TINTS[tint];
+    const [light, dark] = HERO_COLORS[color].tint;
     return [
       [x + 5, MANTEL_Y + 5, 2, 2, GOLD.dark] as Pixel,
       [x + 5, MANTEL_Y + 5, 1, 1, GOLD.mid] as Pixel,
@@ -513,6 +513,50 @@ function plant(): Pixel[] {
   ];
 }
 
+// 옷장(16×28): 왼쪽 벽에 붙어 이쪽(아래)을 보는 두 문짜리 나무 옷장. 윗면이 밝은 처마, 문마다 들어간 판 두 개(그늘진 위·왼쪽,
+// 빛 받는 아래·오른쪽), 금색 손잡이, 아래 받침과 짧은 다리 둘. 문틈으로 목도리 끝(ROSE)이 늘어져 옷장임을 알린다.
+// o: 윤곽, H·L·M·D·E: 나무(밝은 쪽부터), K: 손잡이, R·r: 목도리(밝은·어두운).
+const WARDROBE = [
+  "..oooooooooooo..",
+  ".oHHHHHHHHHHHHo.",
+  "oHLLLLLLLLLLLLLo",
+  "oLMMMMMMMMMMMMDo",
+  "oooooooooooooooo",
+  ".oLMMMMDLMMMMDo.",
+  ".oLDDDDDLDDDDDo.",
+  ".oLDMMLDLDMMLDo.",
+  ".oLDMMLDLDMMLDo.",
+  ".oLDMMLDLDMMLDo.",
+  ".oLDMMLDLDMMLDo.",
+  ".oLDMMLDLDMMLDo.",
+  ".oLLLLLDLLLLLDo.",
+  ".oLMMMKDLKMMMDo.",
+  ".oLMMMMRrMMMMDo.",
+  ".oLDDDDRrDDDDDo.",
+  ".oLDMMLRrDMMLDo.",
+  ".oLDMMLRrDMMLDo.",
+  ".oLDMMLrRDMMLDo.",
+  ".oLDMMLrRDMMLDo.",
+  ".oLDMMLDLDMMLDo.",
+  ".oLDMMLDLDMMLDo.",
+  ".oLLLLLDLLLLLDo.",
+  ".oLMMMMDLMMMMDo.",
+  ".oEEEEEEEEEEEEo.",
+  ".oooooooooooooo.",
+  ".oLDo......oLDo.",
+  "..oo........oo..",
+];
+function wardrobe(): Pixel[] {
+  const [x, y, , height] = px(FIXTURES.wardrobe);
+  const top = y + height - WARDROBE.length;
+  return [
+    castShadow(x + 1, y + height - 6, 14, 6),
+    ...sprite(WARDROBE, {
+      o: INK, H: WOOD.hi, L: WOOD.light, M: WOOD.mid, D: WOOD.dark, E: WOOD.deep, K: GOLD.mid, R: ROSE.light, r: ROSE.mid,
+    }, x, top),
+  ];
+}
+
 // 안락의자(32×26): 이쪽(아래)을 보고 앉는 의자. 위가 둥근 등받이(세로 골 누빔),
 // 둥글게 말린 양 팔걸이(앞면에 소용돌이), 도톰한 방석(윗면·앞면), 받침, 받침 아래 나무 다리 둘.
 // o: 윤곽, H·L·M·D·E: 천(밝은 쪽부터), K·k·d: 다리(밝은 쪽부터).
@@ -670,6 +714,7 @@ const prop = (fixture: Fixture, pixels: Pixel[]) => ({ fixture, depth: fixtureDe
 export const PROPS: ReadonlyArray<{ fixture: Fixture; depth: number; pixels: readonly Pixel[] }> = [
   prop("tree", treePixels()),
   prop("plant", plant()),
+  prop("wardrobe", wardrobe()),
   prop("armchair", armchair()),
   prop("sofa", sofa()),
   prop("sideTable", sideTable()),

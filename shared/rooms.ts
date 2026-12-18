@@ -1,5 +1,6 @@
 // 화면과 Worker가 함께 쓰는 방·입장 API 형식과 입력 규칙.
 import type { DecorationErrorCode } from "./decorations";
+import type { HeroColor } from "./hero-colors";
 import type { Photo } from "./photos";
 
 export const ROOM_CODE_LENGTH = 8;
@@ -12,6 +13,8 @@ export type Participant = {
   id: string;
   name: string;
   role: ParticipantRole;
+  // 옷장에서 고른 색. 고르지 않았으면 null이고, 화면이 선반 순서의 기본 색을 쓴다.
+  color: HeroColor | null;
 };
 
 // GET /api/rooms/:roomId, POST /api/rooms, POST /api/rooms/join 이 돌려주는 방 상태.
@@ -23,6 +26,9 @@ export type RoomState = {
   photos: Photo[];
   winter2026ReturnOpen?: true;
 };
+
+// POST /api/rooms/:roomId/color {color}: 이 브라우저 세션의 참여자 색만 바꾸고 방 상태(RoomState)를 돌려준다.
+export type ColorRequest = { color: HeroColor };
 
 export type JoinResponse = RoomState & { rejoined: boolean };
 
@@ -43,6 +49,7 @@ export type ApiErrorCode =
   | "invalid_request"
   | "invalid_code"
   | "invalid_name"
+  | "invalid_color"
   | "invalid_card_body"
   | "recipient_not_found"
   | "cards_closed"
