@@ -52,8 +52,8 @@ export type LivingRoomProps = {
   currentParticipantId: string;
   onReadCards?: (participantId: string) => void;
   onWriteCard?: (participantId: string) => void;
-  // 옷장에서 고른 색을 내 색으로 저장한다. 실패하면 reject해 옷장 창에 알린다.
-  onSaveColor?: (color: HeroColor) => Promise<void>;
+  // 옷장에서 고른 색을 내 색으로 저장한다(null이면 기본 색으로 되돌린다). 실패하면 reject해 옷장 창에 알린다.
+  onSaveColor?: (color: HeroColor | null) => Promise<void>;
   // 트리 그림 위에 겹쳐 그릴 장식(#8)과, 트리 대화창의 "장식 달기" 동작.
   treeDecorations?: ReactNode;
   onDecorateTree?: () => void;
@@ -171,7 +171,8 @@ export function LivingRoom({
     [stockingKey, myIndex],
   );
   const me = participants.find(({ id }) => id === currentParticipantId);
-  const worn = colorOf(me?.color ?? null, Math.max(0, myIndex));
+  const fallback = colorOf(null, Math.max(0, myIndex));
+  const worn = me?.color ?? fallback;
   const map = useMemo(() => createRoomMap(stockingCount), [stockingCount]);
   const [walker, setWalker] = useState({ hero: SPAWN, stride: 0 });
   const latest = useRef({ map, walker, reduced: motion.reduced, mantel: mantelParticipants });
@@ -697,7 +698,8 @@ export function LivingRoom({
 
       {wardrobeOpen && onSaveColor && (
         <Wardrobe
-          worn={worn}
+          saved={me?.color ?? null}
+          fallback={fallback}
           onPreview={setPreview}
           onSave={onSaveColor}
           onClose={() => {

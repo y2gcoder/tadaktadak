@@ -28,7 +28,8 @@ export type RoomState = {
 };
 
 // POST /api/rooms/:roomId/color {color}: 이 브라우저 세션의 참여자 색만 바꾸고 방 상태(RoomState)를 돌려준다.
-export type ColorRequest = { color: HeroColor };
+// null이면 고른 색을 지워 선반 순서의 기본 색으로 돌아간다.
+export type ColorRequest = { color: HeroColor | null };
 
 export type JoinResponse = RoomState & { rejoined: boolean };
 

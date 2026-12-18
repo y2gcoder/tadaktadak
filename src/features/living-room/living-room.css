@@ -544,18 +544,12 @@
   color: var(--room-gold);
 }
 
-/* 24색이 줄마다 고르게 나뉘도록 좁은 화면은 4열×6줄, 390px 같은 화면은 6열×4줄(색상환 차례로 한 줄이 한 계열)이다. */
+/* 기본 색 한 칸과 24색, 모두 25칸을 5열×5줄로 둔다. 320px에서도 한 칸이 44px을 넘고 창이 스크롤되지 않는다. */
 .winter-room__swatches {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 0.375rem;
   margin-block-start: 0.75rem;
-}
-
-@media (min-width: 22.5rem) {
-  .winter-room__swatches {
-    grid-template-columns: repeat(6, 1fr);
-  }
 }
 
 /* 견본 하나는 44px 이상이다. 위는 밝은 단계, 아래 띠는 어두운 단계로 모자·목도리에 입혀질 두 색을 함께 보인다. */
@@ -566,6 +560,16 @@
   border: 2px solid var(--room-ink);
   box-shadow: 0 0 0 2px #795c5f;
   background: linear-gradient(var(--swatch-light) 65%, var(--swatch-dark) 65%);
+}
+
+/* 기본 색 칸은 그 색 위에 `기본` 글자를 얹어 다른 견본과 구별한다. */
+.winter-room__swatch-default {
+  display: block;
+  padding-block: 0.125rem;
+  background: var(--room-ink);
+  color: var(--room-paper);
+  font-size: 0.75rem;
+  line-height: 1;
 }
 
 .winter-room .winter-room__swatch[aria-pressed="true"] {
