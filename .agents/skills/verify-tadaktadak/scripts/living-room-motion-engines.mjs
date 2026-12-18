@@ -457,7 +457,7 @@ async function run(engineName, engine) {
     check(`${tag}: 움직이는 7초 동안 지도 그림 DOM 변경 0, 요청은 GET 방·선물·장식 다시 읽기뿐`, mutations === 0 && idle.length > 0 && idle.every((r) => ALLOWED_IDLE.has(r)), { mutations, requests: [...new Set(idle)], count: idle.length });
     check(`${tag}: 방장 페이지 오류 없음`, owner.errors.length === 0, owner.errors);
 
-    // 8. 키보드(친구): 방향키로 걷고, Tab 순서에 지도 그림·캐릭터·패드가 없이 A, 물건으로 가기, 움직임 버튼 순이며 초점 표시가 가려지지 않고,
+    // 8. 키보드(친구): 방향키로 걷고, Tab 순서에 지도 그림·캐릭터·패드가 없이 A, 바로가기, 움직임 버튼 순이며 초점 표시가 가려지지 않고,
     //    Enter/Space로 멈추고 켠다. A에 초점을 두고 걸어가 Enter·Space로 창문·벽난로를 열면 Esc로 닫은 뒤 초점이 A로 돌아온다.
     const fp = friend.page;
     await toLookout(fp, keyboardDriver(fp));
@@ -480,8 +480,8 @@ async function run(engineName, engine) {
       if (name.includes("움직임")) break;
     }
     const tail = order.slice(-3);
-    check(`${tag}: 키보드 Tab 순서에 화면 창·패드가 없고 'A 살펴보기', '물건으로 가기', 움직임 버튼 순이며 초점 표시가 가려지지 않음`,
-      JSON.stringify(tail) === JSON.stringify(["BUTTON:A살펴보기", "BUTTON:물건으로 가기", "BUTTON:움직임 멈추기"]) && inMap.length === 0 && covered.length === 0, { order, inMap, covered });
+    check(`${tag}: 키보드 Tab 순서에 화면 창·패드가 없고 'A 살펴보기', '바로가기', 움직임 버튼 순이며 초점 표시가 가려지지 않음`,
+      JSON.stringify(tail) === JSON.stringify(["BUTTON:A살펴보기", "BUTTON:바로가기", "BUTTON:움직임 멈추기"]) && inMap.length === 0 && covered.length === 0, { order, inMap, covered });
     await fp.keyboard.press("Enter");
     const kbPaused = { label: (await motionButton(fp).textContent()).trim(), focus: await focused(fp), layers: await fp.evaluate(LAYERS) };
     const kbStill = await still(fp, geo, shot("07-keyboard-paused"));
@@ -492,7 +492,7 @@ async function run(engineName, engine) {
     check(`${tag}: 키보드 Enter로 멈춤(초점 유지, 모든 레이어 정지), Space로 다시 켬(모든 레이어 움직임)`,
       kbPaused.label === "움직임 다시 켜기" && kbPaused.focus === "BUTTON:움직임 다시 켜기" && layersAre(kbPaused.layers, "paused") && allStill(kbStill) && kbResumed.label === "움직임 멈추기" && layersAre(kbResumed.layers, "running") && allMoving(kbMoving),
       { paused: kbPaused.label, resumed: kbResumed.label, still: kbStill.pixelsChanged, moving: kbMoving.frames });
-    await fp.getByRole("button", { name: "물건으로 가기", exact: true }).focus();
+    await fp.getByRole("button", { name: "바로가기", exact: true }).focus();
     await fp.keyboard.press("Shift+Tab");
     for (const [target, name, keyName] of [["window", "창문", "Enter"], ["fireplace", "벽난로", "Space"]]) {
       await walkTo(keyboardDriver(fp), MAP, spotOf(MAP, target));

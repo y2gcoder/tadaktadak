@@ -254,7 +254,7 @@
 .winter-room__pad-button--down .winter-room__pad-arrow { rotate: 180deg; }
 .winter-room__pad-button--left .winter-room__pad-arrow { rotate: 270deg; }
 
-/* A와 물건으로 가기를 패드 옆 한 줄에 쌓는다. 둘을 합친 높이가 패드(3×2.875rem)를 넘지 않는다. */
+/* A와 바로가기를 패드 옆 한 줄에 쌓는다. 둘을 합친 높이가 패드(3×2.875rem)를 넘지 않는다. */
 .winter-room__actions {
   flex: 1 1 0;
   display: grid;

@@ -802,9 +802,9 @@ async function keyboardJourney(engineName, browser, viewport, room, tag) {
   }
 }
 
-// 물건으로 가기(방장, 터치): 목록을 탭으로 열고 닫고, 내 양말·친구 양말·밖으로를 골라 한 칸씩 걸어간 뒤 A로 연다.
+// 바로가기(방장, 터치): 목록을 탭으로 열고 닫고, 내 양말·친구 양말·밖으로를 골라 한 칸씩 걸어간 뒤 A로 연다.
 // 걷는 중 패드를 누르거나 창을 열면 멈추고, 막힌 쪽을 누르면 한 번만 "막혔어요"를 알린다. 동작 줄이기는 바로 옮기고 키보드로 고른다.
-const GOTO = "물건으로 가기";
+const GOTO = "바로가기";
 const LIVE = "[aria-live='polite']";
 const liveText = (page) => page.locator(LIVE).textContent().then((t) => t.replaceAll("​", ""));
 
@@ -888,7 +888,7 @@ async function gotoJourney(engineName, browser, viewport, room, tag) {
       await noDialog(page);
       const afterEsc = await focused(page);
       const still = await heroOf(page);
-      check(`${tag} 물건으로 가기: 여는 버튼(aria-haspopup=dialog) 44px·지도와 안 겹침, 목록 창 '${GOTO}'·목록 역할, 항목 ${expected.length}개(내 양말 먼저, 친구 양말 이름, 나가는 곳까지) 44px, 처음 초점은 내 양말, 버튼을 패드가 가리지 않음, 닫기·Esc 뒤 초점은 여는 버튼, 캐릭터 그대로`,
+      check(`${tag} 바로가기: 여는 버튼(aria-haspopup=dialog) 44px·지도와 안 겹침, 목록 창 '${GOTO}'·목록 역할, 항목 ${expected.length}개(내 양말 먼저, 친구 양말 이름, 나가는 곳까지) 44px, 처음 초점은 내 양말, 버튼을 패드가 가리지 않음, 닫기·Esc 뒤 초점은 여는 버튼, 캐릭터 그대로`,
         box.width >= 44 && box.height >= 44 && !intersects(box, view) && popup === "dialog" && lists === 1 && order
           && sizes.every(([w, h]) => w >= 44 && h >= 44) && initial === `BUTTON:${expected[0]}` && onTop
           && afterClose === `BUTTON:${GOTO}` && afterEsc === `BUTTON:${GOTO}` && JSON.stringify(still) === JSON.stringify(SPAWN),
@@ -910,7 +910,7 @@ async function gotoJourney(engineName, browser, viewport, room, tag) {
       const opened = await page.getByRole("dialog", { name: `내 양말 · ${me}`, exact: true }).waitFor().then(() => true, () => false);
       await page.getByRole("dialog", { name: `내 양말 · ${me}`, exact: true }).getByRole("button", { name: "닫기", exact: true }).tap();
       await noDialog(page);
-      check(`${tag} 물건으로 가기: 내 양말을 고르면 목록이 닫히고 초점은 A, ${trail.tiles.length - 1}칸을 한 칸씩 걸어(순간이동 없음) 그 양말을 바라보고, 알림 '${name} 앞에 도착', A 탭으로 내 양말 창`,
+      check(`${tag} 바로가기: 내 양말을 고르면 목록이 닫히고 초점은 A, ${trail.tiles.length - 1}칸을 한 칸씩 걸어(순간이동 없음) 그 양말을 바라보고, 알림 '${name} 앞에 도착', A 탭으로 내 양말 창`,
         !trail.timeout && trail.adjacent && trail.tiles.length > 3 && focus.startsWith("BUTTON:A살펴보기") && arrived
           && live === `${name} 앞에 도착` && aNamed === 1 && opened,
         { trail, focus, arrived, live, aNamed, opened });
@@ -929,7 +929,7 @@ async function gotoJourney(engineName, browser, viewport, room, tag) {
       const opened = await composer.waitFor().then(() => true, () => false);
       await composer.getByRole("button", { name: "닫기", exact: true }).tap();
       await noDialog(page);
-      check(`${tag} 물건으로 가기: 친구 양말(${friend})을 고르면 걸어가 바라보고 알림 '${name} 앞에 도착', A 탭으로 카드 쓰기 창`,
+      check(`${tag} 바로가기: 친구 양말(${friend})을 고르면 걸어가 바라보고 알림 '${name} 앞에 도착', A 탭으로 카드 쓰기 창`,
         !trail.timeout && trail.adjacent && arrived && live === `${name} 앞에 도착` && opened, { trail, arrived, live, opened });
     }
 
@@ -959,7 +959,7 @@ async function gotoJourney(engineName, browser, viewport, room, tag) {
       }
       const held = (s) => JSON.stringify(s.cut) === JSON.stringify(s.later) && JSON.stringify(s.later) === JSON.stringify(s.after)
         && !s.arrived && !s.live.includes("도착");
-      check(`${tag} 물건으로 가기: 걷는 중 패드를 탭하거나 창(목록)을 열면 그 자리에서 멈추고 다시 걷지 않음`, held(stops.pad) && held(stops.dialog), stops);
+      check(`${tag} 바로가기: 걷는 중 패드를 탭하거나 창(목록)을 열면 그 자리에서 멈추고 다시 걷지 않음`, held(stops.pad) && held(stops.dialog), stops);
     }
 
     // 밖으로: 걸어가 아래를 보고, A 탭으로 나갈지 묻는 창(처음 초점 닫기).
@@ -974,7 +974,7 @@ async function gotoJourney(engineName, browser, viewport, room, tag) {
       const initial = await focused(page);
       await exit.getByRole("button", { name: "닫기", exact: true }).tap();
       await noDialog(page);
-      check(`${tag} 물건으로 가기: 밖으로를 고르면 매트까지 걸어가 아래를 보고 알림 '밖으로 앞에 도착', A 탭으로 나가기 창(처음 초점 닫기)`,
+      check(`${tag} 바로가기: 밖으로를 고르면 매트까지 걸어가 아래를 보고 알림 '밖으로 앞에 도착', A 탭으로 나가기 창(처음 초점 닫기)`,
         !trail.timeout && trail.adjacent && arrived && live === "밖으로 앞에 도착" && opened && initial === "BUTTON:닫기",
         { trail, arrived, live, opened, initial });
     }
@@ -1002,7 +1002,7 @@ async function gotoJourney(engineName, browser, viewport, room, tag) {
       await touchDriver(page).press("up");
       await page.waitForTimeout(250);
       const moved = await liveText(page);
-      check(`${tag} 물건으로 가기: 막힌 쪽을 탭하면 '막혔어요'를 누를 때마다 다시 알리고, 1초 가까이 누르고 있으면 한 번만 알림, 걸으면 알림이 사라짐`,
+      check(`${tag} 바로가기: 막힌 쪽을 탭하면 '막혔어요'를 누를 때마다 다시 알리고, 1초 가까이 누르고 있으면 한 번만 알림, 걸으면 알림이 사라짐`,
         first.replaceAll("​", "") === "막혔어요" && second.replaceAll("​", "") === "막혔어요" && first !== second
           && heldChanges === 1 && heldText === "막혔어요" && moved === "",
         { first, second, heldChanges, heldText, moved });
@@ -1036,7 +1036,7 @@ async function gotoJourney(engineName, browser, viewport, room, tag) {
     await rpage.keyboard.press("Enter");
     const opened = await rpage.getByRole("dialog", { name: "트리", exact: true }).waitFor().then(() => true, () => false);
     const dialogs = await rpage.locator("dialog[open]").count();
-    check(`${tag} 물건으로 가기(동작 줄이기·키보드): Enter로 열고 Esc로 닫으면 초점은 여는 버튼, 트리를 Enter로 고르면 걷지 않고 바로 트리 앞(${trail.tiles.length}칸 기록), 초점은 A, 알림 '트리 앞에 도착', Enter로 트리 창 하나`,
+    check(`${tag} 바로가기(동작 줄이기·키보드): Enter로 열고 Esc로 닫으면 초점은 여는 버튼, 트리를 Enter로 고르면 걷지 않고 바로 트리 앞(${trail.tiles.length}칸 기록), 초점은 A, 알림 '트리 앞에 도착', Enter로 트리 창 하나`,
       afterEsc === `BUTTON:${GOTO}` && !trail.timeout && trail.tiles.length <= 2 && standsAt(map, "tree", hero)
         && focus.startsWith("BUTTON:A살펴보기") && live === "트리 앞에 도착" && opened && dialogs === 1,
       { afterEsc, trail, hero, focus, live, opened, dialogs });
@@ -1045,7 +1045,7 @@ async function gotoJourney(engineName, browser, viewport, room, tag) {
   }
 }
 
-// 물건으로 가기와 바뀌는 참여자(방장, 터치, 3명 방). 방장만 있는 방을 처음에 한 번 만들고, 조합마다 친구 둘을 API로 들여
+// 바로가기와 바뀌는 참여자(방장, 터치, 3명 방). 방장만 있는 방을 처음에 한 번 만들고, 조합마다 친구 둘을 API로 들여
 // 여정 안에서 모두 내보낸다. 첫째, 첫 양말을 고르고 걷는 동안 A를 계속 탭(과 화면 읽기의 두 번 탭인 click)해도 지나가는
 // 다른 양말이 열리지 않는다. 둘째, 고른 친구 앞 칸의 친구를 걷는 중에 내보내 양말 칸이 바뀌어도 같은 친구 앞에 도착해 그 친구의
 // 카드 쓰기 창을 연다. 셋째, 고른 친구를 걷는 중에 내보내면 멈추고 찾을 수 없다고 알린다.
@@ -1182,7 +1182,7 @@ async function gotoRosterJourney(engineName, browser, viewport, room, tag) {
       if (!seen.dialogs.length) await a.tap();
       const opened = await opensFor(first);
       const enRoute = seen.a.slice(seen.a[0] === "A살펴보기|null" ? 1 : 0, -1);
-      check(`${tag} 물건으로 가기(3명): 첫 양말(${label(first)})까지 걷는 동안 A를 ${tapped.length}번 탭·click·Enter해도(셋째 양말을 지나며 포함) 도착 전에는 아무 창도 안 열리고, A는 '이동 중…'·aria-disabled, 글상자와 알림은 도착 전까지 비어 있다가 '${label(first)} 앞에 도착', 도착 뒤 A 탭으로 그 양말`,
+      check(`${tag} 바로가기(3명): 첫 양말(${label(first)})까지 걷는 동안 A를 ${tapped.length}번 탭·click·Enter해도(셋째 양말을 지나며 포함) 도착 전에는 아무 창도 안 열리고, A는 '이동 중…'·aria-disabled, 글상자와 알림은 도착 전까지 비어 있다가 '${label(first)} 앞에 도착', 도착 뒤 A 탭으로 그 양말`,
         ended && passedOther && !seen.openedEnRoute && enRoute.length > 0 && enRoute.every((s) => s === "A이동 중…|true")
           && seen.a.at(-1) === `A살펴보기 · ${label(first)}|null`
           && seen.textbox.every((n) => n === label(first)) && seen.live.every((t) => t === "" || t === `${label(first)} 앞에 도착`)
@@ -1208,7 +1208,7 @@ async function gotoRosterJourney(engineName, browser, viewport, room, tag) {
       const named = await page.getByRole("button", { name: examineName(label(b)), exact: true }).count();
       await a.tap();
       const opened = await opensFor(b);
-      check(`${tag} 물건으로 가기(3명): ${label(b)}로 걷는 중 앞 칸 친구를 내보내 양말 칸이 바뀌어도 바뀐 칸(${slot})의 ${label(b)} 앞에 도착, 알림·A 이름이 그 친구, A 탭으로 그 친구의 카드 쓰기 창`,
+      check(`${tag} 바로가기(3명): ${label(b)}로 걷는 중 앞 칸 친구를 내보내 양말 칸이 바뀌어도 바뀐 칸(${slot})의 ${label(b)} 앞에 도착, 알림·A 이름이 그 친구, A 탭으로 그 친구의 카드 쓰기 창`,
         !before && ended && seen.ended === `${label(b)} 앞에 도착` && shelf.length === 2 && slot >= 0
           && hero.x === [6, 7][slot] && hero.y === 3 && hero.facing === "up" && named === 1 && opened && seen.dialogs.length === 0,
         { before, seen, slot, hero, named, opened });
@@ -1231,7 +1231,7 @@ async function gotoRosterJourney(engineName, browser, viewport, room, tag) {
       await page.waitForTimeout(300);
       const openedNames = await page.locator("dialog[open]").evaluateAll((ds) => ds.map((d) => d.textContent));
       await closeAll();
-      check(`${tag} 물건으로 가기(3명): ${label(b)}로 걷는 중 그 친구를 내보내면 그 자리에서 멈추고 알림 '${b.name}의 양말을 찾을 수 없어요', A는 평소대로(aria-disabled 없음), A가 그 친구를 가리키지 않고 A 탭으로 그 친구 창이 열리지 않음`,
+      check(`${tag} 바로가기(3명): ${label(b)}로 걷는 중 그 친구를 내보내면 그 자리에서 멈추고 알림 '${b.name}의 양말을 찾을 수 없어요', A는 평소대로(aria-disabled 없음), A가 그 친구를 가리키지 않고 A 탭으로 그 친구 창이 열리지 않음`,
         !midway && cancelled && after.ended === `${b.name}의 양말을 찾을 수 없어요` && JSON.stringify(cut) === JSON.stringify(later)
           && !aState.startsWith("A이동 중") && aState.endsWith("|null")
           && faced !== label(b) && openedNames.every((t) => !t.includes(b.name)),
@@ -1265,7 +1265,7 @@ async function gotoRosterJourney(engineName, browser, viewport, room, tag) {
       const stayed = JSON.stringify(await heroOf(page)) === JSON.stringify(hero);
       await a.tap();
       const opened = await opensFor(q);
-      check(`${tag} 물건으로 가기(3명): ${label(p)} 앞에 도착한 뒤 A를 누르기 전에 그 친구가 나가 ${label(q)}가 그 칸으로 당겨지면 알림 '양말 주인이 바뀌었어요. 지금 앞은 ${label(q)}', A 이름도 ${label(q)}, A 탭으로 알린 그 친구의 창`,
+      check(`${tag} 바로가기(3명): ${label(p)} 앞에 도착한 뒤 A를 누르기 전에 그 친구가 나가 ${label(q)}가 그 칸으로 당겨지면 알림 '양말 주인이 바뀌었어요. 지금 앞은 ${label(q)}', A 이름도 ${label(q)}, A 탭으로 알린 그 친구의 창`,
         arrived && (await trip.seen()).ended === `${label(p)} 앞에 도착` && stayed && shifted && named === 1 && opened,
         { arrived, hero, stayed, shifted, named, opened });
     }
