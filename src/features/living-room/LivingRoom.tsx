@@ -3,10 +3,10 @@ import { colorOf, colorsFor, type HeroColor } from "../../../shared/hero-colors"
 import { ROOM_PARTICIPANT_LIMIT } from "../../../shared/rooms";
 import { Hero } from "./game/Hero";
 import {
-  camera, createRoomMap, facingTarget, FIXTURES, fixtureDepth, heroDepth, MAP_SIZE, pathTo, SPAWN, step, TILE, VIEW,
-  type Direction, type Rect, type RoomObject as MapObject, type Target,
+  camera, createRoomMap, facingTarget, FIXTURES, fixtureDepth, heroDepth, MAP_SIZE, pathTo, SPAWN, step, TILE, VIEW, YARD,
+  type Direction, type Hero as Standing, type MapObject, type Rect, type Target,
 } from "./game/room-map";
-import { RoomTiles, SLOTS, type MapStocking } from "./game/RoomTiles";
+import { Footprint, RoomTiles, SLOTS, Snowfall, YardTiles, type MapStocking } from "./game/RoomTiles";
 import { useControlsGuide } from "./useControlsGuide";
 import { useRoomMotion } from "./useRoomMotion";
 import { Wardrobe } from "./Wardrobe";
@@ -24,14 +24,35 @@ const objects = {
   sofa: { title: "소파", description: "벽난로 쪽을 바라보는 소파다. 쿠션에 아직 온기가 남아 있다." },
   sideTable: { title: "스탠드", description: "작은 탁자 위 스탠드가 노란 불빛을 둥글게 비춘다." },
   logs: { title: "장작 바구니", description: "마른 장작이 가득 담겨 있다. 오늘 밤 불이 꺼질 걱정은 없겠다." },
-  exit: { title: "밖으로", description: "문턱 너머로 찬 바람과 눈 냄새가 스며든다. 이제 밖으로 나갈까?" },
-} as const satisfies Record<Exclude<MapObject, "photo">, { title: string; description: string }>;
+  // 앞마당(#118). 대문은 방을 나갈지 묻는다.
+  woodpile: { title: "장작더미", description: "처마 밑에 장작이 차곡차곡 쌓여 있다. 맨 위에 눈이 소복하다." },
+  snowman: { title: "눈사람", description: "누군가 만들어 둔 눈사람이다. 붉은 목도리가 제법 잘 어울린다." },
+  lamp: { title: "가로등", description: "노란 불빛 아래로 눈송이가 반짝이며 내려앉는다." },
+  mailbox: { title: "우체통", description: "빨간 우체통 위에 눈이 얹혀 있다. 카드는 거실의 양말에 넣으면 된다." },
+  gate: { title: "대문", description: "대문 너머로 눈 덮인 골목이 이어진다. 이제 방을 나갈까?" },
+} as const satisfies Record<Exclude<MapObject, "photo" | Passage>, { title: string; description: string }>;
+// 거실과 마당을 잇는 문. A를 누르면 창 없이 다른 지도의 문 앞에 서고 알림이 어디에 왔는지 읽는다.
+type Place = "room" | "yard";
+type Passage = "exit" | "door";
+const PASSAGES = {
+  exit: { title: "밖으로", to: "yard" },
+  door: { title: "현관문", to: "room" },
+} as const satisfies Record<Passage, { title: string; to: Place }>;
+const isPassage = (object: MapObject): object is Passage => object in PASSAGES;
+const ARRIVALS = {
+  yard: { hero: YARD.spawn, notice: "마당으로 나왔어요" },
+  room: { hero: SPAWN, notice: "거실로 들어왔어요" },
+} as const;
 
-type RoomObject = keyof typeof objects;
-type Selection = { object: RoomObject } | { participantId: string };
+type DialogObject = keyof typeof objects;
+type Selection = { object: DialogObject } | { participantId: string };
 // 바로가기 목록에서 내 양말 다음에 오는 물건 순서. 친구 양말은 벽난로 뒤에 온다.
 const WALL_OBJECTS = ["window", "photo", "fireplace"] as const satisfies readonly MapObject[];
 const FLOOR_OBJECTS = ["tree", "gifts", "plant", "wardrobe", "armchair", "sofa", "sideTable", "logs", "exit"] as const satisfies readonly MapObject[];
+// 마당의 바로가기 목록은 현관문부터 대문까지 위에서 아래 순서다.
+const YARD_OBJECTS = ["door", "woodpile", "snowman", "lamp", "mailbox", "gate"] as const satisfies readonly MapObject[];
+// 마당에 남는 발자국 수. 발자국은 몇 초 뒤 사라지고(CSS), 오래된 것부터 지운다.
+const MAX_PRINTS = 24;
 // 바로가기의 목적지. 양말은 선반 칸이 아니라 사람으로 기억해, 걷는 중 참여자가 바뀌어도 같은 사람의 양말로 간다.
 type Destination = { kind: "object"; object: MapObject } | { kind: "stocking"; participantId: string };
 // 캐릭터를 움직이는 것: 패드나 방향키를 누르고 있거나, 바로가기로 고른 물건까지 저절로 걷는 중이다.
@@ -62,7 +83,7 @@ export type LivingRoomProps = {
   // 액자 그림과, 캐릭터가 액자 앞에서 살펴보기를 누를 때 여는 동작.
   photoFrame?: ReactNode;
   onOpenPhoto?: () => void;
-  // 현관 매트에서 앞쪽 벽을 보고 "나가기"를 고르면 부른다.
+  // 마당 대문 앞에서 A로 연 창에서 "나가기"를 고르면 부른다.
   onLeave?: () => void;
   gifts?: { label: string; description: string; actions: readonly RoomAction[] };
   // 제목 줄 오른쪽(없으면 참여자 수)과 제목 아래 방 메뉴(#33).
@@ -107,7 +128,7 @@ const isTextEntry = (element: Element | null) =>
 const isActivatable = (element: Element | null) => element?.closest("button, a[href], summary, [role='button'], [role='link']") != null;
 const isAKey = (event: KeyboardEvent) => event.key === " " || event.key === "Enter";
 
-// 지도 픽셀 사각형을 지도 층 안의 비율 자리로. depth를 주면 그 줄의 물건과 같은 앞뒤에 놓인다.
+// 거실 지도 픽셀 사각형을 지도 층 안의 비율 자리로. depth를 주면 그 줄의 물건과 같은 앞뒤에 놓인다.
 function slotStyle({ x, y, width, height }: Rect, depth?: number): CSSProperties {
   return {
     zIndex: depth,
@@ -175,9 +196,16 @@ export function LivingRoom({
   const mine = colorsFor(participants, currentParticipantId);
   const fallback = mine?.fallback ?? colorOf(null, 0);
   const worn = mine?.worn ?? fallback;
-  const map = useMemo(() => createRoomMap(stockingCount), [stockingCount]);
-  const [walker, setWalker] = useState({ hero: SPAWN, stride: 0 });
-  const latest = useRef({ map, walker, reduced: motion.reduced, mantel: mantelParticipants });
+  const maps = useMemo(() => ({ room: createRoomMap(stockingCount), yard: YARD }), [stockingCount]);
+  // 지금 있는 곳(거실·마당)과 자리. 저장하지 않아 다시 들어오면 거실 매트에서 시작한다.
+  const [walker, setWalker] = useState<{ place: Place; hero: Standing; stride: number }>({ place: "room", hero: SPAWN, stride: 0 });
+  const map = maps[walker.place];
+  const latest = useRef({ maps, map, walker, reduced: motion.reduced, mantel: mantelParticipants });
+  // 마당에서 걸어 나온 칸의 발자국. 저장하지 않는다.
+  const [prints, setPrints] = useState<ReadonlyArray<{ id: number; x: number; y: number; facing: Direction }>>([]);
+  const printCount = useRef(0);
+  const mapLayer = useRef<HTMLDivElement>(null);
+  const heroLayer = useRef<HTMLDivElement>(null);
   const [walking, setWalking] = useState(false);
   const walkTimer = useRef(0);
   const moving = useRef<Motion | null>(null);
@@ -194,10 +222,10 @@ export function LivingRoom({
   // pressedOn: 키를 처음 누를 때 초점이 있던 곳. 누른 채 초점이 옮겨 가면(창 안 닫기를 눌러 A로 돌아오는 등) 자동 반복이
   // 새로 초점을 받은 버튼(A)을 누르지 않게 막는다.
   const aKeys = useRef({ held: new Set<string>(), opened: new Set<string>(), pressedOn: new Map<string, Element | null>() });
-  const { hero } = walker;
-  const view = camera(hero);
+  const { hero, place } = walker;
+  const view = camera(hero, map);
   const target = facingTarget(hero, map);
-  latest.current = { map, walker, reduced: motion.reduced, mantel: mantelParticipants };
+  latest.current = { maps, map, walker, reduced: motion.reduced, mantel: mantelParticipants };
   const targetName = target ? nameOf(target) : null;
   const selectedParticipant = selection && "participantId" in selection
     ? participants.find(({ id }) => id === selection.participantId)
@@ -223,7 +251,7 @@ export function LivingRoom({
   const selectedObject = selection && "object" in selection ? selection.object : undefined;
   const objectActions: readonly RoomAction[] = selectedObject === "gifts"
     ? gifts?.actions ?? []
-    : selectedObject === "exit" && onLeave
+    : selectedObject === "gate" && onLeave
       ? [{ label: "나가기", onSelect: onLeave }]
       : selectedObject === "fireplace"
         ? extraParticipants.map((participant) => ({ label: stockingName(participant), onSelect: () => openStocking(participant) }))
@@ -253,10 +281,19 @@ export function LivingRoom({
       panel.showModal();
       // 나가기는 방을 떠나는 동작이라 처음 초점을 덜 파괴적인 닫기에 둔다(WAI-ARIA APG 대화창 패턴).
       // Enter·Space를 한 번 더 눌러도 방에 남는다. 다른 대화창은 첫 동작 버튼에 초점이 간다.
-      if ("object" in selection && selection.object === "exit") closeButton.current?.focus();
+      if ("object" in selection && selection.object === "gate") closeButton.current?.focus();
     }
     if (!hasDetails && panel.open) panel.close();
   }, [selection, hasDetails]);
+
+  // 거실과 마당 사이를 오갈 때는 지도와 캐릭터를 미끄러지듯 옮기지 않고 바로 바꾼다. 화면을 그리기 전에 옮김 없이 새 자리를 한 번
+  // 계산해 두면, 옮김을 되살려도 바뀐 값이 없어 움직이지 않는다.
+  useLayoutEffect(() => {
+    const layers = [mapLayer.current, heroLayer.current];
+    for (const layer of layers) layer?.style.setProperty("transition", "none");
+    mapLayer.current?.getBoundingClientRect();
+    for (const layer of layers) layer?.style.removeProperty("transition");
+  }, [place]);
 
   useLayoutEffect(() => {
     const panel = guideDialog.current;
@@ -370,6 +407,7 @@ export function LivingRoom({
     }
     if (target.object === "photo") return "액자";
     if (target.object === "gifts" && gifts) return gifts.label;
+    if (isPassage(target.object)) return PASSAGES[target.object].title;
     return objects[target.object].title;
   }
 
@@ -390,7 +428,18 @@ export function LivingRoom({
     }
     if (target.object === "photo") onOpenPhoto?.();
     else if (target.object === "wardrobe" && onSaveColor) setWardrobeOpen(true);
+    else if (isPassage(target.object)) travel(PASSAGES[target.object].to);
     else setSelection({ object: target.object });
+  }
+
+  // 거실 매트에서 마당의 현관문 앞으로, 마당의 현관문에서 거실 매트로 간다. 남은 발자국은 지운다.
+  function travel(to: Place) {
+    const { maps, walker } = latest.current;
+    const updated = { place: to, hero: ARRIVALS[to].hero, stride: walker.stride };
+    latest.current = { ...latest.current, map: maps[to], walker: updated };
+    setWalker(updated);
+    setPrints([]);
+    announce(ARRIVALS[to].notice);
   }
 
   function announce(text: string) {
@@ -398,6 +447,7 @@ export function LivingRoom({
   }
 
   // 바로가기 목록 순서: 내 양말, 벽의 물건, 친구 양말, 바닥의 물건(트리·선물·화분·옷장·안락의자·소파·스탠드·장작 바구니)과 나가는 곳.
+  // 마당에서는 마당의 물건만 현관문부터 대문까지 보인다.
   function destinations(): Array<{ destination: Destination; name: string; own?: true }> {
     const stocking = (participant: LivingRoomParticipant) => ({
       destination: { kind: "stocking", participantId: participant.id } as const,
@@ -405,6 +455,7 @@ export function LivingRoom({
       own: participant.id === currentParticipantId || undefined,
     });
     const object = (object: MapObject) => ({ destination: { kind: "object", object } as const, name: nameOf({ kind: "object", object }) });
+    if (place === "yard") return YARD_OBJECTS.map(object);
     return [
       ...mantelParticipants.filter(({ id }) => id === currentParticipantId).map(stocking),
       ...WALL_OBJECTS.map(object),
@@ -473,9 +524,13 @@ export function LivingRoom({
     }
     if (moving.current?.kind !== "auto") setNotice((current) => (current.text === null ? current : { ...current, text: null }));
     const moved = next.x !== walker.hero.x || next.y !== walker.hero.y;
-    const updated = { hero: next, stride: walker.stride + (moved ? 1 : 0) };
+    const updated = { ...walker, hero: next, stride: walker.stride + (moved ? 1 : 0) };
     latest.current = { ...latest.current, walker: updated };
     setWalker(updated);
+    if (moved && walker.place === "yard") {
+      const print = { id: ++printCount.current, x: walker.hero.x, y: walker.hero.y, facing: direction };
+      setPrints((list) => [...list.slice(1 - MAX_PRINTS), print]);
+    }
     if (!moved || reduced) return;
     setWalking(true);
     window.clearTimeout(walkTimer.current);
@@ -511,25 +566,49 @@ export function LivingRoom({
         </header>
 
         {/* 화면은 지도의 10×9칸만큼을 보여 주고, 지도는 캐릭터를 따라 칸 단위로 움직인다. 그림 속 물건은 누를 수 없다. */}
-        <div className="winter-room__viewport" data-instant={motion.reduced || undefined}>
+        {/* 마당에 있는 동안에도 거실 그림(액자 사진 등)은 그린 채로 숨겨 둔다. 돌아오면 다시 받지 않고 그대로 보인다. */}
+        <div className="winter-room__viewport" data-map={place} data-instant={motion.reduced || undefined}>
           <div
+            ref={mapLayer}
             className="winter-room__map"
             style={{
-              inlineSize: `${(MAP_SIZE.width / VIEW.width) * 100}%`,
-              transform: `translate(${(-view.x / MAP_SIZE.width) * 100}%, ${(-view.y / MAP_SIZE.height) * 100}%)`,
+              inlineSize: `${(map.size.width / VIEW.width) * 100}%`,
+              aspectRatio: `${map.size.width} / ${map.size.height}`,
+              transform: `translate(${(-view.x / map.size.width) * 100}%, ${(-view.y / map.size.height) * 100}%)`,
             }}
           >
-            <RoomTiles stockings={stockings} motion={motion.paused ? "paused" : "running"} />
-            <div className="winter-room__slot winter-room__slot--photo" style={slotStyle(SLOTS.photo)}>{photoFrame}</div>
-            <div className="winter-room__slot" style={slotStyle(SLOTS.decorations, fixtureDepth(FIXTURES.tree))}>{treeDecorations}</div>
-            <div className="winter-room__slot" style={slotStyle(SLOTS.gifts, fixtureDepth(FIXTURES.gifts))}>{giftBoxes}</div>
+            <div className="winter-room__scene" hidden={place !== "room"}>
+              <RoomTiles stockings={stockings} motion={motion.paused ? "paused" : "running"} />
+              <div className="winter-room__slot winter-room__slot--photo" style={slotStyle(SLOTS.photo)}>{photoFrame}</div>
+              <div className="winter-room__slot" style={slotStyle(SLOTS.decorations, fixtureDepth(FIXTURES.tree))}>{treeDecorations}</div>
+              <div className="winter-room__slot" style={slotStyle(SLOTS.gifts, fixtureDepth(FIXTURES.gifts))}>{giftBoxes}</div>
+            </div>
+            {place === "yard" && (
+              <>
+                <YardTiles />
+                {prints.map(({ id, x, y, facing }) => (
+                  <div
+                    key={id}
+                    className="winter-room__print"
+                    style={{
+                      inlineSize: `${(TILE / map.size.width) * 100}%`,
+                      blockSize: `${(TILE / map.size.height) * 100}%`,
+                      transform: `translate(${x * 100}%, ${y * 100}%)`,
+                    }}
+                  >
+                    <Footprint facing={facing} />
+                  </div>
+                ))}
+              </>
+            )}
             <div
+              ref={heroLayer}
               className="winter-room__hero"
               data-tile={`${hero.x},${hero.y}`}
               data-facing={hero.facing}
               style={{
-                inlineSize: `${(TILE / MAP_SIZE.width) * 100}%`,
-                blockSize: `${((TILE * 1.5) / MAP_SIZE.height) * 100}%`,
+                inlineSize: `${(TILE / map.size.width) * 100}%`,
+                blockSize: `${((TILE * 1.5) / map.size.height) * 100}%`,
                 transform: `translate(${hero.x * 100}%, ${((hero.y * TILE - TILE / 2) / (TILE * 1.5)) * 100}%)`,
                 zIndex: heroDepth(hero),
               }}
@@ -537,6 +616,7 @@ export function LivingRoom({
               <Hero facing={hero.facing} walking={walking} stride={walker.stride} color={preview === "default" ? fallback : preview ?? worn} />
             </div>
           </div>
+          {place === "yard" && <Snowfall motion={motion.paused ? "paused" : "running"} />}
           {targetName && !enRoute && (
             // 캐릭터가 화면 아래쪽 절반에 있으면 글상자를 위로 올려 캐릭터를 가리지 않는다.
             <p className="winter-room__textbox" data-place={hero.y * TILE + TILE / 2 - view.y > VIEW.height / 2 ? "top" : undefined} aria-hidden="true">
@@ -613,7 +693,7 @@ export function LivingRoom({
 
         <div className="winter-room__footer">
           <p className="winter-room__hint">{hint}</p>
-          {/* 벽난로 불빛과 창밖 눈(#59)을 함께 멈추고 다시 켠다. 기기의 동작 줄이기가 켜져 있으면 멈춘 채로 둔다. */}
+          {/* 벽난로 불빛과 창밖 눈(#59), 마당에 내리는 눈(#118)을 함께 멈추고 다시 켠다. 기기의 동작 줄이기가 켜져 있으면 멈춘 채로 둔다. */}
           <button className="winter-room__motion" type="button" disabled={motion.reduced} onClick={motion.toggle}>
             {motion.reduced ? "움직임 꺼짐(기기 설정)" : motion.paused ? "움직임 다시 켜기" : "움직임 멈추기"}
           </button>
