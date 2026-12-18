@@ -1786,6 +1786,72 @@ async function wardrobeRosterJourney(engineName, browser, viewport, room, tag) {
       untouched.saved = (await (await deviceB.get(`/api/rooms/${room.id}`)).json()).me.color;
       check(`${tag} 옷장(두 기기): 고르지 않은 옷장 창은 둘째 기기가 저장한 라벤더를 따라 눌림·미리보기·고른 색 글이 바뀌고, 그대로 입기를 누르면 쓰기 없이 닫혀 저장 색은 라벤더`,
         untouched.followed && untouched.preview && untouched.status && untouched.closed && untouched.posts === 0 && untouched.saved === "lavender", untouched);
+
+      // 라) 복구를 흉내 낸다: 방 다시 읽기는 진짜 서버 응답이되 내 색은 자두·순번 0(옛 시점)으로 바꿔 돌려준다.
+      //     저장한 연두가 그 뒤 순번을 가져도 참여자·입장 코드 변경은 바로 보이고, 내 색은 정해진 끝 뒤 서버 값(자두)이다.
+      const restored = (body) => {
+        const mine = (p) => p.id === guests[1].id ? { ...p, color: "plum", colorRevision: 0 } : p;
+        return { ...body, me: mine(body.me), participants: body.participants.map(mine) };
+      };
+      await page.route((url) => new URL(url).pathname === `/api/rooms/${room.id}`, async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch();
+        if (response.status() !== 200) return route.fulfill({ response });
+        await route.fulfill({ response, json: restored(await response.json()) });
+      });
+      await open();
+      await wardrobe.getByRole("button", { name: HERO_COLORS.lime.name, exact: true }).tap();
+      const limeAt = Date.now();
+      await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+      await wardrobeGone();
+      const countBefore = (await shelfOf(room)).length;
+      const extra = await playwright.request.newContext({ baseURL: base });
+      const extraJoined = await extra.post("/api/rooms/join", { data: { code: room.code, name: `토끼${++room.joined}` } });
+      if (extraJoined.status() >= 300) throw new Error(`입장 ${extraJoined.status()}`);
+      await extra.dispose();
+      const rotatedAgain = await room.owner.post(`/api/rooms/${room.id}/invite-code`, { data: { code: room.code } });
+      if (rotatedAgain.status() !== 200) throw new Error(`코드 바꾸기 ${rotatedAgain.status()}`);
+      room.code = (await rotatedAgain.json()).room.code;
+      const header = page.locator(".winter-room__header");
+      const countSeen = await page.waitForFunction((n) => document.querySelector(".winter-room__header")?.textContent.includes(`참여자 ${n}명`),
+        countBefore + 1, { timeout: 8000 }).then(() => (Date.now() - limeAt) / 1000, () => null);
+      const limeEarly = await stockingHas(page, guests[1].id, "lime");
+      await page.getByRole("button", { name: "초대하기" }).tap();
+      const codeShown = (await page.locator(".room-panel--invite .room-code").textContent()).replace(/\D/g, "");
+      await page.getByRole("button", { name: "닫기", exact: true }).tap();
+      const plumAt = await myStocking("plum").then((ok) => ok ? (Date.now() - limeAt) / 1000 : null);
+      const restoredView = { countSeen, header: (await header.textContent()).match(/참여자 \d+명/)?.[0], code: codeShown === room.code, limeEarly, plumAt, hero: await wears(page, "plum") };
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      check(`${tag} 옷장(복구): 저장한 순번보다 낮은 순번의 방 상태가 와도 참여자 수(${countSeen?.toFixed(1)}초)·새 입장 코드는 바로 보이고, 내 색은 ${plumAt?.toFixed(1)}초 뒤 서버 값(자두)`,
+        countSeen !== null && restoredView.code && plumAt !== null && plumAt <= 16 && restoredView.hero, restoredView);
+
+      // 마) 다시 읽기가 계속 실패하는 동안에도 덧입힌 색은 정해진 시간 뒤 끝나고, 회복한 다시 읽기(옛 순번)의 서버 값을 따른다.
+      await myStocking("plum");
+      const failing = [];
+      await page.route((url) => new URL(url).pathname === `/api/rooms/${room.id}`, (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        failing.push(1);
+        return route.abort();
+      });
+      await open();
+      await wardrobe.getByRole("button", { name: HERO_COLORS.berry.name, exact: true }).tap();
+      const berryAt = Date.now();
+      await wardrobe.getByRole("button", { name: "입기", exact: true }).tap();
+      await wardrobeGone();
+      const berryShown = await stockingHas(page, guests[1].id, "berry");
+      const overlayEnded = await myStocking("plum").then((ok) => ok ? (Date.now() - berryAt) / 1000 : null);
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await page.route((url) => new URL(url).pathname === `/api/rooms/${room.id}`, async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch();
+        if (response.status() !== 200) return route.fulfill({ response });
+        await route.fulfill({ response, json: restored(await response.json()) });
+      });
+      await page.waitForTimeout(4000);
+      const recovered = { berryShown, failedReads: failing.length, overlayEnded, plum: await stockingHas(page, guests[1].id, "plum"), berry: await stockingHas(page, guests[1].id, "berry") };
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      check(`${tag} 옷장(복구): 다시 읽기가 계속 실패해도(${failing.length}번) 덧입힌 산딸기는 ${overlayEnded?.toFixed(1)}초 뒤 끝나고, 회복한 다시 읽기의 서버 값(자두)을 따른다`,
+        berryShown && failing.length > 0 && overlayEnded !== null && overlayEnded <= 16 && recovered.plum && !recovered.berry, recovered);
     } finally {
       await deviceB.dispose();
     }
