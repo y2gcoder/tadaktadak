@@ -63,8 +63,8 @@ test("지도는 18×14칸이고 막힌 칸은 벽과 가구 자리다", () => {
     "##################",
     "#..............###",
     "...............###",
-    "#.................",
-    "#.................",
+    "##................",
+    "##................",
     "..................",
     "##.............###",
     "..................",
@@ -89,7 +89,7 @@ test("벽·가구·지도 가장자리는 지나가지 못한다", () => {
   const blocked: Array<[string, Hero]> = [
     ["앞쪽 벽", { ...SPAWN, facing: "down" }],
     ["안쪽 벽", { x: 3, y: 3, facing: "up" }],
-    ["왼쪽 끝", { x: 0, y: 6, facing: "left" }],
+    ["왼쪽 끝", { x: 0, y: 9, facing: "left" }],
     ["오른쪽 끝", { x: COLUMNS - 1, y: 6, facing: "right" }],
     ["트리", { x: 14, y: 3, facing: "right" }],
     ["선물 깔개", { x: 16, y: 9, facing: "up" }],
@@ -97,9 +97,9 @@ test("벽·가구·지도 가장자리는 지나가지 못한다", () => {
     ["소파", { x: 4, y: 9, facing: "down" }],
     ["소파 옆에서", { x: 7, y: 10, facing: "left" }],
     ["화분", { x: 1, y: 3, facing: "left" }],
-    ["옷장", { x: 1, y: 5, facing: "left" }],
-    ["옷장 위에서", { x: 0, y: 4, facing: "down" }],
-    ["옷장 아래에서", { x: 0, y: 7, facing: "up" }],
+    ["옷장", { x: 2, y: 5, facing: "left" }],
+    ["옷장 위에서", { x: 1, y: 4, facing: "down" }],
+    ["옷장 아래에서", { x: 1, y: 7, facing: "up" }],
     ["안락의자", { x: 1, y: 7, facing: "down" }],
     ["장작 바구니", { x: 15, y: 11, facing: "right" }],
   ];
@@ -135,8 +135,8 @@ test("가구는 다가갈 수 있는 쪽 어디서든 마주 보면 살펴볼 �
   const cases: Array<[Hero, Target]> = [
     [{ x: 1, y: 3, facing: "left" }, object("plant")],
     [{ x: 0, y: 4, facing: "up" }, object("plant")],
-    [{ x: 1, y: 5, facing: "left" }, object("wardrobe")],
-    [{ x: 1, y: 6, facing: "left" }, object("wardrobe")],
+    [{ x: 2, y: 5, facing: "left" }, object("wardrobe")],
+    [{ x: 2, y: 6, facing: "left" }, object("wardrobe")],
     [{ x: 1, y: 7, facing: "down" }, object("armchair")],
     [{ x: 0, y: 9, facing: "up" }, object("armchair")],
     [{ x: 2, y: 8, facing: "left" }, object("armchair")],
@@ -154,14 +154,19 @@ test("가구는 다가갈 수 있는 쪽 어디서든 마주 보면 살펴볼 �
   assert.equal(facingTarget({ x: 8, y: 7, facing: "down" }, map), null, "깔개 위에서는 살펴볼 것이 없다");
 });
 
-test("옷장은 화분과 안락의자의 살펴보는 자리를 막지 않고, 옷장 앞 두 칸에서만 왼쪽을 보면 옷장이다", () => {
+test("옷장(2×2칸)은 화분과 안락의자의 살펴보는 자리와 그 사이 길을 막지 않고, 오른쪽 두 칸에서만 왼쪽을 보면 옷장이다", () => {
   const map = createRoomMap(6);
   const wardrobe = map.spots.filter((s) => JSON.stringify(s.target) === JSON.stringify(object("wardrobe")));
-  assert.deepEqual(wardrobe.map(({ x, y, facing }) => [x, y, facing]), [[1, 5, "left"], [1, 6, "left"]]);
+  assert.deepEqual(wardrobe.map(({ x, y, facing }) => [x, y, facing]), [[2, 5, "left"], [2, 6, "left"]]);
   assert.deepEqual(facingTarget({ x: 0, y: 4, facing: "up" }, map), object("plant"), "화분 아래 자리는 그대로");
-  assert.deepEqual(facingTarget({ x: 0, y: 7, facing: "down" }, map), object("armchair"), "안락의자 위 자리는 그대로");
-  assert.equal(facingTarget({ x: 0, y: 4, facing: "down" }, map), null, "옷장은 옆에서만 연다");
-  assert.equal(facingTarget({ x: 0, y: 7, facing: "up" }, map), null);
+  assert.deepEqual(facingTarget({ x: 1, y: 3, facing: "left" }, map), object("plant"), "화분 오른쪽 자리는 그대로");
+  for (const x of [0, 1]) {
+    assert.deepEqual(facingTarget({ x, y: 7, facing: "down" }, map), object("armchair"), "안락의자 위 자리는 그대로");
+    assert.equal(facingTarget({ x, y: 4, facing: "down" }, map), null, "옷장은 옆에서만 연다");
+    assert.equal(facingTarget({ x, y: 7, facing: "up" }, map), null);
+  }
+  // 화분 아래 자리와 안락의자 위 자리 사이는 옷장 오른쪽(2열)으로 돌아간다.
+  assert.ok(route(map, { x: 0, y: 4, facing: "down" }, { x: 0, y: 7 }), "옷장을 돌아 화분 아래에서 안락의자 위로 간다");
 });
 
 test("트리와 선물은 따로 떨어져 있고, 서는 자리가 겹치거나 맞닿지 않는다", () => {

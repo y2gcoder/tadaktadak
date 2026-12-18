@@ -37,8 +37,9 @@ export const FIXTURES: Readonly<Record<Fixture, Rect>> = {
   tree: { x: 15, y: 0, width: 3, height: 5 },
   gifts: { x: 15, y: 8, width: 3, height: 1 },
   plant: { x: 0, y: 3, width: 1, height: 1 },
-  // 옷장은 왼쪽 벽에 붙어 화분과 안락의자 사이에 선다. 오른쪽(1열)이 비어 있어 다른 물건으로 가는 길을 막지 않는다.
-  wardrobe: { x: 0, y: 5, width: 1, height: 2 },
+  // 옷장은 왼쪽 벽에 붙어 화분과 안락의자 사이에 선다(2×2칸). 위 줄(4)과 아래 줄(7)이 비어 있어 화분 아래 자리와
+  // 안락의자 위 자리, 그리고 그리로 가는 길을 막지 않는다. 오른쪽(2열)에서 살펴본다.
+  wardrobe: { x: 0, y: 5, width: 2, height: 2 },
   armchair: { x: 0, y: 8, width: 2, height: 1 },
   sofa: { x: 3, y: 10, width: 4, height: 1 },
   sideTable: { x: 0, y: 11, width: 1, height: 1 },
