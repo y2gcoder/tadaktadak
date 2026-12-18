@@ -39,6 +39,8 @@ const PASSAGES = {
   door: { title: "현관문", to: "room" },
 } as const satisfies Record<Passage, { title: string; to: Place }>;
 const isPassage = (object: MapObject): object is Passage => object in PASSAGES;
+// 마당에 있는 동안 제목(과 그 제목을 이름으로 쓰는 거실 영역)은 마당 이름이다. 문서 제목은 그대로 둔다.
+const YARD_TITLE = "눈 내리는 마당";
 const ARRIVALS = {
   yard: { hero: YARD.spawn, notice: "마당으로 나왔어요" },
   room: { hero: SPAWN, notice: "거실로 들어왔어요" },
@@ -559,7 +561,7 @@ export function LivingRoom({
         <header className="winter-room__header">
           <p className="winter-room__brand">타닥타닥</p>
           <div className="winter-room__title-row">
-            <h1 id={titleId} ref={titleRef} tabIndex={titleRef ? -1 : undefined}>{name}</h1>
+            <h1 id={titleId} ref={titleRef} tabIndex={titleRef ? -1 : undefined}>{place === "yard" ? YARD_TITLE : name}</h1>
             {titleAside ?? <p>참여자 {participants.length}명</p>}
           </div>
           {menu}
