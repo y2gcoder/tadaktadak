@@ -1,9 +1,9 @@
 // 거실 게임 화면(#111)을 모는 검증 스크립트가 함께 쓰는 손잡이. 판정 기준은 features/game-living-room.md에 있다.
 // 지도 모델(room-map.ts)을 그대로 읽어 길을 찾으므로 가구 자리가 바뀌어도 이 파일은 고치지 않는다.
 // walkTo는 하네스와 무관하다. press(방향)와 hero()만 주면 Playwright든 CDP든 같은 길로 걷는다.
-import { createRoomMap, SPAWN, step } from "../../../../src/features/living-room/game/room-map.ts";
+import { createRoomMap, SPAWN, step, YARD } from "../../../../src/features/living-room/game/room-map.ts";
 
-export { createRoomMap, SPAWN };
+export { createRoomMap, SPAWN, YARD };
 
 // 방향 패드 버튼의 접근 가능한 이름과 키보드 키.
 export const PAD = { up: "위로 걷기", down: "아래로 걷기", left: "왼쪽으로 걷기", right: "오른쪽으로 걷기" };
@@ -11,7 +11,8 @@ export const KEYS = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right
 export const GUIDE_TITLE = "거실 둘러보는 법";
 export const examineName = (name) => `A 살펴보기 · ${name}`;
 
-// target: 물건 이름("tree", "gifts", "photo", "window", "fireplace", "exit", 가구) 또는 { stocking: 선반 칸 번호 }.
+// target: 물건 이름("tree", "gifts", "photo", "window", "fireplace", "exit", 가구, 마당의 "door"·"gate"·"snowman" 등) 또는 { stocking: 선반 칸 번호 }.
+// map은 거실(createRoomMap) 또는 마당(YARD)이다.
 // facing을 주면 그쪽을 보는 자리만 고른다. 여러 자리가 있으면 지도에 먼저 나온 자리다.
 export function spotOf(map, target, facing) {
   const matches = (spot) => (typeof target === "string"
